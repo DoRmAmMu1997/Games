@@ -41,6 +41,7 @@ known-first-party = [
     "board",
     "board_data",
     "board_render",
+    "calibrate",
     "cards",
     "chess_rules",
     "effects",
@@ -57,6 +58,7 @@ known-first-party = [
     "settings",
     "simulation",
     "solitaire",
+    "stockfish",
     "ui",
     "visual_theme",
 ]

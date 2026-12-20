@@ -85,3 +85,22 @@ LMR_AFTER_MOVES = 4
 # Quiescence "delta pruning": a capture that cannot lift the score within this
 # margin of alpha, even winning its victim for free, is skipped.
 DELTA_MARGIN_CP = 200
+
+# ---------------------------------------------------------------------------
+# Stockfish (the Final Boss)
+# ---------------------------------------------------------------------------
+# Seconds to wait for the engine to answer a command before giving up on it.
+# Thinking time is added on top when it is asked for a move.
+UCI_TIMEOUT_S = 10.0
+# Seconds to wait for the engine to exit after "quit" before stopping it.
+UCI_QUIT_WAIT_S = 2.0
+# Debian and Ubuntu install Stockfish here, which is not always on the PATH.
+UCI_EXTRA_SEARCH_DIRS = ("/usr/games",)
+
+# ---------------------------------------------------------------------------
+# Calibration (calibrate.py, a development tool)
+# ---------------------------------------------------------------------------
+# A calibration game still going after this many half-moves counts as a draw.
+CALIBRATION_MAX_PLIES = 300
+# Stockfish's thinking time per move in calibration games, in milliseconds.
+CALIBRATION_STOCKFISH_MOVETIME_MS = 300
