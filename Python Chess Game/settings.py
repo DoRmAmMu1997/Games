@@ -257,6 +257,10 @@ LEGAL_DOT = (24, 24, 28, 80)
 LEGAL_CAPTURE_RING = (24, 24, 28, 85)
 # A legal-move dot's radius as a fraction of the square.
 LEGAL_DOT_FRACTION = 0.16
+# Lesson diagrams: arrows showing a move or a line of attack, and gold rings
+# marking the squares the text talks about.
+ARROW_COLOUR = (60, 150, 90, 175)
+MARK_RING = (232, 190, 92, 220)
 
 # ---------------------------------------------------------------------------
 # Sound

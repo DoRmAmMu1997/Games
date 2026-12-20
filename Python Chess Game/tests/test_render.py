@@ -104,5 +104,45 @@ class BoardGeometryTests(unittest.TestCase):
         pygame.quit()
 
 
+class DiagramTests(unittest.TestCase):
+    """Lesson diagrams draw arrows and marked squares on top of the board."""
+
+    def setUp(self) -> None:
+        """Start pygame for each test and stop it afterwards."""
+
+        pygame.init()
+        self.addCleanup(pygame.quit)
+
+    def drawn(self, **extras: object) -> pygame.Surface:
+        """Return an empty-board drawing with the given extras."""
+
+        surface = pygame.Surface((420, 420))
+        view = BoardView((10, 10), 50)
+        view.draw(surface, Position.from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), pygame.font.SysFont("arial", 12),
+                  **extras)  # type: ignore[arg-type]
+        return surface
+
+    def test_an_arrow_colours_the_squares_it_crosses(self) -> None:
+        """A d2-d6 arrow changes the colour at d4, on its path, and not at a4."""
+
+        plain = self.drawn()
+        arrow = self.drawn(arrows=((parse_square("d2"), parse_square("d6")),))
+        view = BoardView((10, 10), 50)
+        d4, a4 = view.square_rect(parse_square("d4")).center, view.square_rect(parse_square("a4")).center
+        self.assertNotEqual(plain.get_at(d4), arrow.get_at(d4))
+        self.assertEqual(plain.get_at(a4), arrow.get_at(a4))
+        dot = self.drawn(arrows=((parse_square("d4"), parse_square("d4")),))  # zero length: nothing drawn
+        self.assertEqual(plain.get_at(d4), dot.get_at(d4))
+
+    def test_marks_ring_their_squares(self) -> None:
+        """A marked square gets a ring near its edge; its centre is left alone."""
+
+        plain = self.drawn()
+        marked = self.drawn(marks=frozenset({parse_square("c3")}))
+        rect = BoardView((10, 10), 50).square_rect(parse_square("c3"))
+        self.assertNotEqual(plain.get_at((rect.x + 4, rect.centery)), marked.get_at((rect.x + 4, rect.centery)))
+        self.assertEqual(plain.get_at(rect.center), marked.get_at(rect.center))
+
+
 if __name__ == "__main__":
     unittest.main()

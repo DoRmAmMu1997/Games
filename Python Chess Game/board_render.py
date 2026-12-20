@@ -14,6 +14,7 @@ import pygame
 from chess_rules import EMPTY, FILES, Position, file_of, rank_of, square
 from pieces import piece_surface
 from settings import (
+    ARROW_COLOUR,
     BOARD_BORDER,
     BOARD_COORD_DARK,
     BOARD_COORD_LIGHT,
@@ -24,6 +25,7 @@ from settings import (
     LEGAL_DOT,
     LEGAL_DOT_FRACTION,
     LIGHT_SQUARE,
+    MARK_RING,
     SELECTED_TINT,
 )
 
@@ -77,6 +79,8 @@ class BoardView:
         last_move: tuple[int, int] | None = None,
         check_square: int | None = None,
         hidden: frozenset[int] = frozenset(),
+        marks: frozenset[int] = frozenset(),
+        arrows: tuple[tuple[int, int], ...] = (),
     ) -> None:
         """Draw the board and its pieces.
 
@@ -84,7 +88,8 @@ class BoardView:
         the move captures (drawn as a ring) or False (a dot). ``last_move`` is
         (from, to), tinted so the player sees what just happened.
         ``check_square`` glows red under a king in check. Pieces on ``hidden``
-        squares are left out (the window is animating them).
+        squares are left out (the window is animating them). Lesson diagrams
+        add ``marks`` (squares ringed in gold) and ``arrows`` (from, to).
         """
 
         size = self.square_size
@@ -107,6 +112,13 @@ class BoardView:
             piece = position.piece_at(index)
             if piece != EMPTY and index not in hidden:
                 surface.blit(piece_surface(piece, size), self.square_rect(index))
+        for index in marks:
+            rect = self.square_rect(index)
+            overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
+            pygame.draw.circle(overlay, MARK_RING, (size // 2, size // 2), size // 2 - 3, max(3, size // 16))
+            surface.blit(overlay, rect)
+        if arrows:
+            self._draw_arrows(surface, arrows)
         for index, capture in (targets or {}).items():
             rect = self.square_rect(index)
             overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
@@ -116,6 +128,32 @@ class BoardView:
             else:
                 pygame.draw.circle(overlay, LEGAL_DOT, centre, max(4, round(size * LEGAL_DOT_FRACTION)))
             surface.blit(overlay, rect)
+
+    def _draw_arrows(self, surface: pygame.Surface, arrows: tuple[tuple[int, int], ...]) -> None:
+        """Draw see-through arrows from square centre to square centre, with a triangular head.
+
+        Beginner note: the arrow is built from its direction vector. The head's
+        two back corners sit ``head`` pixels back from the tip, pushed out
+        sideways along the perpendicular (``-dy, dx``) of that direction.
+        """
+
+        size = self.square_size
+        overlay = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        offset = pygame.Vector2(self.rect.topleft)
+        width, head = max(4, size // 7), size * 0.38
+        for origin, target in arrows:
+            start = pygame.Vector2(self.square_rect(origin).center) - offset
+            end = pygame.Vector2(self.square_rect(target).center) - offset
+            direction = end - start
+            if direction.length() == 0:
+                continue
+            direction = direction.normalize()
+            side = pygame.Vector2(-direction.y, direction.x)
+            shaft_end = end - direction * head
+            pygame.draw.line(overlay, ARROW_COLOUR, start, shaft_end, width)
+            pygame.draw.polygon(overlay, ARROW_COLOUR,
+                                [end, shaft_end + side * head * 0.55, shaft_end - side * head * 0.55])
+        surface.blit(overlay, self.rect)
 
     def _all_squares(self) -> list[int]:
         """Return the 64 mailbox squares."""
