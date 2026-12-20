@@ -163,6 +163,11 @@ class ChessGame:
         self.awaiting = "game_over"
         self.events.append("game_over")
 
+    def can_take_back(self) -> bool:
+        """Return True when ``takeback`` would undo something (the Takeback button's state)."""
+
+        return self.outcome is None and self.human_colour is not None and self.human_colour in self._movers()
+
     def takeback(self) -> bool:
         """Undo back to the human's previous turn; return False when there is nothing to undo.
 
@@ -171,11 +176,9 @@ class ChessGame:
         be taken back, and a finished game cannot be reopened.
         """
 
-        if self.outcome is not None or self.human_colour is None:
+        if not self.can_take_back():
             return False
         movers = self._movers()
-        if self.human_colour not in movers:
-            return False
         while True:
             mover = movers.pop()
             self._undo_one()

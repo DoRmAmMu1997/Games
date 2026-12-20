@@ -167,6 +167,7 @@ class ResignAndTakebackTests(unittest.TestCase):
     def test_nothing_to_take_back(self) -> None:
         """At the start, or with only the bot's opening move, takeback does nothing."""
 
+        self.assertFalse(ChessGame(human_colour=WHITE, level=1).can_take_back())
         self.assertFalse(ChessGame(human_colour=WHITE, level=1).takeback())
         black = ChessGame(human_colour=BLACK, level=1)
         move(black, "e4")
