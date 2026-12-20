@@ -38,12 +38,12 @@ from dataclasses import dataclass, field
 
 from chess_rules import (
     BISHOP,
+    BLACK,
     FLAG_CASTLE,
     FLAG_EN_PASSANT,
     KING,
     KNIGHT,
     PAWN,
-    BLACK,
     QUEEN,
     ROOK,
     SQUARES,
