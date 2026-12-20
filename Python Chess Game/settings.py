@@ -7,9 +7,78 @@ progress survives both source runs and PyInstaller builds.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from audio import Note, midi
+
+# ---------------------------------------------------------------------------
+# Window and timing
+# ---------------------------------------------------------------------------
+WINDOW_TITLE = "Chess"
+SCREEN_WIDTH = 1280
+SCREEN_HEIGHT = 900
+FPS = 60
+# Extra pixels kept clear around the window when it is fitted to the desktop.
+WINDOW_FIT_PADDING = 8
+
+# The board fills the left of the canvas; the side panel sits on the right.
+BOARD_ORIGIN = (64, 66)
+SQUARE_SIZE = 96
+PANEL_X = 876
+PANEL_WIDTH = SCREEN_WIDTH - PANEL_X - 24
+
+# A moved piece glides to its square over this many milliseconds.
+MOVE_ANIM_MS = 160
+# The bot's move appears no sooner than this after it starts thinking, so a
+# quick reply still feels like a reply, and the bot is stopped (playing its
+# best move so far) if it is still thinking after the cap.
+BOT_MIN_DELAY_MS = 450
+BOT_MAX_THINK_MS = 12_000
+# CHESS_AUTOTEST=1 plays a hidden, seeded bot-against-bot game for this many
+# frames, then exits. The fixed seed makes every autotest run identical.
+AUTOTEST_FRAMES = 150
+AUTOTEST_SEED = 7
+AUTOTEST_LEVEL = 1
+
+# ---------------------------------------------------------------------------
+# Colours
+# ---------------------------------------------------------------------------
+BACKGROUND = (26, 28, 36)
+BACKGROUND_GLOW = (44, 48, 64)
+PANEL_BG = (34, 37, 48)
+PANEL_CARD = (46, 50, 64)
+PANEL_EDGE = (84, 90, 112)
+INK = (22, 22, 26)
+WHITE = (238, 240, 245)
+SOFT = (176, 182, 198)
+GOLD = (232, 190, 92)
+SUCCESS = (112, 198, 122)
+DANGER = (228, 98, 92)
+DISABLED = (112, 114, 124)
+DISABLED_FILL = (38, 40, 50)
+BOSS_PURPLE = (170, 92, 230)
+# Stepper symbols (-, +, <, >) are drawn as shapes this big (see ui.py).
+STEPPER_SYMBOL_HALF = 8
+STEPPER_SYMBOL_THICKNESS = 4
+
+# ---------------------------------------------------------------------------
+# Saves
+# ---------------------------------------------------------------------------
+
+
+def _user_save_dir() -> Path:
+    """Return the per-user folder for saves (``%APPDATA%\\Chess`` on Windows)."""
+
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return Path(base) / "Chess"
+
+
+SAVE_DIR = _user_save_dir()
+STATS_PATH = SAVE_DIR / "stats.json"          # results per level, unlocks, sound choice
+SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable in-progress game
+ICON_FILE = "chess_icon.png"
 
 # ---------------------------------------------------------------------------
 # Levels
@@ -58,6 +127,21 @@ LEVELS = (
     Level(9, "Level 9", 1690, depth=5, nodes=26_000, noise_cp=20, blunder_chance=0.01, book_plies=10),
     Level(10, "Level 10", 1800, depth=8, nodes=250_000, noise_cp=10, blunder_chance=0.0, book_plies=12),
 )
+
+# One line about each level for the setup screen, weakest first.
+LEVEL_BLURBS = (
+    "Just learned how the pieces move. Leaves pieces hanging and misses easy wins.",
+    "Knows the basics, still blunders a piece most games. A friendly first opponent.",
+    "Spots simple captures, but one-move threats often slip past it.",
+    "Plays sensible opening moves and punishes the most obvious mistakes.",
+    "A steady club beginner: looks a couple of moves ahead, now and then trips up.",
+    "Rarely hangs a piece and likes simple tactics. Time to think about your plans.",
+    "Sees two- and three-move combinations. Loose pieces will be noticed.",
+    "A solid club player: sharp in tactics, patient when the position is quiet.",
+    "Calculates deeply and seldom errs. You will need a real plan to win.",
+    "The strongest of the ten. Beat it without takebacks to wake the Final Boss...",
+)
+FINAL_BOSS_BLURB = "The summit. It punishes every slip and hardly ever slips itself. Good luck."
 
 # Level 11 plays through Stockfish (see stockfish.py). When no Stockfish binary
 # is available it falls back to our own engine at full strength: no noise, no
