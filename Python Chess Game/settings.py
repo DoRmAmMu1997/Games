@@ -7,6 +7,8 @@ progress survives both source runs and PyInstaller builds.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 # ---------------------------------------------------------------------------
 # Levels
 # ---------------------------------------------------------------------------
@@ -15,3 +17,71 @@ from __future__ import annotations
 # without takebacks.
 LEVEL_COUNT = 10
 FINAL_BOSS_LEVEL = LEVEL_COUNT + 1
+
+
+@dataclass(frozen=True)
+class Level:
+    """How strongly the bot plays at one level.
+
+    Beginner note: the bot is weakened in four ways. ``depth`` and ``nodes``
+    limit how far ahead it looks (a "node" is one position it examines).
+    ``noise_cp`` adds random centipawns (hundredths of a pawn) to each move's
+    score, so a weaker bot sometimes prefers a slightly worse move.
+    ``blunder_chance`` is the chance of playing a random legal move instead of
+    thinking at all. ``book_plies`` is how many half-moves of the opening book
+    it may use. The ``elo`` label is approximate, measured by ``calibrate.py``.
+    """
+
+    number: int
+    name: str
+    elo: int
+    depth: int
+    nodes: int
+    noise_cp: int
+    blunder_chance: float
+    book_plies: int
+
+
+# Ten levels from about 800 to about 1800 Elo, in ~111-point steps rounded to
+# the nearest 10. Each step adds look-ahead and removes noise and blunders.
+LEVELS = (
+    Level(1, "Level 1", 800, depth=1, nodes=400, noise_cp=260, blunder_chance=0.20, book_plies=2),
+    Level(2, "Level 2", 910, depth=1, nodes=600, noise_cp=200, blunder_chance=0.15, book_plies=4),
+    Level(3, "Level 3", 1020, depth=2, nodes=1_500, noise_cp=160, blunder_chance=0.11, book_plies=4),
+    Level(4, "Level 4", 1130, depth=2, nodes=3_000, noise_cp=120, blunder_chance=0.08, book_plies=6),
+    Level(5, "Level 5", 1240, depth=3, nodes=5_000, noise_cp=90, blunder_chance=0.06, book_plies=6),
+    Level(6, "Level 6", 1360, depth=3, nodes=8_000, noise_cp=70, blunder_chance=0.04, book_plies=8),
+    Level(7, "Level 7", 1470, depth=4, nodes=12_000, noise_cp=50, blunder_chance=0.03, book_plies=8),
+    Level(8, "Level 8", 1580, depth=4, nodes=18_000, noise_cp=35, blunder_chance=0.02, book_plies=10),
+    Level(9, "Level 9", 1690, depth=5, nodes=26_000, noise_cp=20, blunder_chance=0.01, book_plies=10),
+    Level(10, "Level 10", 1800, depth=6, nodes=40_000, noise_cp=10, blunder_chance=0.0, book_plies=12),
+)
+
+# Level 11 plays through Stockfish (see stockfish.py). When no Stockfish binary
+# is available it falls back to our own engine at full strength: no noise, no
+# blunders, a deep search and the whole opening book.
+FINAL_BOSS_NAME = "The Final Boss"
+FINAL_BOSS_FALLBACK = Level(FINAL_BOSS_LEVEL, FINAL_BOSS_NAME, 2000, depth=64, nodes=150_000, noise_cp=0,
+                            blunder_chance=0.0, book_plies=16)
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+# The search checks its node budget and stop flag every this many nodes.
+# Smaller reacts faster to "stop"; larger wastes less time checking.
+SEARCH_CHECK_EVERY = 256
+# The transposition table is cleared when it grows past this many entries, to
+# keep memory bounded during a long game (each entry is a small tuple).
+TT_MAX_ENTRIES = 300_000
+# Null-move pruning skips this many extra plies ("R") and is only tried at this
+# depth or more, and only when the side to move still has some pieces (phase).
+NULL_MOVE_REDUCTION = 2
+NULL_MOVE_MIN_DEPTH = 3
+NULL_MOVE_MIN_PHASE = 4
+# Late-move reduction: quiet moves after the first few at this depth or more
+# are searched one ply shallower first.
+LMR_MIN_DEPTH = 3
+LMR_AFTER_MOVES = 4
+# Quiescence "delta pruning": a capture that cannot lift the score within this
+# margin of alpha, even winning its victim for free, is skipped.
+DELTA_MARGIN_CP = 200

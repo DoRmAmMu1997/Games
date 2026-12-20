@@ -1,0 +1,564 @@
+"""The bot: a pure-Python chess search with adjustable strength.
+
+``search`` finds the best move it can within a node budget; ``choose_move``
+wraps it with the weakening a ``settings.Level`` asks for (random noise on move
+scores, occasional blunders). The opening book lives in ``openings.py`` and the
+window calls ``pick_bot_move`` there first.
+
+Beginner note on how the search works:
+
+- **Negamax alpha-beta.** The bot looks ahead move by move. "Negamax" means
+  a position's score for one side is minus its score for the other, so one
+  function serves both. "Alpha-beta" skips lines that cannot change the
+  answer: once a move is shown to be worse than one already found, the bot
+  stops examining it.
+- **Iterative deepening.** It searches 1 ply deep, then 2, then 3, ... and
+  keeps the best move of the deepest search it finished, so it always has an
+  answer when its budget runs out.
+- **Quiescence search.** At the end of the look-ahead it keeps following
+  captures, so it never stops in the middle of a trade and misjudges it.
+- **Transposition table.** Positions reached by different move orders are
+  remembered by their Zobrist hash so they are not searched twice.
+- **Move ordering.** Good moves first (the remembered best move, captures of
+  big pieces by small ones, "killer" moves that refuted a sibling) makes
+  alpha-beta skip far more.
+
+The evaluation is material plus piece-square tables (bonuses for good
+squares). The tables start from the Chess Programming Wiki's "Simplified
+Evaluation Function" by Tomasz Michniewski, with our own endgame pawn table,
+and blend a middlegame and an endgame score by how many pieces remain.
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from chess_rules import (
+    BISHOP,
+    FLAG_CASTLE,
+    FLAG_EN_PASSANT,
+    KING,
+    KNIGHT,
+    PAWN,
+    QUEEN,
+    ROOK,
+    SQUARES,
+    WHITE,
+    Position,
+    file_of,
+    rank_of,
+)
+from settings import (
+    DELTA_MARGIN_CP,
+    LMR_AFTER_MOVES,
+    LMR_MIN_DEPTH,
+    NULL_MOVE_MIN_DEPTH,
+    NULL_MOVE_MIN_PHASE,
+    NULL_MOVE_REDUCTION,
+    SEARCH_CHECK_EVERY,
+    TT_MAX_ENTRIES,
+    Level,
+)
+
+# A mate is scored as MATE minus the plies needed, so a quicker mate scores
+# higher. INF is larger than any real score.
+MATE = 100_000
+INF = 1_000_000
+# Scores this close to MATE are mates, not material.
+MATE_THRESHOLD = MATE - 1_000
+
+PIECE_VALUES = (0, 100, 320, 330, 500, 900, 0)
+# Game phase: 24 with every knight, bishop, rook and queen on the board, 0
+# with none. The score slides from the middlegame tables to the endgame ones.
+PHASE_WEIGHTS = (0, 0, 1, 1, 2, 4, 0)
+MAX_PHASE = 24
+
+# Piece-square tables, drawn as the board is printed (rank 8 at the top) from
+# white's point of view. Black uses the same tables flipped top to bottom.
+_PAWN_MG = (
+    0, 0, 0, 0, 0, 0, 0, 0,
+    50, 50, 50, 50, 50, 50, 50, 50,
+    10, 10, 20, 30, 30, 20, 10, 10,
+    5, 5, 10, 25, 25, 10, 5, 5,
+    0, 0, 0, 20, 20, 0, 0, 0,
+    5, -5, -10, 0, 0, -10, -5, 5,
+    5, 10, 10, -20, -20, 10, 10, 5,
+    0, 0, 0, 0, 0, 0, 0, 0,
+)
+# Our endgame pawn table: a pawn is worth more the closer it is to promoting.
+_PAWN_EG = (
+    0, 0, 0, 0, 0, 0, 0, 0,
+    80, 80, 80, 80, 80, 80, 80, 80,
+    50, 50, 50, 50, 50, 50, 50, 50,
+    30, 30, 30, 30, 30, 30, 30, 30,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    5, 5, 5, 5, 5, 5, 5, 5,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+)
+_KNIGHT = (
+    -50, -40, -30, -30, -30, -30, -40, -50,
+    -40, -20, 0, 0, 0, 0, -20, -40,
+    -30, 0, 10, 15, 15, 10, 0, -30,
+    -30, 5, 15, 20, 20, 15, 5, -30,
+    -30, 0, 15, 20, 20, 15, 0, -30,
+    -30, 5, 10, 15, 15, 10, 5, -30,
+    -40, -20, 0, 5, 5, 0, -20, -40,
+    -50, -40, -30, -30, -30, -30, -40, -50,
+)
+_BISHOP = (
+    -20, -10, -10, -10, -10, -10, -10, -20,
+    -10, 0, 0, 0, 0, 0, 0, -10,
+    -10, 0, 5, 10, 10, 5, 0, -10,
+    -10, 5, 5, 10, 10, 5, 5, -10,
+    -10, 0, 10, 10, 10, 10, 0, -10,
+    -10, 10, 10, 10, 10, 10, 10, -10,
+    -10, 5, 0, 0, 0, 0, 5, -10,
+    -20, -10, -10, -10, -10, -10, -10, -20,
+)
+_ROOK = (
+    0, 0, 0, 0, 0, 0, 0, 0,
+    5, 10, 10, 10, 10, 10, 10, 5,
+    -5, 0, 0, 0, 0, 0, 0, -5,
+    -5, 0, 0, 0, 0, 0, 0, -5,
+    -5, 0, 0, 0, 0, 0, 0, -5,
+    -5, 0, 0, 0, 0, 0, 0, -5,
+    -5, 0, 0, 0, 0, 0, 0, -5,
+    0, 0, 0, 5, 5, 0, 0, 0,
+)
+_QUEEN = (
+    -20, -10, -10, -5, -5, -10, -10, -20,
+    -10, 0, 0, 0, 0, 0, 0, -10,
+    -10, 0, 5, 5, 5, 5, 0, -10,
+    -5, 0, 5, 5, 5, 5, 0, -5,
+    0, 0, 5, 5, 5, 5, 0, -5,
+    -10, 5, 5, 5, 5, 5, 0, -10,
+    -10, 0, 5, 0, 0, 0, 0, -10,
+    -20, -10, -10, -5, -5, -10, -10, -20,
+)
+_KING_MG = (
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -20, -30, -30, -40, -40, -30, -30, -20,
+    -10, -20, -20, -20, -20, -20, -20, -10,
+    20, 20, 0, 0, 0, 0, 20, 20,
+    20, 30, 10, 0, 0, 10, 30, 20,
+)
+_KING_EG = (
+    -50, -40, -30, -20, -20, -30, -40, -50,
+    -30, -20, -10, 0, 0, -10, -20, -30,
+    -30, -10, 20, 30, 30, 20, -10, -30,
+    -30, -10, 30, 40, 40, 30, -10, -30,
+    -30, -10, 30, 40, 40, 30, -10, -30,
+    -30, -10, 20, 30, 30, 20, -10, -30,
+    -30, -30, 0, 0, 0, 0, -30, -30,
+    -50, -30, -30, -30, -30, -30, -30, -50,
+)
+_MG_TABLES = {PAWN: _PAWN_MG, KNIGHT: _KNIGHT, BISHOP: _BISHOP, ROOK: _ROOK, QUEEN: _QUEEN, KING: _KING_MG}
+_EG_TABLES = {PAWN: _PAWN_EG, KNIGHT: _KNIGHT, BISHOP: _BISHOP, ROOK: _ROOK, QUEEN: _QUEEN, KING: _KING_EG}
+
+
+def _mailbox_tables(tables: Mapping[int, tuple[int, ...]]) -> list[list[int]]:
+    """Expand 8x8 tables into ``[piece + 6][mailbox index]`` signed scores (material included).
+
+    White's entries are positive and black's negative, so a position's score
+    from white's point of view is just the sum over its pieces.
+    """
+
+    expanded = [[0] * 120 for _ in range(13)]
+    for kind, table in tables.items():
+        for index in SQUARES:
+            file, rank = file_of(index), rank_of(index)
+            white_value = PIECE_VALUES[kind] + table[(7 - rank) * 8 + file]
+            black_value = PIECE_VALUES[kind] + table[rank * 8 + file]
+            expanded[kind + 6][index] = white_value
+            expanded[-kind + 6][index] = -black_value
+    return expanded
+
+
+MG = _mailbox_tables(_MG_TABLES)
+EG = _mailbox_tables(_EG_TABLES)
+
+# Transposition-table entry kinds: the stored score is exact, a lower bound
+# (the move was good enough to cut off) or an upper bound (nothing beat alpha).
+EXACT, LOWER, UPPER = 0, 1, 2
+MAX_PLY = 128
+
+
+def score_parts(position: Position) -> tuple[int, int, int]:
+    """Return (middlegame score, endgame score, phase) from scratch, white's point of view."""
+
+    middlegame = endgame = phase = 0
+    board = position.board
+    for index in SQUARES:
+        piece = board[index]
+        if piece:
+            middlegame += MG[piece + 6][index]
+            endgame += EG[piece + 6][index]
+            phase += PHASE_WEIGHTS[abs(piece)]
+    return middlegame, endgame, phase
+
+
+def move_delta(position: Position, move: int) -> tuple[int, int, int]:
+    """Return how ``move`` (not yet played) changes ``score_parts``.
+
+    The search adds these deltas as it goes instead of re-scoring every
+    position from scratch, which is several times faster.
+    """
+
+    board = position.board
+    origin, target = move & 127, (move >> 7) & 127
+    promotion, flag = (move >> 14) & 7, move >> 17
+    piece = board[origin]
+    slot = piece + 6
+    middlegame = MG[slot][target] - MG[slot][origin]
+    endgame = EG[slot][target] - EG[slot][origin]
+    phase = 0
+    victim = board[target]
+    if flag == FLAG_EN_PASSANT:
+        taken = target - (10 if piece > 0 else -10)
+        victim_slot = board[taken] + 6
+        middlegame -= MG[victim_slot][taken]
+        endgame -= EG[victim_slot][taken]
+    elif victim:
+        middlegame -= MG[victim + 6][target]
+        endgame -= EG[victim + 6][target]
+        phase -= PHASE_WEIGHTS[abs(victim)]
+    if promotion:
+        new_slot = (promotion if piece > 0 else -promotion) + 6
+        middlegame += MG[new_slot][target] - MG[slot][target]
+        endgame += EG[new_slot][target] - EG[slot][target]
+        phase += PHASE_WEIGHTS[promotion]
+    elif flag == FLAG_CASTLE:
+        rook_from, rook_to = (origin + 3, origin + 1) if target > origin else (origin - 4, origin - 1)
+        rook_slot = board[rook_from] + 6
+        middlegame += MG[rook_slot][rook_to] - MG[rook_slot][rook_from]
+        endgame += EG[rook_slot][rook_to] - EG[rook_slot][rook_from]
+    return middlegame, endgame, phase
+
+
+def _blend(middlegame: int, endgame: int, phase: int, side: int) -> int:
+    """Blend the two scores by game phase and return it for the side to move."""
+
+    weight = min(phase, MAX_PHASE)
+    # Multiply by the side before dividing, so a position and its colour-swapped
+    # mirror round the same way.
+    return (middlegame * weight + endgame * (MAX_PHASE - weight)) * side // MAX_PHASE
+
+
+def evaluate(position: Position) -> int:
+    """Return the static score of ``position`` in centipawns for the side to move."""
+
+    return _blend(*score_parts(position), position.side)
+
+
+class SearchAborted(Exception):
+    """Raised inside the search when the node budget or the stop flag ends it early."""
+
+
+@dataclass
+class SearchResult:
+    """What a search found.
+
+    ``move`` is None only when the side to move has no legal move (then
+    ``score`` is ``-MATE`` for checkmate or 0 for stalemate). ``root_scores``
+    pairs each root move with its score at ``depth``; moves far below the best
+    (outside the noise margin) only carry an upper bound.
+    """
+
+    move: int | None
+    score: int
+    depth: int
+    nodes: int
+    root_scores: list[tuple[int, int]] = field(default_factory=list)
+
+
+class Searcher:
+    """One search over a private copy of a position (see the module docstring)."""
+
+    def __init__(self, position: Position, node_budget: int, stop_event: threading.Event | None = None) -> None:
+        """Prepare a search of ``position`` limited to roughly ``node_budget`` nodes."""
+
+        self.position = position.copy()
+        self.node_budget = node_budget
+        self.stop_event = stop_event
+        self.nodes = 0
+        self.can_abort = False
+        self.tt: dict[int, tuple[int, int, int, int]] = {}
+        self.tt_limit = TT_MAX_ENTRIES
+        self.killers = [[0, 0] for _ in range(MAX_PLY + 2)]
+        self.history: dict[int, int] = {}
+
+    # ------------------------------------------------------------ driver
+    def run(self, max_depth: int, margin: int) -> SearchResult:
+        """Deepen from 1 ply to ``max_depth`` and return the deepest finished result.
+
+        ``margin`` > 0 asks for exact scores of every root move within that many
+        centipawns of the best (the level noise needs them); 0 is a plain search.
+        Depth 1 always finishes, even when the budget or stop flag says stop.
+        """
+
+        position = self.position
+        root_moves = position.legal_moves()
+        if not root_moves:
+            return SearchResult(None, -MATE if position.in_check() else 0, 0, 0)
+        parts = score_parts(position)
+        result = SearchResult(root_moves[0], 0, 0, 0)
+        for depth in range(1, max_depth + 1):
+            if depth > 1 and self.stop_event is not None and self.stop_event.is_set():
+                break
+            self.can_abort = depth > 1
+            try:
+                move, score, scores = self._root(root_moves, depth, margin, parts)
+            except SearchAborted:
+                break
+            result = SearchResult(move, score, depth, self.nodes, scores)
+            # Search the best move first next time.
+            root_moves.remove(move)
+            root_moves.insert(0, move)
+            if abs(score) >= MATE_THRESHOLD or self.nodes >= self.node_budget:
+                break
+        result.nodes = self.nodes
+        return result
+
+    def _root(self, moves: list[int], depth: int, margin: int,
+              parts: tuple[int, int, int]) -> tuple[int, int, list[tuple[int, int]]]:
+        """Search every root move to ``depth`` and return (best move, best score, all scores)."""
+
+        position = self.position
+        middlegame, endgame, phase = parts
+        best_move, best = moves[0], -INF
+        scores = []
+        for move in moves:
+            delta = move_delta(position, move)
+            floor = best - margin if best > -INF else -INF
+            position.push(move)
+            try:
+                score = -self._negamax(depth - 1, -INF, -floor, 1, middlegame + delta[0], endgame + delta[1],
+                                       phase + delta[2], True)
+            finally:
+                position.pop()
+            scores.append((move, score))
+            if score > best:
+                best_move, best = move, score
+        return best_move, best, scores
+
+    def _tick(self) -> None:
+        """Count a node and abort when the budget is spent or a stop was requested."""
+
+        self.nodes += 1
+        if self.can_abort and self.nodes % SEARCH_CHECK_EVERY == 0 and (
+                self.nodes >= self.node_budget or (self.stop_event is not None and self.stop_event.is_set())):
+            raise SearchAborted
+
+    def _is_draw(self) -> bool:
+        """True when the position repeats an earlier one or the fifty-move rule has run out.
+
+        Inside the search a single repetition already counts as a draw: if a
+        position can be repeated once, it can be repeated again.
+        """
+
+        position = self.position
+        if position.halfmove >= 100:
+            return True
+        if position.halfmove < 4:
+            return False
+        return position.zobrist in position.history[-(position.halfmove + 1):-1]
+
+    # ------------------------------------------------------------ search
+    def _negamax(self, depth: int, alpha: int, beta: int, ply: int, middlegame: int, endgame: int, phase: int,
+                 null_ok: bool) -> int:
+        """Return the score of the current position for the side to move, searched ``depth`` plies."""
+
+        self._tick()
+        position = self.position
+        if self._is_draw():
+            return 0
+        side = position.side
+        in_check = position.in_check()
+        if in_check:
+            depth += 1  # never stop the look-ahead while in check
+        if depth <= 0 or ply >= MAX_PLY:
+            return self._quiesce(alpha, beta, ply, middlegame, endgame, phase)
+        key = position.zobrist
+        entry = self.tt.get(key)
+        tt_move = 0
+        if entry is not None:
+            entry_depth, entry_score, entry_kind, tt_move = entry
+            if entry_depth >= depth:
+                score = _from_tt(entry_score, ply)
+                if entry_kind == EXACT or (entry_kind == LOWER and score >= beta) or (
+                        entry_kind == UPPER and score <= alpha):
+                    return score
+        if (null_ok and not in_check and depth >= NULL_MOVE_MIN_DEPTH and phase >= NULL_MOVE_MIN_PHASE
+                and beta < MATE_THRESHOLD and _blend(middlegame, endgame, phase, side) >= beta):
+            position.push_null()
+            try:
+                score = -self._negamax(depth - 1 - NULL_MOVE_REDUCTION, -beta, -beta + 1, ply + 1, middlegame,
+                                       endgame, phase, False)
+            finally:
+                position.pop_null()
+            if score >= beta:
+                return beta
+        original_alpha = alpha
+        best, best_move = -INF, 0
+        legal = 0
+        slot = 0 if side == WHITE else 1
+        board = position.board
+        for move in self._ordered(position.pseudo_moves(), tt_move, ply):
+            delta = move_delta(position, move)
+            quiet = board[(move >> 7) & 127] == 0 and not (move >> 14) & 7 and (move >> 17) != FLAG_EN_PASSANT
+            position.push(move)
+            if position.is_attacked(position.kings[slot], -side):
+                position.pop()
+                continue
+            legal += 1
+            child = (middlegame + delta[0], endgame + delta[1], phase + delta[2])
+            try:
+                if legal == 1:
+                    score = -self._negamax(depth - 1, -beta, -alpha, ply + 1, *child, True)
+                else:
+                    reduction = 1 if (quiet and not in_check and depth >= LMR_MIN_DEPTH
+                                      and legal > LMR_AFTER_MOVES and not position.in_check()) else 0
+                    score = -self._negamax(depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, *child, True)
+                    if alpha < score < beta or (reduction and score > alpha):
+                        score = -self._negamax(depth - 1, -beta, -alpha, ply + 1, *child, True)
+            finally:
+                position.pop()
+            if score > best:
+                best, best_move = score, move
+            if score > alpha:
+                alpha = score
+            if alpha >= beta:
+                if quiet:
+                    killers = self.killers[ply]
+                    if killers[0] != move:
+                        killers[1], killers[0] = killers[0], move
+                    key_ft = move & 0x3FFF
+                    self.history[key_ft] = self.history.get(key_ft, 0) + depth * depth
+                break
+        if legal == 0:
+            return -MATE + ply if in_check else 0
+        kind = UPPER if best <= original_alpha else LOWER if best >= beta else EXACT
+        if len(self.tt) >= self.tt_limit:
+            self.tt.clear()
+        self.tt[key] = (depth, _to_tt(best, ply), kind, best_move)
+        return best
+
+    def _quiesce(self, alpha: int, beta: int, ply: int, middlegame: int, endgame: int, phase: int) -> int:
+        """Follow captures until the position is quiet, then return the static score."""
+
+        self._tick()
+        position = self.position
+        side = position.side
+        stand_pat = _blend(middlegame, endgame, phase, side)
+        if stand_pat >= beta:
+            return stand_pat
+        if stand_pat > alpha:
+            alpha = stand_pat
+        board = position.board
+        slot = 0 if side == WHITE else 1
+        for move in self._ordered(position.pseudo_moves(captures_only=True), 0, MAX_PLY + 1):
+            victim = abs(board[(move >> 7) & 127])
+            gain = PIECE_VALUES[victim] + (PIECE_VALUES[QUEEN] if (move >> 14) & 7 else 0)
+            if (move >> 17) == FLAG_EN_PASSANT:
+                gain = PIECE_VALUES[PAWN]
+            if stand_pat + gain + DELTA_MARGIN_CP < alpha:
+                continue
+            delta = move_delta(position, move)
+            position.push(move)
+            if position.is_attacked(position.kings[slot], -side):
+                position.pop()
+                continue
+            try:
+                score = -self._quiesce(-beta, -alpha, ply + 1, middlegame + delta[0], endgame + delta[1],
+                                       phase + delta[2])
+            finally:
+                position.pop()
+            if score >= beta:
+                return score
+            if score > alpha:
+                alpha = score
+        return alpha
+
+    def _ordered(self, moves: list[int], tt_move: int, ply: int) -> list[int]:
+        """Sort moves best-first: the remembered move, then captures (MVV-LVA), killers, history."""
+
+        board = self.position.board
+        killers = self.killers[ply] if ply <= MAX_PLY else (0, 0)
+        history = self.history
+
+        def priority(move: int) -> int:
+            """Return the sort key of one move (bigger is searched earlier)."""
+
+            if move == tt_move:
+                return 10_000_000
+            victim = board[(move >> 7) & 127]
+            if victim or (move >> 17) == FLAG_EN_PASSANT or (move >> 14) & 7:
+                # Most valuable victim, least valuable attacker.
+                return (1_000_000 + 10 * PIECE_VALUES[abs(victim)] - PIECE_VALUES[abs(board[move & 127])]
+                        + ((move >> 14) & 7) * 1_000)
+            if move == killers[0]:
+                return 900_000
+            if move == killers[1]:
+                return 800_000
+            return history.get(move & 0x3FFF, 0)
+
+        return sorted(moves, key=priority, reverse=True)
+
+
+def _to_tt(score: int, ply: int) -> int:
+    """Store mate scores relative to the stored node, so they stay right when reached by another path."""
+
+    if score >= MATE_THRESHOLD:
+        return score + ply
+    if score <= -MATE_THRESHOLD:
+        return score - ply
+    return score
+
+
+def _from_tt(score: int, ply: int) -> int:
+    """Undo ``_to_tt`` for a node ``ply`` plies from the root."""
+
+    if score >= MATE_THRESHOLD:
+        return score - ply
+    if score <= -MATE_THRESHOLD:
+        return score + ply
+    return score
+
+
+def search(position: Position, depth: int, nodes: int, stop_event: threading.Event | None = None,
+           margin: int = 0) -> SearchResult:
+    """Search ``position`` up to ``depth`` plies within about ``nodes`` nodes (see ``Searcher.run``)."""
+
+    return Searcher(position, nodes, stop_event).run(depth, margin)
+
+
+def choose_move(position: Position, level: Level, rng: random.Random,
+                stop_event: threading.Event | None = None) -> int:
+    """Return the move the bot plays at ``level`` (no opening book; see ``openings.pick_bot_move``).
+
+    The only legal move is played at once. Otherwise, with chance
+    ``blunder_chance`` a random legal move is played; else every root move's
+    score gets Gaussian noise of ``noise_cp`` centipawns and the best noisy
+    score wins. ``rng`` makes the choice repeatable.
+    """
+
+    legal = position.legal_moves()
+    if not legal:
+        raise ValueError("there is no move to choose in a finished position")
+    if len(legal) == 1:
+        return legal[0]
+    if level.blunder_chance and rng.random() < level.blunder_chance:
+        return rng.choice(legal)
+    result = search(position, level.depth, level.nodes, stop_event, margin=3 * level.noise_cp)
+    assert result.move is not None
+    if not level.noise_cp:
+        return result.move
+    noisy = [(score + rng.gauss(0.0, level.noise_cp), index) for index, (_move, score) in enumerate(result.root_scores)]
+    return result.root_scores[max(noisy)[1]][0]

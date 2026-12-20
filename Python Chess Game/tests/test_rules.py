@@ -300,6 +300,19 @@ class StateIntegrityTests(unittest.TestCase):
         self.assertEqual(position.side, BLACK)
         self.assertTrue(Position.from_fen("4k3/8/8/8/8/8/8/4R1K1 b - - 0 1").in_check())
 
+    def test_null_move_passes_the_turn_and_pops_back(self) -> None:
+        """A null move flips the side, clears en passant, and pops back exactly."""
+
+        position = play(Position.start(), "e4", "a6", "e5", "d5")
+        before = (position.fen(), position.zobrist, position.move_count)
+        position.push_null()
+        self.assertEqual(position.side, BLACK)
+        self.assertEqual(position.en_passant, 0)
+        self.assertEqual(position.zobrist, position.compute_hash())
+        self.assertEqual(position.repetition_count(), 1)
+        position.pop_null()
+        self.assertEqual((position.fen(), position.zobrist, position.move_count), before)
+
     def test_pop_with_nothing_to_undo_raises(self) -> None:
         """Popping past the starting position is a programming error."""
 

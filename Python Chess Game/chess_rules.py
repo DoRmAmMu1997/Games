@@ -199,8 +199,8 @@ class Position:
     - ``zobrist``: the hash of the position (see ``ZOBRIST_PIECE``).
     """
 
-    __slots__ = ("_undo", "board", "castling", "en_passant", "fullmove", "halfmove", "history", "kings", "side",
-                 "zobrist")
+    __slots__ = ("_null_undo", "_undo", "board", "castling", "en_passant", "fullmove", "halfmove", "history", "kings",
+                 "side", "zobrist")
 
     def __init__(self) -> None:
         """Create an empty, unusable shell; use ``start`` or ``from_fen`` instead."""
@@ -217,6 +217,8 @@ class Position:
         self.zobrist = 0
         # One tuple per pushed move, holding what ``pop`` needs to undo it.
         self._undo: list[tuple[int, int, int, int, int, int]] = []
+        # The same for ``push_null`` (en passant, halfmove clock, hash).
+        self._null_undo: list[tuple[int, int, int]] = []
         # The hash of every position so far (this one last), for repetitions.
         self.history: list[int] = []
 
@@ -354,6 +356,7 @@ class Position:
         clone.kings = self.kings[:]
         clone.zobrist = self.zobrist
         clone._undo = self._undo[:]
+        clone._null_undo = self._null_undo[:]
         clone.history = self.history[:]
         return clone
 
@@ -597,6 +600,32 @@ class Position:
         if side == BLACK:
             self.fullmove -= 1
         return move
+
+    def push_null(self) -> None:
+        """Pass the turn without moving (only the bot's search uses this; it is not a legal chess move).
+
+        Beginner note: the "null-move" trick asks "if I could skip my turn and
+        my opponent still cannot hurt me, this position is probably very good
+        for me". The halfmove clock is reset so a repetition is never counted
+        across a pass. ``pop_null`` must undo it before any real ``pop``.
+        """
+
+        self._null_undo.append((self.en_passant, self.halfmove, self.zobrist))
+        value = self.zobrist ^ ZOBRIST_BLACK_TO_MOVE
+        if self.en_passant:
+            value ^= ZOBRIST_EN_PASSANT[file_of(self.en_passant)]
+        self.en_passant = 0
+        self.halfmove = 0
+        self.side = -self.side
+        self.zobrist = value
+        self.history.append(value)
+
+    def pop_null(self) -> None:
+        """Undo the most recent ``push_null``."""
+
+        self.en_passant, self.halfmove, self.zobrist = self._null_undo.pop()
+        self.history.pop()
+        self.side = -self.side
 
     @property
     def move_count(self) -> int:
