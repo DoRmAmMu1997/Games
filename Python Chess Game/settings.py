@@ -7,7 +7,9 @@ progress survives both source runs and PyInstaller builds.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from audio import Note, midi
 
 # ---------------------------------------------------------------------------
 # Levels
@@ -125,3 +127,200 @@ UCI_EXTRA_SEARCH_DIRS = ("/usr/games",)
 CALIBRATION_MAX_PLIES = 300
 # Stockfish's thinking time per move in calibration games, in milliseconds.
 CALIBRATION_STOCKFISH_MOVETIME_MS = 300
+
+# ---------------------------------------------------------------------------
+# Sound
+# ---------------------------------------------------------------------------
+# Every sound is a recipe: a list of `Note`s that audio.py renders into
+# samples when the game starts (no audio files ship with the game). Pitches
+# are MIDI note numbers through `midi()`: 69 is A4 (440 Hz), +12 is one octave
+# up. Piece moves are soft wooden knocks; everything musical is in A minor /
+# C major, the key of the music, so effects that overlap the tune stay in tune.
+#
+# Beginner note:
+# - A "pluck" note has no sustain: it rises over a few milliseconds and then
+#   rings down over `ring` seconds, like a felt hammer striking a string.
+# - Volumes stay well under 1.0 on purpose: a move, a capture and a check can
+#   play at once, and their samples add up.
+SFX_PLUCK_ATTACK = 0.004  # A struck note reaches full volume this fast (s).
+SFX_PLUCK_RELEASE = 0.02  # Fade (s) used when the music loop cuts a pluck short.
+
+
+def pluck(pitch: float, start: float, ring: float, volume: float, voice: str = "pluck") -> Note:
+    """Return a struck note: a near-instant attack, then a ring down to silence.
+
+    Args:
+        pitch: MIDI note number (converted to Hz with `midi`).
+        start: Seconds from the start of the sound.
+        ring: Seconds the note takes to fade from full volume to silence.
+        volume: Peak loudness, 0 to 1.
+        voice: Wavetable name from audio.py; "pluck" is the soft keyboard tone.
+
+    Beginner note: in ADSR terms (attack, decay, sustain, release) this is a
+    tiny attack, a decay of `ring`, and sustain 0: the note is held just long
+    enough for the decay to reach silence.
+    """
+
+    return Note(midi(pitch), start, SFX_PLUCK_ATTACK + ring, voice, volume, attack=SFX_PLUCK_ATTACK, decay=ring,
+                sustain=0.0, release=SFX_PLUCK_RELEASE)
+
+
+def knock(rate: float, start: float, volume: float, ring: float = 0.03) -> Note:
+    """Return a short burst of noise: the "tock" of a wooden piece set down.
+
+    ``rate`` is how many new noise values play per second: a low rate sounds
+    dull and woody, a high one bright and clicky.
+    """
+
+    return Note(rate, start, 0.012, "noise", volume, attack=0.001, decay=ring, sustain=0.0, release=0.01)
+
+
+SFX_RECIPES: dict[str, list[Note]] = {
+    # A piece is set down: a woody knock with a low body note under it.
+    "move": [knock(1800.0, 0.0, 0.2), pluck(52, 0.0, 0.07, 0.16, voice="triangle")],
+    # A capture: a heavier double knock, the taken piece clattering away.
+    "capture": [
+        knock(1200.0, 0.0, 0.26, ring=0.05),
+        pluck(45, 0.0, 0.12, 0.24, voice="triangle"),
+        knock(2600.0, 0.07, 0.12),
+    ],
+    # Castling: king then rook, two quick knocks.
+    "castle": [knock(1800.0, 0.0, 0.18), knock(1500.0, 0.11, 0.18), pluck(52, 0.11, 0.08, 0.14, "triangle")],
+    # A pawn promotes: a rising C major sparkle.
+    "promote": [pluck(pitch, index * 0.06, 0.3, 0.17, voice="sine") for index, pitch in enumerate((72, 76, 79, 84))],
+    # Check: a clear two-note warning, a fourth apart.
+    "check": [pluck(76, 0.0, 0.18, 0.2, voice="sine"), pluck(81, 0.09, 0.3, 0.2, voice="sine")],
+    # A click on a square the selected piece cannot reach: a soft low "nope".
+    "illegal": [pluck(48, 0.0, 0.06, 0.16, voice="square"), pluck(47, 0.08, 0.08, 0.14, voice="square")],
+    # A piece is picked up: a tiny, quiet tick.
+    "select": [knock(4200.0, 0.0, 0.05, ring=0.02), pluck(88, 0.0, 0.04, 0.05, voice="sine")],
+    # A short, soft two-note click for every button.
+    "click": [pluck(84, 0.0, 0.05, 0.2, voice="sine"), pluck(91, 0.012, 0.04, 0.07, voice="sine")],
+    # A new game begins: an open A minor chord, struck low to high.
+    "start": [pluck(pitch, index * 0.08, 0.5, 0.16) for index, pitch in enumerate((57, 64, 69, 72))],
+}
+# The fewest seconds between two plays of the same effect. The autotest
+# plays a move every frame; these keep such bursts a gentle patter.
+SFX_COOLDOWNS: dict[str, float] = {"move": 0.03, "capture": 0.03, "click": 0.04, "illegal": 0.15, "select": 0.03}
+
+# Game-over jingles: the music fades out and one of these plays.
+SFX_RECIPES.update(
+    {
+        # The human won: an ascending A major fanfare that settles on a chord.
+        "win": [
+            *(pluck(pitch, index * 0.12, 0.3, 0.24) for index, pitch in enumerate((69, 73, 76, 81))),
+            *(Note(midi(pitch), 0.5, 0.7, "triangle", 0.12, attack=0.03, decay=0.2, sustain=0.6, release=0.6)
+              for pitch in (81, 85, 88)),
+            Note(midi(45), 0.5, 0.7, "sine", 0.22, attack=0.05, decay=0.2, sustain=0.8, release=0.6),
+        ],
+        # The bot won: a gentle descending A minor phrase.
+        "lose": [
+            Note(midi(76), 0.0, 0.26, "triangle", 0.24, attack=0.015, decay=0.1, sustain=0.6, release=0.2),
+            Note(midi(72), 0.32, 0.26, "triangle", 0.24, attack=0.015, decay=0.1, sustain=0.6, release=0.2),
+            Note(midi(69), 0.64, 0.7, "triangle", 0.26, attack=0.015, decay=0.2, sustain=0.6, release=0.5),
+            Note(midi(45), 0.64, 0.7, "sine", 0.2, attack=0.2, decay=0.2, sustain=0.8, release=0.5),
+        ],
+        # A draw: two calm notes that come to rest on an open fifth.
+        "draw": [
+            pluck(72, 0.0, 0.4, 0.2),
+            pluck(74, 0.3, 0.4, 0.2),
+            *(Note(midi(pitch), 0.6, 0.6, "triangle", 0.12, attack=0.03, decay=0.2, sustain=0.6, release=0.5)
+              for pitch in (64, 71)),
+        ],
+        # The Final Boss is unlocked: a low, ominous rumble, then a minor fanfare.
+        "unlock": [
+            Note(midi(33), 0.0, 0.9, "triangle", 0.28, glide=8.0, attack=0.2, decay=0.3, sustain=0.7, release=0.4),
+            Note(160.0, 0.0, 0.6, "noise", 0.05, attack=0.3, decay=0.3, sustain=0.4, release=0.3),
+            *(pluck(pitch, 0.7 + index * 0.11, 0.4, 0.22, voice="square") for index, pitch in enumerate((57, 60, 64))),
+            Note(midi(69), 1.05, 0.8, "triangle", 0.22, attack=0.02, decay=0.2, sustain=0.7, release=0.6),
+            Note(midi(45), 1.05, 0.8, "sine", 0.2, attack=0.05, decay=0.2, sustain=0.8, release=0.6),
+        ],
+    }
+)
+
+# Music: a calm waltz in A minor, rendered once into a loop that plays on the
+# reserved mixer channel 0 (see `music_notes`). A soft keyboard melody rides
+# an "oom-pah-pah": the bass plays the chord's root on beat 1, and a quiet
+# chord answers on beats 2 and 3.
+MUSIC_BPM = 96  # Beats per minute: an unhurried waltz, good for thinking.
+MUSIC_BEATS_PER_BAR = 3
+MUSIC_BEAT_SECONDS = 60.0 / MUSIC_BPM
+MUSIC_VOLUME = 0.2  # Channel volume: low, so effects sit on top of the music.
+MUSIC_FADE_IN_MS = 1800
+MUSIC_GAME_OVER_FADE_MS = 700
+# Each chord: (bass root, the three notes of the "pah-pah"), as MIDI numbers.
+MUSIC_CHORDS: dict[str, tuple[int, tuple[int, int, int]]] = {
+    "Am": (45, (57, 60, 64)),
+    "F": (41, (57, 60, 65)),
+    "C": (48, (55, 60, 64)),
+    "G": (43, (55, 59, 62)),
+    "Dm": (50, (57, 62, 65)),
+    "E": (40, (56, 59, 64)),
+}
+# The tune, one bar per entry: the chord, then the melody notes as (beat in
+# the bar, length in beats, MIDI pitch). Bars 1-8 ask a question that ends on
+# the home chord; bars 9-16 climb higher and fall back home.
+MUSIC_SCORE: tuple[tuple[str, tuple[tuple[float, float, int], ...]], ...] = (
+    ("Am", ((0, 1, 76), (1, 1, 72), (2, 1, 69))),
+    ("F", ((0, 2, 77), (2, 1, 76))),
+    ("C", ((0, 1, 79), (1, 1, 76), (2, 1, 72))),
+    ("G", ((0, 3, 74),)),
+    ("Am", ((0, 1, 72), (1, 1, 76), (2, 1, 81))),
+    ("Dm", ((0, 2, 77), (2, 1, 74))),
+    ("E", ((0, 1, 71), (1, 1, 74), (2, 1, 80))),
+    ("Am", ((0, 3, 76),)),
+    ("F", ((0, 1, 72), (1, 1, 77), (2, 1, 81))),
+    ("C", ((0, 2, 79), (2, 1, 76))),
+    ("Dm", ((0, 1, 74), (1, 1, 77), (2, 1, 81))),
+    ("E", ((0, 3, 80),)),
+    ("Am", ((0, 1, 81), (1, 1, 76), (2, 1, 72))),
+    ("F", ((0, 1, 77), (1, 1, 72), (2, 1, 69))),
+    ("E", ((0, 1, 71), (1, 1, 68), (2, 1, 64))),
+    ("Am", ((0, 3, 69),)),
+)
+MUSIC_BARS = len(MUSIC_SCORE)
+# 16 bars x 3 beats = 48 beats, and one beat is 60 / 96 s, so 48 x 0.625 = 30 s exactly.
+MUSIC_LOOP_SECONDS = MUSIC_BARS * MUSIC_BEATS_PER_BAR * MUSIC_BEAT_SECONDS
+MUSIC_MELODY_VOLUME = 0.2
+MUSIC_MELODY_RING = 1.6  # A melody note rings this many times its written length (legato).
+MUSIC_BASS_VOLUME = 0.22
+MUSIC_BASS_RING = 1.6  # Beats a bass note rings.
+MUSIC_CHORD_VOLUME = 0.05  # Per chord note; three of them sound together.
+MUSIC_CHORD_RING = 0.6  # Beats an off-beat chord rings.
+
+
+def music_notes() -> list[Note]:
+    """Return one loop of the waltz (see `MUSIC_SCORE`).
+
+    Every note ends by `MUSIC_LOOP_SECONDS`: a note that would ring past the
+    end is shortened so its release fade finishes exactly there, so the loop
+    restarts without a click.
+
+    Beginner note: times are worked out in beats and turned into seconds by
+    multiplying by `MUSIC_BEAT_SECONDS`, so changing `MUSIC_BPM` speeds up or
+    slows down the whole tune (and the loop length) together.
+    """
+
+    beat = MUSIC_BEAT_SECONDS
+    notes: list[Note] = []
+    for bar, (chord, melody) in enumerate(MUSIC_SCORE):
+        start = bar * MUSIC_BEATS_PER_BAR * beat
+        root, triad = MUSIC_CHORDS[chord]
+        for at, length, pitch in melody:
+            notes.append(pluck(pitch, start + at * beat, length * beat * MUSIC_MELODY_RING, MUSIC_MELODY_VOLUME))
+        notes.append(pluck(root, start, MUSIC_BASS_RING * beat, MUSIC_BASS_VOLUME, "triangle"))
+        for beat_index in (1, 2):
+            for pitch in triad:
+                notes.append(pluck(pitch, start + beat_index * beat, MUSIC_CHORD_RING * beat, MUSIC_CHORD_VOLUME))
+    # Fit every note inside the loop: one that would ring past the end gets a
+    # shorter held part so its release ends exactly at MUSIC_LOOP_SECONDS; one
+    # that starts too late for even its release to fit is dropped.
+    fitted = []
+    for note in notes:
+        room = MUSIC_LOOP_SECONDS - note.start - note.release
+        if note.end > MUSIC_LOOP_SECONDS:
+            if room <= 0:
+                continue
+            note = replace(note, length=room)
+        fitted.append(note)
+    return fitted
