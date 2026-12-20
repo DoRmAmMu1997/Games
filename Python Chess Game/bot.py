@@ -5,20 +5,27 @@ it, the game would freeze. ``BotWorker`` instead thinks on its own copy of the
 position in a background thread; the window checks ``done`` once per frame and
 plays ``move`` when it is ready.
 
+Levels 6-11 are played by Stockfish through one ``StockfishSession`` that
+the whole app shares. If Stockfish is missing or fails, the worker plays our
+own engine at full strength instead and reports the failure in ``error``.
+
 Beginner note: a *thread* runs code alongside the main program. Two threads
 must not change the same object at once, so the worker never touches the
 real game: it gets a copy of the position, and only the window (the main
-thread) ever plays the chosen move.
+thread) ever plays the chosen move. The Stockfish session has a lock, so two
+workers can never talk to the engine at the same time either.
 """
 
 from __future__ import annotations
 
 import random
 import threading
+from dataclasses import replace
 
 import openings
-from chess_rules import Position
-from settings import FINAL_BOSS_FALLBACK, FINAL_BOSS_LEVEL, LEVEL_COUNT, LEVELS, Level
+from chess_rules import Position, move_to_uci
+from settings import FINAL_BOSS, FINAL_BOSS_LEVEL, LEVEL_COUNT, LEVELS, Level
+from stockfish import UciEngine, UciError
 
 
 def level_settings(number: int) -> Level:
@@ -27,23 +34,88 @@ def level_settings(number: int) -> Level:
     if 1 <= number <= LEVEL_COUNT:
         return LEVELS[number - 1]
     if number == FINAL_BOSS_LEVEL:
-        return FINAL_BOSS_FALLBACK
+        return FINAL_BOSS
     raise ValueError(f"there is no level {number}")
+
+
+def own_engine_version(level: Level) -> Level:
+    """Return ``level`` as played by our own engine (Stockfish levels fall back to full strength)."""
+
+    return level if level.stockfish_elo is None else replace(level, stockfish_elo=None)
+
+
+class StockfishSession:
+    """One Stockfish process shared by every game, started the first time it is needed.
+
+    ``command`` is the program to run (the Stockfish path, or a fake engine in
+    tests). After any failure the session is ``broken`` for good: the game
+    then plays on with our own engine rather than retrying a sick engine on
+    every move.
+    """
+
+    def __init__(self, command: list[str]) -> None:
+        """Remember how to start the engine; nothing starts yet."""
+
+        self._command = list(command)
+        self._engine: UciEngine | None = None
+        self._elo: int | None = None
+        self._lock = threading.Lock()
+        self.broken = False
+
+    def best_move(self, position: Position, level: Level) -> int:
+        """Return Stockfish's move for ``position`` at ``level``'s Elo, raising UciError on any failure."""
+
+        assert level.stockfish_elo is not None
+        with self._lock:
+            if self.broken:
+                raise UciError("Stockfish is not available")
+            try:
+                if self._engine is None:
+                    self._engine = UciEngine(self._command)
+                if self._elo != level.stockfish_elo:
+                    self._engine.configure({"UCI_LimitStrength": "true", "UCI_Elo": str(level.stockfish_elo)})
+                    self._elo = level.stockfish_elo
+                start = position.copy()
+                while start.move_count:
+                    start.pop()
+                moves = [move_to_uci(move) for move in position.played_moves]
+                return position.parse_uci(self._engine.best_move(start.fen(), moves, level.movetime_ms))
+            except (UciError, ValueError) as error:
+                self.broken = True
+                self._shut_down()
+                raise UciError(f"Stockfish failed: {error}") from error
+
+    def close(self) -> None:
+        """Stop the engine process, if it was started."""
+
+        with self._lock:
+            self._shut_down()
+
+    def _shut_down(self) -> None:
+        """Close the engine (the caller holds the lock)."""
+
+        if self._engine is not None:
+            self._engine.close()
+            self._engine = None
 
 
 class BotWorker:
     """Chooses one move for ``position`` at ``level``, on a thread unless ``threaded`` is False.
 
-    ``seed`` makes the choice repeatable. After ``done`` turns True, ``move``
-    holds the move, or ``error`` holds the exception if thinking failed (the
-    window logs it and recovers instead of waiting forever).
+    ``seed`` makes the choice repeatable. ``stockfish`` is the shared session
+    for levels that Stockfish plays (None when there is no Stockfish). After
+    ``done`` turns True, ``move`` holds the move. ``error`` holds an exception
+    if something failed: thinking itself (then ``move`` is None and the
+    window recovers), or Stockfish (then our engine still chose ``move``).
     """
 
-    def __init__(self, position: Position, level: Level, seed: int, *, threaded: bool = True) -> None:
+    def __init__(self, position: Position, level: Level, seed: int, *, threaded: bool = True,
+                 stockfish: StockfishSession | None = None) -> None:
         """Prepare to think about a private copy of ``position``."""
 
         self._position = position.copy()
         self._level = level
+        self._stockfish = stockfish
         self._rng = random.Random(seed)
         self._threaded = threaded
         self._stop = threading.Event()
@@ -63,7 +135,14 @@ class BotWorker:
         """Choose the move; any error is kept for the window rather than lost with the thread."""
 
         try:
-            self.move = openings.pick_bot_move(self._position, self._level, self._rng, self._stop)
+            level, session = self._level, self._stockfish
+            if level.stockfish_elo is not None and session is not None and not session.broken:
+                try:
+                    self.move = session.best_move(self._position, level)
+                    return
+                except UciError as error:
+                    self.error = error  # reported to the window; our engine steps in below
+            self.move = openings.pick_bot_move(self._position, own_engine_version(level), self._rng, self._stop)
         # Any failure is caught: an exception escaping a thread would be lost,
         # and the window would wait for a move forever.
         except Exception as error:

@@ -386,6 +386,7 @@ class Searcher:
         self.killers = [[0, 0] for _ in range(MAX_PLY + 2)]
         self.history: dict[int, int] = {}
         self.structure_cache: dict[int, tuple[int, int]] = {}
+        self.structure_limit = STRUCTURE_CACHE_MAX
 
     # ------------------------------------------------------------ driver
     def run(self, max_depth: int, margin: int) -> SearchResult:
@@ -456,7 +457,7 @@ class Searcher:
         key = position.zobrist
         structure = self.structure_cache.get(key)
         if structure is None:
-            if len(self.structure_cache) >= STRUCTURE_CACHE_MAX:
+            if len(self.structure_cache) >= self.structure_limit:
                 self.structure_cache.clear()
             structure = self.structure_cache[key] = structure_parts(position)
         return _blend(middlegame + structure[0], endgame + structure[1], phase, position.side)

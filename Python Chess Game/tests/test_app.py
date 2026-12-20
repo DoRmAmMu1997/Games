@@ -25,11 +25,13 @@ if str(GAME_DIR) not in sys.path:
 import pygame
 
 import main
+from bot import StockfishSession
 from chess_rules import BLACK, KNIGHT, QUEEN, WHITE, parse_square
 from game import ChessGame
 from settings import BOT_MAX_THINK_MS, BOT_MIN_DELAY_MS, FINAL_BOSS_LEVEL, LEVEL_COUNT, SCREEN_HEIGHT, SCREEN_WIDTH
 
 MATE_IN_ONE = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"  # Qg7#
+FAKE_UCI = Path(__file__).with_name("fake_uci.py")
 
 
 class AppTestCase(unittest.TestCase):
@@ -58,6 +60,10 @@ class AppTestCase(unittest.TestCase):
             patcher = mock.patch.object(main, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # No real Stockfish in these tests: every machine then behaves the same.
+        no_stockfish = mock.patch.object(main, "find_stockfish", return_value=None)
+        no_stockfish.start()
+        self.addCleanup(no_stockfish.stop)
 
     def make_app(self, persist: bool = True) -> main.ChessApp:
         """Build an app whose bot thinks inside the frame."""
@@ -455,6 +461,73 @@ class BotPacingTests(AppTestCase):
             app._update(BOT_MIN_DELAY_MS)
         self.assertEqual(len(game.sans), 1)
         self.assertIn("boom", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+
+
+class StockfishLevelTests(AppTestCase):
+    """Levels 6-11 ask Stockfish, and say so when our engine has to stand in."""
+
+    def fake_session(self, mode: str) -> StockfishSession:
+        """Return a session driving the fake UCI engine in ``mode``."""
+
+        log = self.save_dir.parent / "uci.log"
+        session = StockfishSession([sys.executable, str(FAKE_UCI), mode, str(log)])
+        self.addCleanup(session.close)
+        return session
+
+    def test_a_stockfish_level_plays_stockfish_moves(self) -> None:
+        """At Level 6 the bot's move comes from the engine."""
+
+        app = self.make_app()
+        app.stockfish = self.fake_session("good")
+        game = self.start(app, colour=BLACK, level=6)
+        self.let_bot_move(app)
+        self.assertEqual(game.sans, ["e4"])
+        self.assertIsNone(app._stockfish_note(6))
+
+    def test_a_crashing_stockfish_is_logged_and_noticed(self) -> None:
+        """A crash is logged, our engine still moves, and the panel says what happened."""
+
+        app = self.make_app()
+        app.stockfish = self.fake_session("crash")
+        game = self.start(app, colour=BLACK, level=6)
+        self.let_bot_move(app)
+        self.assertEqual(len(game.sans), 1)
+        self.assertIn("Stockfish failed", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        self.assertIn("stopped responding", app._stockfish_note(6) or "")
+        app._draw()
+
+    def test_without_stockfish_the_levels_carry_a_note(self) -> None:
+        """No Stockfish: levels 6-11 explain that our engine plays them; 1-5 need no note."""
+
+        app = self.make_app()
+        self.assertIsNone(app.stockfish)
+        self.assertIsNone(app._stockfish_note(5))
+        self.assertIn("not found", app._stockfish_note(6) or "")
+        self.assertIn("not found", app._stockfish_note(FINAL_BOSS_LEVEL) or "")
+        self.assertEqual(app._strength_text(3), "about 1020 Elo")
+        self.assertEqual(app._strength_text(6), "1360 Elo - Stockfish")
+        self.assertEqual(app._strength_text(FINAL_BOSS_LEVEL), "about 2850 Elo - Stockfish")
+        app._on_button("play")
+        app.setup_level = 7
+        app._draw()
+        self.start(app, level=7)
+        app._draw()
+
+    def test_the_session_is_closed_when_the_app_stops(self) -> None:
+        """Quitting the loop shuts Stockfish down."""
+
+        app = self.make_app()
+        app.stockfish = mock.Mock()
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        app.run()
+        app.stockfish.close.assert_called_once()
+
+    def test_a_found_stockfish_gets_a_session(self) -> None:
+        """When a binary is found the app prepares (but does not start) a session."""
+
+        with mock.patch.object(main, "find_stockfish", return_value="/opt/stockfish"):
+            app = self.make_app()
+        self.assertIsInstance(app.stockfish, StockfishSession)
 
 
 class PersistenceTests(AppTestCase):

@@ -43,7 +43,7 @@ import audio
 import openings
 import ui
 from board_render import BoardView
-from bot import BotWorker, level_settings
+from bot import BotWorker, StockfishSession, level_settings
 from chess_rules import (
     BISHOP,
     BLACK,
@@ -110,6 +110,7 @@ from settings import (
     music_notes,
 )
 from settings import WHITE as WHITE_TEXT
+from stockfish import find_stockfish
 
 # ---------------------------------------------------------------------------
 # Screen layout, in logical pixels.
@@ -487,6 +488,10 @@ class ChessApp:
         self.sounds = audio.SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
         self.music = audio.MusicPlayer(music_notes, MUSIC_LOOP_SECONDS, MUSIC_VOLUME)
         self.music.start(MUSIC_FADE_IN_MS)
+        # Levels 6-11 are played by Stockfish, started the first time it is needed.
+        # Without it those levels fall back to our own engine at full strength.
+        stockfish_path = find_stockfish(Path(_resource_path(".")))
+        self.stockfish = StockfishSession([stockfish_path]) if stockfish_path else None
 
         self.screen = "menu"
         self.game: ChessGame | None = None
@@ -672,6 +677,8 @@ class ChessApp:
             if max_frames is not None and frames >= max_frames:
                 break
         self._cancel_bot()
+        if self.stockfish is not None:
+            self.stockfish.close()
 
     def _handle_event(self, event: pygame.event.Event) -> None:
         """Route one pygame event to the matching handler."""
@@ -1016,7 +1023,7 @@ class ChessApp:
             return
         if self.worker is None:
             self.worker = BotWorker(game.position, level_settings(game.level), self.rng.getrandbits(32),
-                                    threaded=self.threaded_bot)
+                                    threaded=self.threaded_bot, stockfish=self.stockfish)
             self.bot_elapsed_ms = 0
             self.worker.start()
             return
@@ -1026,11 +1033,14 @@ class ChessApp:
         if not self.worker.done or (self.bot_elapsed_ms < BOT_MIN_DELAY_MS and not self.instant_bot):
             return
         worker, self.worker = self.worker, None
+        if worker.error is not None and self.persist:
+            # Logged even when our engine stepped in, so a failing Stockfish shows up.
+            _log_error(worker.error)
         move = worker.move
         if move is None or move not in game.legal_moves():
-            # A failed search must never stall the game: log it and play any legal move.
-            if self.persist:
-                _log_error(worker.error or ValueError("the bot returned no legal move"))
+            # A failed search must never stall the game: play any legal move.
+            if worker.error is None and self.persist:
+                _log_error(ValueError("the bot returned no legal move"))
             move = game.legal_moves()[0]
         self._play_move(move)
 
@@ -1152,12 +1162,13 @@ class ChessApp:
                      BOSS_PURPLE if self.setup_level == FINAL_BOSS_LEVEL else WHITE_TEXT, center=True)
         card = SETUP_CARD_RECT
         pygame.draw.rect(window, PANEL_CARD, card, border_radius=12)
-        settings_for = level_settings(self.setup_level)
-        strength = ("about world-champion strength" if self.setup_level == FINAL_BOSS_LEVEL
-                    else f"about {settings_for.elo} Elo")
-        ui.draw_text(window, fonts["body"], strength, (card.x + 18, card.y + 16), GOLD)
+        ui.draw_text(window, fonts["body"], self._strength_text(self.setup_level), (card.x + 18, card.y + 16), GOLD)
         ui.draw_wrapped(window, fonts["small"], level_blurb(self.setup_level),
-                        pygame.Rect(card.x + 18, card.y + 56, card.width - 36, 150), WHITE_TEXT)
+                        pygame.Rect(card.x + 18, card.y + 56, card.width - 36, 100), WHITE_TEXT)
+        note = self._stockfish_note(self.setup_level)
+        if note:
+            ui.draw_wrapped(window, fonts["small"], note, pygame.Rect(card.x + 18, card.y + 164, card.width - 36, 80),
+                            DANGER)
         record = self.stats["results"][str(self.setup_level)]
         ui.draw_text(window, fonts["small"],
                      f"Your record: {record['wins']} won, {record['losses']} lost, {record['draws']} drawn",
@@ -1174,7 +1185,7 @@ class ChessApp:
         boss = game.level == FINAL_BOSS_LEVEL
         ui.draw_text(window, fonts["header"], level_title(game.level), (card.x + 16, card.y + 12),
                      BOSS_PURPLE if boss else WHITE_TEXT)
-        detail = "world-champion strength" if boss else f"about {level_settings(game.level).elo} Elo"
+        detail = self._strength_text(game.level)
         if game.human_colour is not None:
             detail += f" - you play {'White' if game.human_colour == WHITE else 'Black'}"
         ui.draw_text(window, fonts["small"], ui.ellipsize(fonts["small"], detail, card.width - 32),
@@ -1186,9 +1197,33 @@ class ChessApp:
                          (PANEL_X, PLAY_OPENING_Y), GOLD)
         self._draw_move_list()
         ui.draw_wrapped(window, fonts["body"], self._status_text(), PLAY_STATUS_RECT, WHITE_TEXT)
-        hint = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound"
-        ui.draw_text(window, fonts["tiny"], ui.ellipsize(fonts["tiny"], hint, PANEL_WIDTH), (PANEL_X, PLAY_HINT_Y),
-                     DISABLED)
+        note = self._stockfish_note(game.level)
+        if note:
+            ui.draw_wrapped(window, fonts["tiny"], note, pygame.Rect(PANEL_X, PLAY_HINT_Y, PANEL_WIDTH, 44), DANGER)
+        else:
+            hint = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound"
+            ui.draw_text(window, fonts["tiny"], ui.ellipsize(fonts["tiny"], hint, PANEL_WIDTH), (PANEL_X, PLAY_HINT_Y),
+                         DISABLED)
+
+    def _strength_text(self, number: int) -> str:
+        """Return a level's strength line: an estimate for our engine, the setting for Stockfish's levels."""
+
+        level = level_settings(number)
+        if level.stockfish_elo is None:
+            return f"about {level.elo} Elo"
+        prefix = "about " if number == FINAL_BOSS_LEVEL else ""
+        return f"{prefix}{level.elo} Elo - Stockfish"
+
+    def _stockfish_note(self, number: int) -> str | None:
+        """Return a warning when a Stockfish level will be played by our engine instead, else None."""
+
+        if level_settings(number).stockfish_elo is None:
+            return None
+        if self.stockfish is None:
+            return "Stockfish was not found, so our own engine plays this level at full strength."
+        if self.stockfish.broken:
+            return "Stockfish stopped responding, so our own engine plays on at full strength."
+        return None
 
     def _draw_trays(self) -> None:
         """Show the pieces each side has captured and the material balance."""

@@ -35,7 +35,7 @@ from chess_rules import (
     rank_of,
     square,
 )
-from settings import FINAL_BOSS_FALLBACK, LEVEL_COUNT, LEVELS
+from settings import FINAL_BOSS, LEVEL_COUNT, LEVELS
 
 
 def best_uci(fen: str, depth: int = 4, nodes: int = 60_000) -> str:
@@ -299,33 +299,41 @@ class BudgetTests(unittest.TestCase):
         engine.search(position, 3, 6_000)
         self.assertEqual(position.fen(), before)
 
-    def test_a_full_transposition_table_is_cleared(self) -> None:
-        """The table never grows past its limit."""
+    def test_full_caches_are_cleared(self) -> None:
+        """The transposition table and the structure cache never grow past their limits."""
 
         searcher = engine.Searcher(Position.start(), 20_000)
         searcher.tt_limit = 50
+        searcher.structure_limit = 40
         searcher.run(4, 0)
         self.assertLessEqual(len(searcher.tt), 50)
+        self.assertLessEqual(len(searcher.structure_cache), 40)
 
 
 class LevelTests(unittest.TestCase):
     """The level table rises steadily, and weakening really weakens."""
 
     def test_ten_levels_from_800_to_1800(self) -> None:
-        """Elo rises from 800 to 1800 while look-ahead grows and noise shrinks."""
+        """Our engine plays 1-5 with steadily more look-ahead; Stockfish plays 6-10 at exactly its label."""
 
         self.assertEqual(len(LEVELS), LEVEL_COUNT)
-        self.assertEqual((LEVELS[0].elo, LEVELS[-1].elo), (800, 1800))
+        self.assertEqual([level.elo for level in LEVELS], [800, 910, 1020, 1130, 1240, 1360, 1470, 1580, 1690, 1800])
         self.assertEqual([level.number for level in LEVELS], list(range(1, LEVEL_COUNT + 1)))
-        for weaker, stronger in itertools.pairwise(LEVELS):
+        own = [level for level in LEVELS if level.stockfish_elo is None]
+        self.assertEqual([level.number for level in own], [1, 2, 3, 4, 5])
+        for weaker, stronger in itertools.pairwise(own):
             with self.subTest(level=stronger.number):
-                self.assertGreater(stronger.elo, weaker.elo)
                 self.assertGreaterEqual(stronger.depth, weaker.depth)
                 self.assertGreater(stronger.nodes, weaker.nodes)
                 self.assertLessEqual(stronger.noise_cp, weaker.noise_cp)
                 self.assertLessEqual(stronger.blunder_chance, weaker.blunder_chance)
                 self.assertGreaterEqual(stronger.book_plies, weaker.book_plies)
-        self.assertGreater(FINAL_BOSS_FALLBACK.nodes, LEVELS[-1].nodes)
+        for level in (*LEVELS[5:], FINAL_BOSS):
+            with self.subTest(level=level.number):
+                self.assertEqual(level.stockfish_elo, level.elo)
+                self.assertGreater(level.movetime_ms, 0)
+                self.assertGreaterEqual(level.nodes, own[-1].nodes)  # the fallback is at least Level 5
+        self.assertGreater(FINAL_BOSS.stockfish_elo or 0, LEVELS[-1].elo)
 
     def test_the_only_legal_move_is_played_at_once(self) -> None:
         """No thinking (and no random blunder) when there is just one move."""
@@ -354,9 +362,9 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(move_to_uci(engine.choose_move(mate, LEVELS[-1], random.Random(0))), "a1a8")
 
     def test_a_level_without_noise_plays_the_search_move(self) -> None:
-        """The Final Boss fallback has no noise, so it plays exactly what the search found."""
+        """Full strength has no noise, so it plays exactly what the search found."""
 
-        quick_boss = replace(FINAL_BOSS_FALLBACK, nodes=5_000)
+        quick_boss = replace(FINAL_BOSS, stockfish_elo=None, nodes=5_000)
         mate = Position.from_fen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
         self.assertEqual(move_to_uci(engine.choose_move(mate, quick_boss, random.Random(0))), "a1a8")
 

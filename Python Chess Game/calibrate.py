@@ -5,10 +5,12 @@ Run it from this folder, for example::
     python calibrate.py --level 10 --stockfish-elo 1800 --games 24
     python calibrate.py --ladder --games 24
 
-The first plays a level against Stockfish limited to a given Elo
-(``UCI_LimitStrength``); Stockfish 16's limit goes down to 1320, so those
-games anchor the upper levels. The second plays every level against the next
-one up, which measures the gaps all the way down to Level 1. Colours
+The first plays one of our engine's levels (1-5) against Stockfish limited to
+a given Elo (``UCI_LimitStrength``, thinking as long as at levels 6-10);
+Stockfish 16's limit goes down to 1320, so those games anchor Level 5. The
+second plays each of our levels against the next one up, which measures the
+gaps all the way down to Level 1. (Levels 6-10 are Stockfish itself, so
+their labels need no measuring.) Colours
 alternate, and every game has its own seed, so a run is repeatable.
 
 Beginner note: if a player scores a fraction ``s`` of the points against an
@@ -29,7 +31,7 @@ from typing import Protocol
 
 import openings
 from chess_rules import START_FEN, WHITE, Position, move_to_uci
-from settings import CALIBRATION_MAX_PLIES, CALIBRATION_STOCKFISH_MOVETIME_MS, LEVELS, Level
+from settings import CALIBRATION_MAX_PLIES, LEVELS, STOCKFISH_MOVETIME_MS, Level
 from stockfish import UciEngine, find_stockfish
 
 
@@ -69,7 +71,7 @@ class StockfishPlayer:
         """Ask Stockfish for its move (``rng`` is unused: Stockfish has its own)."""
 
         reply = self.engine.best_move(START_FEN, [move_to_uci(move) for move in position.played_moves],
-                                      CALIBRATION_STOCKFISH_MOVETIME_MS)
+                                      STOCKFISH_MOVETIME_MS)
         return position.parse_uci(reply)
 
 
@@ -154,7 +156,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         if args.ladder:
-            for level in range(1, len(LEVELS)):
+            own = [level.number for level in LEVELS if level.stockfish_elo is None]
+            for level in own[:-1]:
                 jobs = [(level, level + 1, args.seed * 1_000 + game) for game in range(args.games)]
                 _report(f"Level {level} vs Level {level + 1}", list(pool.map(_level_vs_level, jobs)))
         if args.level and args.stockfish_elo:

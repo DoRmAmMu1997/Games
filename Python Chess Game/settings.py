@@ -83,24 +83,37 @@ ICON_FILE = "chess_icon.png"
 # ---------------------------------------------------------------------------
 # Levels
 # ---------------------------------------------------------------------------
-# Levels 1-10 are our own engine, from about 800 to about 1800 Elo. Level 11,
-# "The Final Boss", stays hidden until the player wins a game at Level 10
-# without takebacks.
+# The ladder is a hybrid. Levels 1-5 are our own engine (engine.py), tuned
+# with calibrate.py to about 800, 910, 1020, 1130 and 1240 Elo. Levels 6-10
+# are Stockfish held back with its own UCI_LimitStrength setting to exactly
+# 1360, 1470, 1580, 1690 and 1800, so every label sits on the same scale.
+# Level 11, "The Final Boss", is Stockfish at about 2850 and stays hidden
+# until the player wins a game at Level 10 without takebacks. Without a
+# Stockfish binary, levels 6-11 fall back to our engine at full strength.
 LEVEL_COUNT = 10
 FINAL_BOSS_LEVEL = LEVEL_COUNT + 1
+# Stockfish's thinking time per move at levels 6-10 (and in calibrate.py, so
+# our levels are measured against the very same opponent), and for the boss.
+STOCKFISH_MOVETIME_MS = 500
+FINAL_BOSS_MOVETIME_MS = 1500
+FINAL_BOSS_ELO = 2850
 
 
 @dataclass(frozen=True)
 class Level:
     """How strongly the bot plays at one level.
 
-    Beginner note: the bot is weakened in four ways. ``depth`` and ``nodes``
-    limit how far ahead it looks (a "node" is one position it examines).
-    ``noise_cp`` adds random centipawns (hundredths of a pawn) to each move's
-    score, so a weaker bot sometimes prefers a slightly worse move.
-    ``blunder_chance`` is the chance of playing a random legal move instead of
-    thinking at all. ``book_plies`` is how many half-moves of the opening book
-    it may use. The ``elo`` label is approximate, measured by ``calibrate.py``.
+    Beginner note: our own engine is weakened in four ways. ``depth`` and
+    ``nodes`` limit how far ahead it looks (a "node" is one position it
+    examines). ``noise_cp`` adds random centipawns (hundredths of a pawn) to
+    each move's score, so a weaker bot sometimes prefers a slightly worse
+    move. ``blunder_chance`` is the chance of playing a random legal move
+    instead of thinking at all. ``book_plies`` is how many half-moves of the
+    opening book it may use.
+
+    When ``stockfish_elo`` is set, Stockfish plays instead, limited to that
+    Elo and thinking ``movetime_ms`` per move; the engine fields then describe
+    the fallback used when Stockfish is not available.
     """
 
     number: int
@@ -111,44 +124,43 @@ class Level:
     noise_cp: int
     blunder_chance: float
     book_plies: int
+    stockfish_elo: int | None = None
+    movetime_ms: int = 0
 
 
-# Ten levels from about 800 to about 1800 Elo, in ~111-point steps rounded to
-# the nearest 10. Each step adds look-ahead and removes noise and blunders.
+# Our engine at full strength: no noise, no blunders, a deep search and the
+# whole opening book. Levels 6-11 fall back to it when Stockfish is missing.
+FULL_STRENGTH = Level(0, "Full strength", 0, depth=64, nodes=400_000, noise_cp=0, blunder_chance=0.0, book_plies=16)
+
 LEVELS = (
-    Level(1, "Level 1", 800, depth=1, nodes=400, noise_cp=260, blunder_chance=0.20, book_plies=2),
-    Level(2, "Level 2", 910, depth=1, nodes=600, noise_cp=200, blunder_chance=0.15, book_plies=4),
-    Level(3, "Level 3", 1020, depth=2, nodes=1_500, noise_cp=160, blunder_chance=0.11, book_plies=4),
-    Level(4, "Level 4", 1130, depth=2, nodes=3_000, noise_cp=120, blunder_chance=0.08, book_plies=6),
-    Level(5, "Level 5", 1240, depth=3, nodes=5_000, noise_cp=90, blunder_chance=0.06, book_plies=6),
-    Level(6, "Level 6", 1360, depth=3, nodes=8_000, noise_cp=70, blunder_chance=0.04, book_plies=8),
-    Level(7, "Level 7", 1470, depth=4, nodes=12_000, noise_cp=50, blunder_chance=0.03, book_plies=8),
-    Level(8, "Level 8", 1580, depth=4, nodes=18_000, noise_cp=35, blunder_chance=0.02, book_plies=10),
-    Level(9, "Level 9", 1690, depth=5, nodes=26_000, noise_cp=20, blunder_chance=0.01, book_plies=10),
-    Level(10, "Level 10", 1800, depth=8, nodes=250_000, noise_cp=10, blunder_chance=0.0, book_plies=12),
+    Level(1, "Level 1", 800, depth=1, nodes=600, noise_cp=220, blunder_chance=0.18, book_plies=2),
+    Level(2, "Level 2", 910, depth=2, nodes=2_500, noise_cp=130, blunder_chance=0.10, book_plies=4),
+    Level(3, "Level 3", 1020, depth=3, nodes=10_000, noise_cp=70, blunder_chance=0.05, book_plies=6),
+    Level(4, "Level 4", 1130, depth=5, nodes=50_000, noise_cp=30, blunder_chance=0.02, book_plies=8),
+    Level(5, "Level 5", 1240, depth=8, nodes=250_000, noise_cp=0, blunder_chance=0.0, book_plies=12),
+    *(replace(FULL_STRENGTH, number=number, name=f"Level {number}", elo=elo, stockfish_elo=elo,
+              movetime_ms=STOCKFISH_MOVETIME_MS)
+      for number, elo in ((6, 1360), (7, 1470), (8, 1580), (9, 1690), (10, 1800))),
 )
 
 # One line about each level for the setup screen, weakest first.
 LEVEL_BLURBS = (
     "Just learned how the pieces move. Leaves pieces hanging and misses easy wins.",
-    "Knows the basics, still blunders a piece most games. A friendly first opponent.",
-    "Spots simple captures, but one-move threats often slip past it.",
-    "Plays sensible opening moves and punishes the most obvious mistakes.",
-    "A steady club beginner: looks a couple of moves ahead, now and then trips up.",
-    "Rarely hangs a piece and likes simple tactics. Time to think about your plans.",
-    "Sees two- and three-move combinations. Loose pieces will be noticed.",
-    "A solid club player: sharp in tactics, patient when the position is quiet.",
-    "Calculates deeply and seldom errs. You will need a real plan to win.",
+    "Knows the basics, still blunders a piece now and then. A friendly first opponent.",
+    "Spots simple captures and threats, but longer combinations slip past it.",
+    "Plays sensible openings and punishes loose pieces. Think before you move.",
+    "Our own engine at full strength: it looks many moves ahead and rarely errs.",
+    "Stockfish, held back to club level. Sees simple tactics, still makes mistakes.",
+    "Stockfish, a notch stronger: two- and three-move combinations come naturally.",
+    "Stockfish as a solid club player: sharp in tactics, patient in quiet positions.",
+    "Stockfish as a strong club player. You will need a real plan to win.",
     "The strongest of the ten. Beat it without takebacks to wake the Final Boss...",
 )
 FINAL_BOSS_BLURB = "The summit. It punishes every slip and hardly ever slips itself. Good luck."
 
-# Level 11 plays through Stockfish (see stockfish.py). When no Stockfish binary
-# is available it falls back to our own engine at full strength: no noise, no
-# blunders, a deep search and the whole opening book.
 FINAL_BOSS_NAME = "The Final Boss"
-FINAL_BOSS_FALLBACK = Level(FINAL_BOSS_LEVEL, FINAL_BOSS_NAME, 2000, depth=64, nodes=600_000, noise_cp=0,
-                            blunder_chance=0.0, book_plies=16)
+FINAL_BOSS = replace(FULL_STRENGTH, number=FINAL_BOSS_LEVEL, name=FINAL_BOSS_NAME, elo=FINAL_BOSS_ELO,
+                     stockfish_elo=FINAL_BOSS_ELO, movetime_ms=FINAL_BOSS_MOVETIME_MS)
 
 # ---------------------------------------------------------------------------
 # Search
@@ -208,9 +220,8 @@ UCI_EXTRA_SEARCH_DIRS = ("/usr/games",)
 # Calibration (calibrate.py, a development tool)
 # ---------------------------------------------------------------------------
 # A calibration game still going after this many half-moves counts as a draw.
+# (Stockfish thinks STOCKFISH_MOVETIME_MS per move, the same as at levels 6-10.)
 CALIBRATION_MAX_PLIES = 300
-# Stockfish's thinking time per move in calibration games, in milliseconds.
-CALIBRATION_STOCKFISH_MOVETIME_MS = 300
 
 # ---------------------------------------------------------------------------
 # Piece art (pieces.py)
