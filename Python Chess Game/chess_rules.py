@@ -740,7 +740,19 @@ class Position:
         wanted = _plain_san(text)
         if not wanted:
             raise ValueError("empty move")
-        matches = [move for move in self.legal_moves() if _plain_san(self.san(move)) == wanted]
+        candidates = self.legal_moves()
+        # Writing out SAN is slow (it checks for rivals and for check), so first
+        # keep only the moves that land on the square the text names.
+        if wanted.startswith("O-O"):
+            candidates = [move for move in candidates if move_flag(move) == FLAG_CASTLE]
+        else:
+            squares = [wanted[i:i + 2] for i in range(len(wanted) - 1)
+                       if wanted[i] in FILES and wanted[i + 1] in "12345678"]
+            if not squares:
+                raise ValueError(f"{text!r} names no square")
+            target = parse_square(squares[-1])
+            candidates = [move for move in candidates if move_to(move) == target]
+        matches = [move for move in candidates if _plain_san(self.san(move)) == wanted]
         if len(matches) != 1:
             raise ValueError(f"{text!r} is not a legal move here")
         return matches[0]
