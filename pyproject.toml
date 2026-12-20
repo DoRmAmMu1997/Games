@@ -1,10 +1,10 @@
 # Quality-tooling configuration for the whole repository.
 #
-# There is no [project] build section on purpose: the four games are
+# There is no [project] build section on purpose: the five games are
 # standalone folders that run from source and ship as PyInstaller
 # executables, not an installable Python distribution.
 #
-# The four game folders use flat module layouts with overlapping module
+# The five game folders use flat module layouts with overlapping module
 # names (each has its own main.py, game.py, settings.py, ...), so mypy must
 # be invoked once per game folder — see the CI workflow and AGENTS.md.
 # Ruff and Bandit handle the whole tree in one pass.
@@ -13,6 +13,7 @@
 line-length = 120
 target-version = "py312"
 src = [
+    "Python Chess Game",
     "Python Ludo Game",
     "Python Monopoly Game",
     "Python Solitaire Game",
@@ -41,6 +42,7 @@ known-first-party = [
     "board_data",
     "board_render",
     "cards",
+    "chess_rules",
     "effects",
     "entities",
     "game",
