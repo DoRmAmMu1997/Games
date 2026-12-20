@@ -207,6 +207,61 @@ class EvaluationTests(unittest.TestCase):
         self.assertLess(engine.evaluate(Position.from_fen("4k3/8/8/8/8/8/8/3QK3 b - - 0 1")), -800)
 
 
+class StructureTests(unittest.TestCase):
+    """Pawn structure, the bishop pair, open files and king shelter are scored."""
+
+    def parts(self, fen: str) -> tuple[int, int]:
+        """Return the structure score of ``fen`` (white's point of view)."""
+
+        return engine.structure_parts(Position.from_fen(fen))
+
+    def test_the_start_position_is_balanced(self) -> None:
+        """Mirror-image structures cancel out."""
+
+        self.assertEqual(self.parts(START_FEN), (0, 0))
+
+    def test_doubled_and_isolated_pawns_are_penalised(self) -> None:
+        """Two pawns on one file with no neighbours score both penalties (and stay passed)."""
+
+        doubled = self.parts("4k3/8/8/8/8/4P3/4P3/4K3 w - - 0 1")
+        single = self.parts("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
+        self.assertLess(doubled[0] - single[0], 0)
+        self.assertLess(doubled[1] - single[1], 0)
+
+    def test_passed_pawns_grow_more_valuable_as_they_advance(self) -> None:
+        """A passed pawn on the sixth rank scores more than one on the third."""
+
+        far = self.parts("4k3/8/4P3/8/8/8/8/4K3 w - - 0 1")
+        near = self.parts("4k3/8/8/8/8/4P3/8/4K3 w - - 0 1")
+        blocked = self.parts("4k3/4p3/8/8/8/4P3/8/4K3 w - - 0 1")
+        self.assertGreater(far[1], near[1])
+        self.assertLess(blocked[1], near[1])
+
+    def test_the_bishop_pair_and_open_files(self) -> None:
+        """Two bishops beat one by the pair bonus; a rook likes an open file."""
+
+        pair = self.parts("4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1")
+        one = self.parts("4k3/8/8/8/8/8/8/4KB2 w - - 0 1")
+        self.assertGreater(pair[0], one[0])
+        open_file = self.parts("4k3/8/8/8/8/8/1P6/R3K3 w - - 0 1")
+        closed = self.parts("4k3/8/8/8/8/8/P7/R3K3 w - - 0 1")
+        self.assertGreater(open_file[0], closed[0])
+
+    def test_pawns_in_front_of_the_king_shelter_it(self) -> None:
+        """A castled king behind its pawns scores better than one without them."""
+
+        sheltered = self.parts("6k1/8/8/8/8/8/5PPP/6K1 w - - 0 1")
+        bare = self.parts("6k1/8/8/8/8/5PPP/8/6K1 w - - 0 1")
+        self.assertGreater(sheltered[0], bare[0])
+
+    def test_evaluate_includes_the_structure(self) -> None:
+        """The static score is the blended piece-square score plus the structure."""
+
+        position = Position.from_fen("4k3/8/8/8/8/4P3/4P3/4K3 w - - 0 1")
+        plain = engine._blend(*engine.score_parts(position), position.side)
+        self.assertNotEqual(engine.evaluate(position), plain)
+
+
 class BudgetTests(unittest.TestCase):
     """Searches are repeatable, stay within budget, and can be stopped."""
 

@@ -43,6 +43,7 @@ from chess_rules import (
     KING,
     KNIGHT,
     PAWN,
+    BLACK,
     QUEEN,
     ROOK,
     SQUARES,
@@ -52,13 +53,24 @@ from chess_rules import (
     rank_of,
 )
 from settings import (
+    BISHOP_PAIR,
     DELTA_MARGIN_CP,
+    DOUBLED_PAWN,
+    ISOLATED_PAWN,
+    KING_SHIELD_FAR,
+    KING_SHIELD_NEAR,
+    LAZY_EVAL_MARGIN_CP,
     LMR_AFTER_MOVES,
     LMR_MIN_DEPTH,
     NULL_MOVE_MIN_DEPTH,
     NULL_MOVE_MIN_PHASE,
     NULL_MOVE_REDUCTION,
+    PASSED_PAWN_EG,
+    PASSED_PAWN_MG,
+    ROOK_OPEN_FILE,
+    ROOK_SEMI_OPEN_FILE,
     SEARCH_CHECK_EVERY,
+    STRUCTURE_CACHE_MAX,
     TT_MAX_ENTRIES,
     Level,
 )
@@ -183,6 +195,9 @@ def _mailbox_tables(tables: Mapping[int, tuple[int, ...]]) -> list[list[int]]:
 
 MG = _mailbox_tables(_MG_TABLES)
 EG = _mailbox_tables(_EG_TABLES)
+# File and rank of every mailbox index, looked up instead of computed in hot loops.
+_FILE = [file_of(index) for index in range(120)]
+_RANK = [rank_of(index) for index in range(120)]
 
 # Transposition-table entry kinds: the stored score is exact, a lower bound
 # (the move was good enough to cut off) or an upper bound (nothing beat alpha).
@@ -251,10 +266,87 @@ def _blend(middlegame: int, endgame: int, phase: int, side: int) -> int:
     return (middlegame * weight + endgame * (MAX_PHASE - weight)) * side // MAX_PHASE
 
 
+def structure_parts(position: Position) -> tuple[int, int]:
+    """Return the (middlegame, endgame) score of pawn structure and piece placement, white's view.
+
+    These terms depend on several pieces at once, so unlike the piece-square
+    score they cannot be updated move by move; the search caches them per
+    position instead. They are: doubled, isolated and passed pawns, the
+    bishop pair, rooks on open or half-open files, and the pawns sheltering
+    each king.
+
+    Beginner note: a *passed* pawn has no enemy pawn in front of it on its
+    own file or the files next to it, so only pieces can stop it promoting.
+    An *isolated* pawn has no friendly pawn on a neighbouring file to
+    protect it, and *doubled* pawns stand on the same file, getting in each
+    other's way.
+    """
+
+    board = position.board
+    files: dict[int, list[list[int]]] = {WHITE: [[] for _ in range(8)], BLACK: [[] for _ in range(8)]}
+    bishops = {WHITE: 0, BLACK: 0}
+    rooks: list[tuple[int, int]] = []
+    for index in SQUARES:
+        piece = board[index]
+        if not piece or piece == KING or piece == -KING:
+            continue
+        kind = piece if piece > 0 else -piece
+        colour = WHITE if piece > 0 else BLACK
+        if kind == PAWN:
+            files[colour][_FILE[index]].append(_RANK[index])
+        elif kind == BISHOP:
+            bishops[colour] += 1
+        elif kind == ROOK:
+            rooks.append((colour, _FILE[index]))
+    middlegame = endgame = 0
+    for colour in (WHITE, BLACK):
+        own, enemy = files[colour], files[-colour]
+        for file, ranks in enumerate(own):
+            if not ranks:
+                continue
+            extra = len(ranks) - 1
+            middlegame += colour * DOUBLED_PAWN[0] * extra
+            endgame += colour * DOUBLED_PAWN[1] * extra
+            if (file == 0 or not own[file - 1]) and (file == 7 or not own[file + 1]):
+                middlegame += colour * ISOLATED_PAWN[0] * len(ranks)
+                endgame += colour * ISOLATED_PAWN[1] * len(ranks)
+            # Only the most advanced pawn of a file can be passed.
+            front = max(ranks) if colour == WHITE else min(ranks)
+            blockers = [rank for near in range(max(0, file - 1), min(7, file + 1) + 1) for rank in enemy[near]]
+            if all(rank < front if colour == WHITE else rank > front for rank in blockers):
+                advanced = front if colour == WHITE else 7 - front
+                middlegame += colour * PASSED_PAWN_MG[advanced]
+                endgame += colour * PASSED_PAWN_EG[advanced]
+        if bishops[colour] >= 2:
+            middlegame += colour * BISHOP_PAIR[0]
+            endgame += colour * BISHOP_PAIR[1]
+        king = position.kings[0 if colour == WHITE else 1]
+        king_file, king_rank = file_of(king), rank_of(king)
+        home = 0 if colour == WHITE else 7
+        if abs(king_rank - home) <= 1:
+            for file in range(max(0, king_file - 1), min(7, king_file + 1) + 1):
+                for rank in own[file]:
+                    ahead = (rank - king_rank) * colour
+                    if ahead == 1:
+                        middlegame += colour * KING_SHIELD_NEAR
+                    elif ahead == 2:
+                        middlegame += colour * KING_SHIELD_FAR
+    for colour, file in rooks:
+        if not files[WHITE][file] and not files[BLACK][file]:
+            middlegame += colour * ROOK_OPEN_FILE[0]
+            endgame += colour * ROOK_OPEN_FILE[1]
+        elif not files[colour][file]:
+            middlegame += colour * ROOK_SEMI_OPEN_FILE[0]
+            endgame += colour * ROOK_SEMI_OPEN_FILE[1]
+    return middlegame, endgame
+
+
 def evaluate(position: Position) -> int:
     """Return the static score of ``position`` in centipawns for the side to move."""
 
-    return _blend(*score_parts(position), position.side)
+    middlegame, endgame, phase = score_parts(position)
+    structure = structure_parts(position)
+    return _blend(middlegame + structure[0], endgame + structure[1], phase, position.side)
 
 
 class SearchAborted(Exception):
@@ -293,6 +385,7 @@ class Searcher:
         self.tt_limit = TT_MAX_ENTRIES
         self.killers = [[0, 0] for _ in range(MAX_PLY + 2)]
         self.history: dict[int, int] = {}
+        self.structure_cache: dict[int, tuple[int, int]] = {}
 
     # ------------------------------------------------------------ driver
     def run(self, max_depth: int, margin: int) -> SearchResult:
@@ -348,6 +441,26 @@ class Searcher:
                 best_move, best = move, score
         return best_move, best, scores
 
+    def _static(self, middlegame: int, endgame: int, phase: int, alpha: int, beta: int) -> int:
+        """Return the static score for the side to move: piece-square parts plus the (cached) structure.
+
+        When the piece-square score is already far outside (alpha, beta), the
+        structure cannot change what the search does with it, so it is
+        skipped ("lazy evaluation").
+        """
+
+        position = self.position
+        quick = _blend(middlegame, endgame, phase, position.side)
+        if quick - LAZY_EVAL_MARGIN_CP >= beta or quick + LAZY_EVAL_MARGIN_CP <= alpha:
+            return quick
+        key = position.zobrist
+        structure = self.structure_cache.get(key)
+        if structure is None:
+            if len(self.structure_cache) >= STRUCTURE_CACHE_MAX:
+                self.structure_cache.clear()
+            structure = self.structure_cache[key] = structure_parts(position)
+        return _blend(middlegame + structure[0], endgame + structure[1], phase, position.side)
+
     def _tick(self) -> None:
         """Count a node and abort when the budget is spent or a stop was requested."""
 
@@ -396,7 +509,7 @@ class Searcher:
                         entry_kind == UPPER and score <= alpha):
                     return score
         if (null_ok and not in_check and depth >= NULL_MOVE_MIN_DEPTH and phase >= NULL_MOVE_MIN_PHASE
-                and beta < MATE_THRESHOLD and _blend(middlegame, endgame, phase, side) >= beta):
+                and beta < MATE_THRESHOLD and self._static(middlegame, endgame, phase, beta - 1, beta) >= beta):
             position.push_null()
             try:
                 score = -self._negamax(depth - 1 - NULL_MOVE_REDUCTION, -beta, -beta + 1, ply + 1, middlegame,
@@ -456,7 +569,7 @@ class Searcher:
         self._tick()
         position = self.position
         side = position.side
-        stand_pat = _blend(middlegame, endgame, phase, side)
+        stand_pat = self._static(middlegame, endgame, phase, alpha, beta)
         if stand_pat >= beta:
             return stand_pat
         if stand_pat > alpha:

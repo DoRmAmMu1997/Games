@@ -54,14 +54,14 @@ LEVELS = (
     Level(7, "Level 7", 1470, depth=4, nodes=12_000, noise_cp=50, blunder_chance=0.03, book_plies=8),
     Level(8, "Level 8", 1580, depth=4, nodes=18_000, noise_cp=35, blunder_chance=0.02, book_plies=10),
     Level(9, "Level 9", 1690, depth=5, nodes=26_000, noise_cp=20, blunder_chance=0.01, book_plies=10),
-    Level(10, "Level 10", 1800, depth=6, nodes=40_000, noise_cp=10, blunder_chance=0.0, book_plies=12),
+    Level(10, "Level 10", 1800, depth=8, nodes=250_000, noise_cp=10, blunder_chance=0.0, book_plies=12),
 )
 
 # Level 11 plays through Stockfish (see stockfish.py). When no Stockfish binary
 # is available it falls back to our own engine at full strength: no noise, no
 # blunders, a deep search and the whole opening book.
 FINAL_BOSS_NAME = "The Final Boss"
-FINAL_BOSS_FALLBACK = Level(FINAL_BOSS_LEVEL, FINAL_BOSS_NAME, 2000, depth=64, nodes=150_000, noise_cp=0,
+FINAL_BOSS_FALLBACK = Level(FINAL_BOSS_LEVEL, FINAL_BOSS_NAME, 2000, depth=64, nodes=600_000, noise_cp=0,
                             blunder_chance=0.0, book_plies=16)
 
 # ---------------------------------------------------------------------------
@@ -82,6 +82,27 @@ NULL_MOVE_MIN_PHASE = 4
 # are searched one ply shallower first.
 LMR_MIN_DEPTH = 3
 LMR_AFTER_MOVES = 4
+# Pawn-structure and piece-placement terms of the evaluation, in centipawns,
+# as (middlegame, endgame) pairs. Positive is good for the side that has it.
+DOUBLED_PAWN = (-10, -22)        # per extra pawn on a file
+ISOLATED_PAWN = (-12, -16)       # a pawn with no friendly pawn on either neighbouring file
+# A passed pawn (no enemy pawn in front of it on its own or a neighbouring
+# file), by how far it has advanced (rank 2 to rank 7 from its own side).
+PASSED_PAWN_MG = (0, 5, 10, 15, 25, 40, 60, 0)
+PASSED_PAWN_EG = (0, 10, 20, 35, 55, 85, 125, 0)
+BISHOP_PAIR = (30, 45)
+ROOK_OPEN_FILE = (25, 10)        # no pawns at all on the rook's file
+ROOK_SEMI_OPEN_FILE = (12, 6)    # only enemy pawns on it
+# A middlegame bonus per own pawn sheltering the king (on the king's file or
+# a neighbour, one or two ranks in front), while the king is on its back ranks.
+KING_SHIELD_NEAR = 12
+KING_SHIELD_FAR = 5
+# "Lazy evaluation": when the piece-square score alone is further than this
+# outside the search window, the structure terms (rarely worth more) are skipped.
+LAZY_EVAL_MARGIN_CP = 200
+# Positions whose structure score has been worked out are remembered, up to
+# this many, because iterative deepening visits the same positions again.
+STRUCTURE_CACHE_MAX = 200_000
 # Quiescence "delta pruning": a capture that cannot lift the score within this
 # margin of alpha, even winning its victim for free, is skipped.
 DELTA_MARGIN_CP = 200
