@@ -6,7 +6,7 @@ imports it. If repo conventions change, update THIS file in the same commit.
 
 ## 1. What this project is
 
-Four self-contained Python desktop games, each in its own folder, each
+Five self-contained Python desktop games, each in its own folder, each
 shipping as a single Windows `.exe` via PyInstaller:
 
 | Folder | Game | Stack |
@@ -15,6 +15,7 @@ shipping as a single Windows `.exe` via PyInstaller:
 | `Python Solitaire Game/` | **Klondike Solitaire** — hints, auto-solve, undo | tkinter + pygame-ce (audio only) |
 | `Python Monopoly Game/` | **Monopoly** — full standard rules, AI seats, trading, auctions | pygame-ce |
 | `Python Ludo Game/` | **Ludo** — 4-6 players, clockwise movement, classic 4P cross + radial 5P/6P boards | pygame-ce |
+| `Python Chess Game/` | **Chess** — full rules, ten bot levels (own engine 1-5, Stockfish 6-10), a hidden Final Boss, an opening book | pygame-ce (+ an optional Stockfish binary) |
 
 These are hobby games, but they are maintained to production hygiene: typed,
 linted, security-scanned, and tested in CI. All art, sound effects and music
@@ -68,9 +69,15 @@ Orchard also keeps its pure scoring and fail-timer rules in a pygame-free
 `rules.py`. Solitaire is `solitaire.py` (`KlondikeGame` rules + `SolitaireApp`
 tkinter shell, with its sound recipes in the constants block because it has
 no `settings.py`) plus its copy of `audio.py`; it uses pygame-ce for the mixer
-only and never opens a pygame window.
+only and never opens a pygame window. Chess splits its engine further:
+`chess_rules.py` (board, legal moves, FEN/SAN), `game.py` (`ChessGame`
+turns, takebacks, saves), `engine.py` (the bot's search and evaluation),
+`openings.py` (the named opening book), `bot.py` (background thinking and
+the shared Stockfish session), `stockfish.py` (the UCI adapter) and
+`calibrate.py` (seeded strength matches, a dev tool); `pieces.py` draws the
+pieces.
 
-## 4. Architecture pattern (all four games)
+## 4. Architecture pattern (all five games)
 
 **UI-free engine + thin shell.** The rules engine (`game.py` /
 `KlondikeGame`) never imports pygame/tkinter and is driven entirely through
@@ -96,13 +103,23 @@ animation state, and persistence. Keep it that way:
   first-in, first-out; the player sells or mortgages, then calls
   `pay_debts()` or `declare_bankruptcy()`, and play resumes through
   `_continue_after_landing()`. Debts are never saved.
+- Chess specifics: the bot never thinks on the main thread. `bot.BotWorker`
+  searches a copy of the position on a background thread and the shell polls
+  `done` once per frame; only the main thread plays moves. Our engine is
+  limited by a node budget (deterministic in tests), never by the clock.
+  Levels 6-11 are Stockfish over UCI through one shared, lock-guarded
+  `StockfishSession`; if no binary is found, or it fails, those levels fall
+  back to our engine at full strength and the window says so. Stockfish is a
+  separate GPL program the build bundles only when `engines/stockfish.exe`
+  exists; never import or vendor its code. Level Elo labels come from
+  `calibrate.py`; re-run it after changing the engine or a level's knobs.
 - Audio: every game plays procedural sound effects and a looping track
-  through its `audio.py`. The Ludo and Monopoly engines push event names
+  through its `audio.py`. The Ludo, Monopoly and Chess engines push event names
   (`roll`, `capture`, `go_salary`, ...) onto an unsaved `events` queue; the
   shell drains it once per frame and maps events to sounds, so AI turns are
   heard too. Ctrl+M toggles sound in every game, and the choice is saved
-  (Ludo `stats.json`, Monopoly `options.json`, Orbital `save_data.json`,
-  Solitaire's score file); `persist=False` never writes it.
+  (Ludo and Chess `stats.json`, Monopoly `options.json`, Orbital
+  `save_data.json`, Solitaire's score file); `persist=False` never writes it.
 
 ## 5. Coding conventions
 
@@ -116,13 +133,13 @@ animation state, and persistence. Keep it that way:
   takes its folder as a parameter, because `KlondikeGame`'s save path is
   injectable; otherwise it matches the others.) The block between
   `# ---- shared audio core ----` and `# ---- end shared audio core ----` in
-  each `audio.py` must stay byte-identical across all four games; recipes
+  each `audio.py` must stay byte-identical across all five games; recipes
   and tuning live in each game's `settings.py` (Solitaire: `solitaire.py`).
 - The folder names contain spaces — always quote paths in commands, specs,
   and CI.
 - Flat module layout: game code does `from game import ...`; tests insert
   the game folder into `sys.path` first (the shim at the top of every test
-  file). Because all four games share module names (`main`, `game`,
+  file). Because all five games share module names (`main`, `game`,
   `settings`, ...), tools that build one module graph (mypy, pytest) must be
   run per game folder — never across the whole repo at once.
 - `settings.py` owns every tuning knob, named and commented with the "why".
@@ -145,8 +162,10 @@ animation state, and persistence. Keep it that way:
 
 Install once: `pip install -r requirements-dev.txt` plus
 `pip install -r "Python Ludo Game/requirements.txt"` (any one game's
-requirements file provides pygame-ce for all four; Solitaire uses it for
-audio only).
+requirements file provides pygame-ce for all five; Solitaire uses it for
+audio only). Optionally install Stockfish (`apt install stockfish`, or put a
+binary on the `PATH`) so Chess's real-engine test runs instead of skipping;
+CI installs it.
 
 From the repo root, all of these must pass — CI runs exactly this set on
 Python 3.12, 3.13 and 3.14:
@@ -160,6 +179,7 @@ cd "Python Ludo Game";     python -m pytest tests -q --cov=game --cov=board --co
 cd "Python Monopoly Game"; python -m pytest tests -q --cov=game --cov=ai --cov=cards --cov=board_data --cov=player --cov-fail-under=95; cd ..
 cd "Python Sputnika Game"; python -m pytest tests -q --cov=merge_logic --cov=physics --cov=rules --cov-fail-under=97; cd ..
 cd "Python Solitaire Game"; python -m pytest tests -q --cov=solitaire --cov-fail-under=88; cd ..
+cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov-fail-under=98; cd ..
 
 # Static gates (repo root)
 python -m compileall -q .
@@ -168,6 +188,7 @@ python -m mypy "Python Ludo Game"
 python -m mypy "Python Monopoly Game"
 python -m mypy "Python Sputnika Game"
 python -m mypy "Python Solitaire Game"
+python -m mypy "Python Chess Game"
 python -m bandit -c pyproject.toml -r . -q
 ```
 
@@ -207,8 +228,8 @@ The owner develops on Windows 11 with PowerShell 5.1:
 - Audio tests set `SDL_AUDIODRIVER=dummy` (as well as the video driver)
   before importing pygame, and assert on requested sound names and
   rendered buffers, never on audible output.
-- Full-app smoke tests: `LUDO_AUTOTEST=1`, `MONOPOLY_AUTOTEST=1`, and
-  `ORBITAL_ORCHARD_AUTOTEST=1` each play a short hidden-window session of
+- Full-app smoke tests: `LUDO_AUTOTEST=1`, `MONOPOLY_AUTOTEST=1`,
+  `ORBITAL_ORCHARD_AUTOTEST=1` and `CHESS_AUTOTEST=1` each play a short hidden-window session of
   `main.py` and exit 0. They run the app with `persist=False`, so existing
   saves are read but never written.
 - Layout and text-fit tests must hold under other fonts too: CI runners
@@ -236,6 +257,11 @@ Bundled read-only resources (window icons) are declared in the spec's
 `datas` and resolved at runtime through that game's `_resource_path()`
 (which handles `sys._MEIPASS`). Save data is NOT bundled — it lives in
 `%APPDATA%` so it survives rebuilds and moves.
+
+Chess also bundles `engines/stockfish.exe` when it exists (download the
+official build first; see `Python Chess Game/engines/README.md`), with its
+GPL licence text and `THIRD_PARTY_NOTICES.md`. Without it the exe still
+builds and levels 6-11 use our own engine.
 
 ## 10. Git and PR conventions
 

@@ -1,7 +1,7 @@
-# Quality & Security gate for the four games.
+# Quality & Security gate for the five games.
 #
 # Notes for maintainers (and agents):
-# - The four game folders use flat module layouts with overlapping module
+# - The five game folders use flat module layouts with overlapping module
 #   names, so mypy runs once per folder and pytest runs from inside each
 #   folder (which also isolates the tests' sys.path shim).
 # - The pygame games run fully headless via the SDL dummy drivers; the
@@ -59,6 +59,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt -r "Python Ludo Game/requirements.txt"
 
+      - name: Install Stockfish (Chess's real-engine test)
+        # Ubuntu's stockfish package installs to /usr/games, which
+        # stockfish.find_stockfish also searches.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends stockfish
+
       - name: Validate pre-commit config
         run: pre-commit validate-config
 
@@ -78,11 +85,16 @@ jobs:
         working-directory: "Python Solitaire Game"
         run: python -m pytest tests -q --cov=solitaire --cov-fail-under=88
 
+      - name: Chess tests (coverage floor 98)
+        working-directory: "Python Chess Game"
+        run: python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov-fail-under=98
+
       - name: Headless autotests (full app smoke)
         run: |
           (cd "Python Ludo Game" && LUDO_AUTOTEST=1 python main.py)
           (cd "Python Monopoly Game" && MONOPOLY_AUTOTEST=1 python main.py)
           (cd "Python Sputnika Game" && ORBITAL_ORCHARD_AUTOTEST=1 python main.py)
+          (cd "Python Chess Game" && CHESS_AUTOTEST=1 python main.py)
 
       - name: Byte-compile everything
         run: python -m compileall -q .
@@ -96,6 +108,7 @@ jobs:
           python -m mypy "Python Monopoly Game"
           python -m mypy "Python Sputnika Game"
           python -m mypy "Python Solitaire Game"
+          python -m mypy "Python Chess Game"
 
       - name: Bandit
         run: python -m bandit -c pyproject.toml -r . -q
