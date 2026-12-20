@@ -16,3 +16,7 @@ solitaire_high_score.json
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Chess: the Stockfish binary is downloaded at build time, never committed
+Python Chess Game/engines/*
+!Python Chess Game/engines/README.md

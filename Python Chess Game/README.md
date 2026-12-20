@@ -1,10 +1,11 @@
 # Chess
 
 A desktop **Chess** game built in Python with `pygame-ce`. Play against a bot
-with ten levels, from a beginner who leaves pieces hanging up to a solid club
-player, with every rule of chess: castling, en passant, promotion, check,
-checkmate, stalemate and all the automatic draws. Win at Level 10 without a
-takeback and a hidden eleventh level wakes up: **The Final Boss**.
+with ten levels, from about 800 Elo (a beginner who leaves pieces hanging) to
+about 1800 (a strong club player), with every rule of chess: castling, en
+passant, promotion, check, checkmate, stalemate and all the automatic draws.
+Win at Level 10 without a takeback and a hidden eleventh level wakes up:
+**The Final Boss**.
 
 Everything you see and hear is made in code: the pieces are drawn from
 shapes, and the sound effects and the calm waltz playing in the background
@@ -23,7 +24,7 @@ are synthesised when the game starts.
 - `openings.py` - 179 named opening lines the bot plays from and the window
   names.
 - `bot.py` - runs the bot's thinking on a background thread.
-- `stockfish.py` - talks to a Stockfish engine over UCI (used by
+- `stockfish.py` - talks to a Stockfish engine over UCI (levels 6-11 and
   `calibrate.py`).
 - `pieces.py`, `board_render.py`, `ui.py` - procedural pieces, the board,
   buttons and text.
@@ -35,6 +36,9 @@ are synthesised when the game starts.
 - `requirements.txt`, `Chess.spec` - dependency and PyInstaller recipe.
 - `chess_icon.ico`, `chess_icon.png` - the `.exe` icon, and the window icon
   (the 256px image from inside the `.ico`, which pygame cannot decode).
+- `engines/` - where the Stockfish binary goes for a build (only its README
+  is committed); `licenses/` and `THIRD_PARTY_NOTICES.md` - Stockfish's GPL
+  licence text and how it is bundled.
 
 ## Requirements
 
@@ -72,12 +76,26 @@ being played, the move list and the pieces each side has captured.
 
 ## The Levels
 
-Each level looks further ahead than the one before, makes fewer random
-mistakes, and uses more of the opening book. The Elo shown for each level is
-an estimate measured with `calibrate.py`, so read "about 1240 Elo" as "about".
+| Level | Strength | Played by |
+|---|---|---|
+| 1-5 | about 800, 910, 1020, 1130, 1240 Elo | this game's own engine (`engine.py`) |
+| 6-10 | 1360, 1470, 1580, 1690, 1800 Elo | Stockfish, limited to that rating |
+| 11, The Final Boss | about 2850 Elo | Stockfish |
+
+Every rating sits on one scale: Stockfish's own limited-strength setting
+(`UCI_LimitStrength` / `UCI_Elo`). Levels 6-10 are simply Stockfish set to
+that number. Levels 1-5 were measured with `calibrate.py`: Level 5 against
+Stockfish limited to 1320 (the lowest it goes), and each lower level against
+the one above it. These are engine-scale ratings; how they compare with your
+online or club rating is only approximate, which is why the game says
+"about".
 
 **The Final Boss** stays locked until you win a game at Level 10 without
 using a takeback.
+
+Without a Stockfish binary (see below) the game still runs: levels 6-11 are
+then played by our own engine at full strength (roughly Level 5's strength),
+and the game says so on screen.
 
 ## Sound
 
@@ -122,6 +140,14 @@ $env:CHESS_AUTOTEST='1'
 python main.py
 ```
 
+## Stockfish
+
+Levels 6 to 11 are played by [Stockfish](https://stockfishchess.org/), a free
+(GPL-3.0) chess engine that runs as a separate program. When running from
+source, the game finds `engines/stockfish.exe` (or `engines/stockfish`), then
+a `stockfish` on the `PATH` or in `/usr/games`. Follow `engines/README.md` to
+download the official build. See `THIRD_PARTY_NOTICES.md` for the licence.
+
 ## Build a Standalone .exe
 
 ```bash
@@ -129,7 +155,9 @@ pip install pyinstaller
 pyinstaller Chess.spec
 ```
 
-The finished executable is written to `dist\Chess.exe`.
+The finished executable is written to `dist\Chess.exe`. If
+`engines/stockfish.exe` exists it is bundled inside, with its licence text;
+otherwise levels 6-11 use our own engine.
 
 ## License
 

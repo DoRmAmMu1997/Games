@@ -4,15 +4,28 @@
 # draws its board, pieces and sounds procedurally. `chess_icon.png` (the 256px
 # image from inside the .ico) is bundled as the window icon, and
 # `chess_icon.ico` gives the .exe its file/taskbar icon.
+#
+# If `engines/stockfish.exe` exists (see engines/README.md), it is bundled for
+# levels 6-11, together with its GPL licence text and THIRD_PARTY_NOTICES.md.
+# Without it the build still works; those levels then use our own engine.
+
+import os
+
+STOCKFISH = os.path.join('engines', 'stockfish.exe')
+bundled_engine = [(STOCKFISH, 'engines')] if os.path.exists(STOCKFISH) else []
 
 
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
+    binaries=bundled_engine,  # unpacked to <bundle>/engines/, where stockfish.find_stockfish looks
     # The window icon PNG is read at runtime through main._resource_path; the
     # .ico below is consumed by PyInstaller itself for the .exe file icon.
-    datas=[('chess_icon.png', '.')],
+    datas=[
+        ('chess_icon.png', '.'),
+        ('licenses/Stockfish-COPYING.txt', 'licenses'),
+        ('THIRD_PARTY_NOTICES.md', '.'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
