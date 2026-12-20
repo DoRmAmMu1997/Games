@@ -22,10 +22,10 @@ BACK_RANK = puzzles.Puzzle("test-back-rank", "Mate in 1", "6k1/5ppp/8/8/8/8/8/R5
 class PuzzleDataTests(unittest.TestCase):
     """Every shipped puzzle replays legally and ends the way its title says."""
 
-    def test_there_are_puzzles_with_unique_keys(self) -> None:
-        """A set of puzzles, each key used once, difficulties 1 to 3."""
+    def test_there_are_plenty_of_puzzles_with_unique_keys(self) -> None:
+        """At least 30 puzzles, each key used once, difficulties 1 to 3."""
 
-        self.assertGreaterEqual(len(puzzles.PUZZLES), 7)
+        self.assertGreaterEqual(len(puzzles.PUZZLES), 30)
         self.assertEqual(len({puzzle.key for puzzle in puzzles.PUZZLES}), len(puzzles.PUZZLES))
         self.assertTrue(all(puzzle.difficulty in (1, 2, 3) for puzzle in puzzles.PUZZLES))
 
