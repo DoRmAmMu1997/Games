@@ -25,10 +25,19 @@ if str(GAME_DIR) not in sys.path:
 import pygame
 
 import main
+import puzzles
 from bot import StockfishSession
 from chess_rules import BLACK, KNIGHT, QUEEN, WHITE, parse_square
 from game import ChessGame
-from settings import BOT_MAX_THINK_MS, BOT_MIN_DELAY_MS, FINAL_BOSS_LEVEL, LEVEL_COUNT, SCREEN_HEIGHT, SCREEN_WIDTH
+from settings import (
+    BOT_MAX_THINK_MS,
+    BOT_MIN_DELAY_MS,
+    FINAL_BOSS_LEVEL,
+    LEVEL_COUNT,
+    PUZZLE_REPLY_DELAY_MS,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+)
 
 MATE_IN_ONE = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"  # Qg7#
 FAKE_UCI = Path(__file__).with_name("fake_uci.py")
@@ -131,7 +140,8 @@ class MenuAndSetupTests(AppTestCase):
         """A fresh install offers Play, a greyed Resume, Sound and Quit."""
 
         app = self.make_app()
-        self.assertEqual([button.key for button in app.buttons()], ["play", "resume", "toggle_sound", "quit"])
+        self.assertEqual([button.key for button in app.buttons()],
+                         ["play", "resume", "learn", "puzzles", "toggle_sound", "quit"])
         self.assertFalse(self.button(app, "resume").enabled)
         self.press_button(app, "quit")
         self.assertFalse(app.running)
@@ -528,6 +538,124 @@ class StockfishLevelTests(AppTestCase):
         with mock.patch.object(main, "find_stockfish", return_value="/opt/stockfish"):
             app = self.make_app()
         self.assertIsInstance(app.stockfish, StockfishSession)
+
+
+class LearnTests(AppTestCase):
+    """The Learn screen lists lessons by tier, pages through them, and remembers what was read."""
+
+    def test_open_a_lesson_page_through_it_and_mark_it_read(self) -> None:
+        """Advanced, then The Lucena position: Next pages through, Done marks it read and saves."""
+
+        app = self.make_app()
+        self.press_button(app, "learn")
+        self.assertEqual(app.screen, "learn")
+        app._draw()
+        self.press_button(app, "tier_Advanced")
+        self.press_button(app, "lesson_lucena")
+        self.assertEqual((app.screen, app.page_index), ("lesson", 0))
+        self.assertFalse(self.button(app, "page_prev").enabled)
+        app._draw()
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
+        self.assertEqual(app.page_index, 1)
+        self.assertEqual(self.button(app, "page_next").text, "Done")
+        app._draw()
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0))
+        self.assertEqual(app.page_index, 0)
+        self.press_button(app, "page_next")
+        self.press_button(app, "page_next")
+        self.assertEqual(app.screen, "learn")
+        stats = json.loads((self.save_dir / "stats.json").read_text(encoding="utf-8"))
+        self.assertEqual(stats["lessons_read"], ["lucena"])
+        app._draw()
+
+    def test_escape_backs_out_of_lessons(self) -> None:
+        """Esc leaves a lesson for the list, and the list for the menu."""
+
+        app = self.make_app()
+        app._on_button("learn")
+        app._on_button("lesson_board")
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0))
+        self.assertEqual(app.screen, "learn")
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0))
+        self.assertEqual(app.screen, "menu")
+
+
+TEST_PUZZLES = (
+    puzzles.Puzzle("test-ladder", "Mate in 2", "6k1/8/8/8/8/8/R7/1R4K1 w - - 0 1", ("b1b7", "g8f8", "a2a8"), 2),
+    puzzles.Puzzle("test-black", "Mate in 1", "r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", ("a8a1",), 1),
+)
+
+
+class PuzzleScreenTests(AppTestCase):
+    """Puzzles: right moves advance with the reply played for you, wrong ones are refused."""
+
+    def setUp(self) -> None:
+        """Use two small known puzzles instead of the shipped set."""
+
+        super().setUp()
+        patcher = mock.patch.object(main, "PUZZLES", TEST_PUZZLES)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_solve_a_puzzle_with_the_reply_played_for_you(self) -> None:
+        """A wrong move is refused; the right ones solve it, and the solve is saved but no game is."""
+
+        app = self.make_app()
+        self.press_button(app, "puzzles")
+        self.assertEqual(app.screen, "puzzle")
+        app._draw()
+        self.click_square(app, "a2")
+        self.click_square(app, "a7")
+        self.assertIn("Not quite", app.message)
+        self.click_square(app, "b1")
+        self.click_square(app, "b7")
+        self.assertIn("Good move", app.message)
+        app._update(16)  # the move's animation finishes first (the bot never moves here)
+        app.anim = None
+        app._update(PUZZLE_REPLY_DELAY_MS)
+        assert app.game is not None
+        self.assertEqual(len(app.game.sans), 2)
+        app.anim = None
+        self.click_square(app, "a2")
+        self.click_square(app, "a8")
+        self.assertIn("Solved", app.message)
+        self.assertEqual(app.screen, "puzzle")
+        stats = json.loads((self.save_dir / "stats.json").read_text(encoding="utf-8"))
+        self.assertEqual(stats["puzzles_solved"], ["test-ladder"])
+        self.assertFalse((self.save_dir / "savegame.json").exists())
+        app._draw()
+
+    def test_hint_retry_and_moving_between_puzzles(self) -> None:
+        """Hint rings the piece to move; Next opens the black puzzle flipped; Retry starts over."""
+
+        app = self.make_app()
+        app.stats["puzzles_solved"] = ["test-ladder"]
+        app._on_button("puzzles")  # opens the first unsolved puzzle
+        self.assertEqual(app.puzzle_index, 1)
+        self.assertTrue(app.view.flipped)
+        self.press_button(app, "puzzle_prev")
+        self.assertEqual(app.puzzle_index, 0)
+        self.press_button(app, "hint")
+        self.assertEqual(app.hint_square, parse_square("b1"))
+        app._draw()
+        self.click_square(app, "b1")
+        self.click_square(app, "b7")
+        self.press_button(app, "retry")
+        assert app.game is not None
+        self.assertEqual(app.game.sans, [])
+        self.press_button(app, "puzzle_next")
+        self.assertFalse(self.button(app, "puzzle_next").enabled)
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0))
+        self.assertEqual(app.screen, "menu")
+
+    def test_unknown_saved_names_are_dropped(self) -> None:
+        """Stats keep only lessons and puzzles that exist, each once."""
+
+        self.save_dir.mkdir(parents=True)
+        (self.save_dir / "stats.json").write_text(json.dumps({
+            "lessons_read": ["board", "board", "nope", 3], "puzzles_solved": ["test-black", "gone"]}), encoding="utf-8")
+        stats = main.load_stats()
+        self.assertEqual((stats["lessons_read"], stats["puzzles_solved"]), (["board"], ["test-black"]))
 
 
 class PersistenceTests(AppTestCase):

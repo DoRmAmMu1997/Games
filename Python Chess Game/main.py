@@ -61,9 +61,12 @@ from chess_rules import (
     move_from,
     move_promotion,
     move_to,
+    parse_square,
 )
 from game import ChessGame
+from lessons import LESSONS, TIERS, Lesson, lessons_in
 from pieces import piece_surface
+from puzzles import PUZZLES, PuzzleRun
 from settings import (
     AUTOTEST_FRAMES,
     AUTOTEST_LEVEL,
@@ -95,6 +98,7 @@ from settings import (
     PANEL_EDGE,
     PANEL_WIDTH,
     PANEL_X,
+    PUZZLE_REPLY_DELAY_MS,
     SAVE_DIR,
     SAVEGAME_PATH,
     SCREEN_HEIGHT,
@@ -148,6 +152,15 @@ PLAY_STATUS_RECT = pygame.Rect(PANEL_X, 636, PANEL_WIDTH, 60)
 PLAY_BUTTON_ROWS = (708, 766)
 PLAY_BUTTON_HEIGHT = 48
 PLAY_HINT_Y = 836
+# Learn: tier tabs, then the tier's lessons as a column of buttons.
+LEARN_TAB_Y = 112
+LEARN_LIST_TOP = 178
+LEARN_LIST_STEP = 54
+LEARN_LIST_HEIGHT = 46
+LEARN_TEXT_RECT = pygame.Rect(PANEL_X, 190, PANEL_WIDTH, 480)
+# Puzzles: the status text sits under the title; three rows of buttons below.
+PUZZLE_TEXT_RECT = pygame.Rect(PANEL_X, 220, PANEL_WIDTH, 200)
+PUZZLE_BUTTON_ROWS = (708, 766, 824)
 # The promotion picker and the game-over plaque sit over the board.
 PROMOTION_PIECES = (QUEEN, ROOK, BISHOP, KNIGHT)
 PROMOTION_TILE = 112
@@ -344,6 +357,8 @@ def load_stats() -> dict:
         "level": 1,
         "colour": "white",
         "sound": True,
+        "lessons_read": [],
+        "puzzles_solved": [],
     }
     data: Any = {}
     # RecursionError: a file nested thousands of levels deep ("[[[[...")
@@ -365,6 +380,12 @@ def load_stats() -> dict:
     if data.get("colour") in COLOUR_CHOICES:
         stats["colour"] = data["colour"]
     stats["sound"] = data.get("sound") is not False
+    # Keep only names of lessons and puzzles that exist, each once.
+    for field, known in (("lessons_read", {lesson.key for lesson in LESSONS}),
+                         ("puzzles_solved", {puzzle.key for puzzle in PUZZLES})):
+        saved_list = data.get(field)
+        if isinstance(saved_list, list):
+            stats[field] = sorted({item for item in saved_list if isinstance(item, str) and item in known})
     return stats
 
 
@@ -511,6 +532,16 @@ class ChessApp:
         self.message = ""
         self.result_recorded = False
         self.just_unlocked = False
+        # Learn and Puzzles state.
+        self.learn_tier = TIERS[0]
+        self.lesson: Lesson | None = None
+        self.page_index = 0
+        self.lesson_position = Position.start()
+        self.puzzle_index = 0
+        self.puzzle_run: PuzzleRun | None = None
+        self.pending_reply: int | None = None
+        self.reply_wait_ms = 0
+        self.hint_square: int | None = None
 
         self.stats = load_stats()
         self.setup_level = int(self.stats["level"])
@@ -564,10 +595,16 @@ class ChessApp:
             return self._play_buttons()
         if self.screen == "over":
             return self._over_buttons()
+        if self.screen == "learn":
+            return self._learn_buttons()
+        if self.screen == "lesson":
+            return self._lesson_buttons()
+        if self.screen == "puzzle" and not self.promotion_moves:
+            return self._puzzle_buttons()
         return []
 
     def _menu_buttons(self) -> list[ui.Button]:
-        """Play, Resume, Sound and Quit, stacked down the panel."""
+        """Play, Resume, Learn, Puzzles, Sound and Quit, stacked down the panel."""
 
         def rect(row: int) -> pygame.Rect:
             """Return the rectangle of menu button ``row``."""
@@ -577,8 +614,56 @@ class ChessApp:
         return [
             ui.Button(rect(0), "Play", "play"),
             ui.Button(rect(1), "Resume Game", "resume", enabled=has_saved_game()),
-            ui.Button(rect(2), _toggle_label("Sound", self.sound_on), "toggle_sound"),
-            ui.Button(rect(3), "Quit", "quit"),
+            ui.Button(rect(2), "Learn", "learn"),
+            ui.Button(rect(3), "Puzzles", "puzzles", enabled=bool(PUZZLES)),
+            ui.Button(rect(4), _toggle_label("Sound", self.sound_on), "toggle_sound"),
+            ui.Button(rect(5), "Quit", "quit"),
+        ]
+
+    def _learn_buttons(self) -> list[ui.Button]:
+        """Tier tabs, the tier's lessons, and Back."""
+
+        third = (PANEL_WIDTH - 2 * 10) // 3
+        buttons = [ui.Button(pygame.Rect(PANEL_X + index * (third + 10), LEARN_TAB_Y, third, 44), tier,
+                             f"tier_{tier}") for index, tier in enumerate(TIERS)]
+        for row, lesson in enumerate(lessons_in(self.learn_tier)):
+            rect = pygame.Rect(PANEL_X, LEARN_LIST_TOP + row * LEARN_LIST_STEP, PANEL_WIDTH, LEARN_LIST_HEIGHT)
+            buttons.append(ui.Button(rect, lesson.title, f"lesson_{lesson.key}"))
+        buttons.append(ui.Button(SETUP_BACK_RECT, "Back", "back"))
+        return buttons
+
+    def _lesson_buttons(self) -> list[ui.Button]:
+        """Previous and Next page, then Lessons and Menu."""
+
+        lesson = self.lesson
+        assert lesson is not None
+        half = (PANEL_WIDTH - 10) // 2
+        top, bottom = PLAY_BUTTON_ROWS
+        last = self.page_index == len(lesson.pages) - 1
+        return [
+            ui.Button(pygame.Rect(PANEL_X, top, half, PLAY_BUTTON_HEIGHT), "<", "page_prev",
+                      enabled=self.page_index > 0),
+            ui.Button(pygame.Rect(PANEL_X + half + 10, top, half, PLAY_BUTTON_HEIGHT), "Done" if last else ">",
+                      "page_next"),
+            ui.Button(pygame.Rect(PANEL_X, bottom, half, PLAY_BUTTON_HEIGHT), "Lessons", "lessons"),
+            ui.Button(pygame.Rect(PANEL_X + half + 10, bottom, half, PLAY_BUTTON_HEIGHT), "Menu", "menu"),
+        ]
+
+    def _puzzle_buttons(self) -> list[ui.Button]:
+        """Hint and Retry, Previous and Next puzzle, then Menu."""
+
+        run = self.puzzle_run
+        assert run is not None
+        half = (PANEL_WIDTH - 10) // 2
+        first, second, third = PUZZLE_BUTTON_ROWS
+        return [
+            ui.Button(pygame.Rect(PANEL_X, first, half, PLAY_BUTTON_HEIGHT), "Hint", "hint", enabled=not run.solved),
+            ui.Button(pygame.Rect(PANEL_X + half + 10, first, half, PLAY_BUTTON_HEIGHT), "Retry", "retry"),
+            ui.Button(pygame.Rect(PANEL_X, second, half, PLAY_BUTTON_HEIGHT), "<", "puzzle_prev",
+                      enabled=self.puzzle_index > 0),
+            ui.Button(pygame.Rect(PANEL_X + half + 10, second, half, PLAY_BUTTON_HEIGHT), ">", "puzzle_next",
+                      enabled=self.puzzle_index < len(PUZZLES) - 1),
+            ui.Button(pygame.Rect(PANEL_X, third, PANEL_WIDTH, PLAY_BUTTON_HEIGHT), "Menu", "menu"),
         ]
 
     def _setup_buttons(self) -> list[ui.Button]:
@@ -721,7 +806,7 @@ class ChessApp:
                 self.sounds.play("click")
                 self._on_button(button.key)
                 return
-        if self.screen != "playing":
+        if self.screen not in ("playing", "puzzle"):
             return
         if self.promotion_moves:
             self._click_promotion(pos)
@@ -758,6 +843,8 @@ class ChessApp:
             self._on_button("level_prev" if event.key == pygame.K_LEFT else "level_next")
         elif self.screen == "setup" and event.key == pygame.K_RETURN:
             self._on_button("start")
+        elif self.screen == "lesson" and event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+            self._on_button("page_prev" if event.key == pygame.K_LEFT else "page_next")
 
     def _escape(self) -> None:
         """Esc closes the promotion picker, drops a selection, or goes back a screen."""
@@ -766,7 +853,9 @@ class ChessApp:
             self.promotion_moves = []
         elif self.selected is not None:
             self._clear_selection()
-        elif self.screen in ("playing", "over", "setup"):
+        elif self.screen == "lesson":
+            self._on_button("lessons")
+        elif self.screen in ("playing", "over", "setup", "learn", "puzzle"):
             self._on_button("menu")
 
     def _on_button(self, key: str) -> None:
@@ -800,8 +889,78 @@ class ChessApp:
             self._start_from_setup()
         elif key == "rematch":
             self._rematch()
+        elif key in ("learn", "lessons") or key.startswith(("tier_", "lesson_", "page_")):
+            self._on_learn_button(key)
+        elif key in ("puzzles", "hint", "retry", "puzzle_prev", "puzzle_next"):
+            self._on_puzzle_button(key)
         else:
             self._on_play_button(key)
+
+    def _on_learn_button(self, key: str) -> None:
+        """Open the lesson list, switch tiers, open a lesson, and turn its pages."""
+
+        if key in ("learn", "lessons"):
+            self.screen = "learn"
+        elif key.startswith("tier_"):
+            self.learn_tier = key.removeprefix("tier_")
+        elif key.startswith("lesson_"):
+            self.lesson = next(lesson for lesson in LESSONS if lesson.key == key.removeprefix("lesson_"))
+            self.screen = "lesson"
+            self._show_page(0)
+        elif self.lesson is not None and key == "page_prev":
+            self._show_page(max(0, self.page_index - 1))
+        elif self.lesson is not None and key == "page_next":
+            if self.page_index < len(self.lesson.pages) - 1:
+                self._show_page(self.page_index + 1)
+            else:
+                read = set(self.stats["lessons_read"]) | {self.lesson.key}
+                self.stats["lessons_read"] = sorted(read)
+                if self.persist:
+                    save_stats(self.stats)
+                self.screen = "learn"
+
+    def _show_page(self, index: int) -> None:
+        """Show page ``index`` of the open lesson (its diagram is read once, here)."""
+
+        assert self.lesson is not None
+        self.page_index = index
+        self.lesson_position = Position.from_fen(self.lesson.pages[index].fen)
+
+    def _on_puzzle_button(self, key: str) -> None:
+        """Open the puzzles, ask for a hint, retry, or move between puzzles."""
+
+        if key == "puzzles":
+            solved = set(self.stats["puzzles_solved"])
+            self.puzzle_index = next((i for i, puzzle in enumerate(PUZZLES) if puzzle.key not in solved), 0)
+            self._start_puzzle()
+        elif key == "hint" and self.puzzle_run is not None:
+            self.hint_square = self.puzzle_run.hint_square()
+            self.message = "The highlighted piece is the one to move."
+        elif key == "retry":
+            self._start_puzzle()
+        elif key == "puzzle_prev":
+            self.puzzle_index = max(0, self.puzzle_index - 1)
+            self._start_puzzle()
+        elif key == "puzzle_next":
+            self.puzzle_index = min(len(PUZZLES) - 1, self.puzzle_index + 1)
+            self._start_puzzle()
+
+    def _start_puzzle(self) -> None:
+        """Set up the current puzzle: a fresh attempt, shown from the solver's side."""
+
+        puzzle = PUZZLES[self.puzzle_index]
+        self._cancel_bot()
+        self.puzzle_run = PuzzleRun(puzzle)
+        self.game = ChessGame(human_colour=self.puzzle_run.solver, level=1, start_fen=puzzle.fen)
+        self.view.flipped = self.puzzle_run.solver == BLACK
+        self.screen = "puzzle"
+        self._clear_selection()
+        self.promotion_moves = []
+        self.anim = None
+        self.pending_reply = None
+        self.hint_square = None
+        side = "White" if self.puzzle_run.solver == WHITE else "Black"
+        self.message = f"{side} to move. {puzzle.title}."
 
     def _on_play_button(self, key: str) -> None:
         """Takeback, Flip and Resign during a game."""
@@ -882,10 +1041,32 @@ class ChessApp:
                 return
 
     def _play_human(self, move: int) -> None:
-        """Play the human's move."""
+        """Play the human's move (in a puzzle, only if it is the right one)."""
 
         self._clear_selection()
+        if self.screen != "puzzle":
+            self._play_move(move)
+            return
+        run = self.puzzle_run
+        assert run is not None
+        verdict = run.try_move(move)
+        if verdict == "wrong":
+            self.sounds.play("illegal")
+            self.message = "Not quite. Look again: is there something stronger?"
+            return
+        self.hint_square = None
         self._play_move(move)
+        if verdict == "solved":
+            self.sounds.play("solved")
+            self.message = "Solved! Try the next one."
+            if run.puzzle.key not in self.stats["puzzles_solved"]:
+                self.stats["puzzles_solved"] = sorted({*self.stats["puzzles_solved"], run.puzzle.key})
+                if self.persist:
+                    save_stats(self.stats)
+        else:
+            self.message = "Good move! Keep going."
+            self.pending_reply = run.position.last_move
+            self.reply_wait_ms = PUZZLE_REPLY_DELAY_MS
 
     def _clear_selection(self) -> None:
         """Drop the picked-up piece."""
@@ -960,6 +1141,8 @@ class ChessApp:
         events = game.drain_events()
         for name in event_sounds(events):
             self.sounds.play(name)
+        if self.screen == "puzzle":
+            return  # puzzles are never saved, scored or shown as a finished game
         if game.outcome is not None:
             self._finish()
         else:
@@ -996,7 +1179,7 @@ class ChessApp:
     def _save_game(self) -> None:
         """Autosave an unfinished game (never from a non-persisting app)."""
 
-        if self.persist and self.game is not None and self.game.outcome is None:
+        if self.persist and self.screen == "playing" and self.game is not None and self.game.outcome is None:
             save_game(self.game)
 
     def _cancel_bot(self) -> None:
@@ -1019,6 +1202,11 @@ class ChessApp:
             if self.anim["elapsed"] >= MOVE_ANIM_MS or self.instant_bot:
                 self.anim = None
         game = self.game
+        if self.screen == "puzzle" and self.pending_reply is not None and self.anim is None:
+            self.reply_wait_ms -= elapsed_ms
+            if self.reply_wait_ms <= 0:
+                reply, self.pending_reply = self.pending_reply, None
+                self._play_move(reply)
         if self.screen != "playing" or game is None or game.awaiting != "bot_move" or self.anim is not None:
             return
         if self.worker is None:
@@ -1053,12 +1241,21 @@ class ChessApp:
         pygame.draw.circle(surface, BACKGROUND_GLOW, (self.view.rect.centerx, self.view.rect.centery), 520)
         pygame.draw.rect(surface, PANEL_BG, PANEL_RECT, border_radius=18)
         pygame.draw.rect(surface, PANEL_EDGE, PANEL_RECT, 2, border_radius=18)
-        if self.screen in ("menu", "setup"):
+        if self.screen in ("menu", "setup", "learn"):
             self._draw_board(decorative=True)
             if self.screen == "menu":
                 self._draw_menu()
-            else:
+            elif self.screen == "setup":
                 self._draw_setup()
+            else:
+                self._draw_learn()
+        elif self.screen == "lesson":
+            self._draw_lesson()
+        elif self.screen == "puzzle":
+            self._draw_board()
+            self._draw_puzzle_panel()
+            if self.promotion_moves:
+                self._draw_promotion()
         else:
             self._draw_board()
             self._draw_play_panel()
@@ -1068,9 +1265,11 @@ class ChessApp:
                 self._draw_over()
         mouse = self._logical_mouse_pos()
         for button in self.buttons():
-            if button.key.startswith("level_") and button.key[6:].isdigit():
-                continue  # notches are drawn by _draw_setup
+            if (button.key.startswith("level_") and button.key[6:].isdigit()) or button.key.startswith("tier_"):
+                continue  # notches and tier tabs are drawn by their screens
             self._draw_button(button, mouse)
+        if self.screen == "learn":
+            self._draw_learn_marks(mouse)
 
     def _draw_button(self, button: ui.Button, mouse: tuple[int, int]) -> None:
         """Draw one button, highlighting the chosen colour on the setup screen."""
@@ -1098,8 +1297,12 @@ class ChessApp:
             hidden.add(self.anim["to"])
         if self.dragging and self.selected is not None:
             hidden.add(self.selected)
+        hint: frozenset[int] = frozenset()
+        if self.screen == "puzzle" and self.hint_square is not None:
+            hint = frozenset({self.hint_square})
         self.view.draw(
             self.window, position, self.fonts["tiny"],
+            marks=hint,
             selected=self.selected,
             targets=self.targets,
             last_move=(move_from(last), move_to(last)) if last is not None else None,
@@ -1204,6 +1407,75 @@ class ChessApp:
             hint = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound"
             ui.draw_text(window, fonts["tiny"], ui.ellipsize(fonts["tiny"], hint, PANEL_WIDTH), (PANEL_X, PLAY_HINT_Y),
                          DISABLED)
+
+    def _draw_learn(self) -> None:
+        """The Learn screen: a title, the chosen tier's tab lit, read lessons ticked, overall progress."""
+
+        window, fonts = self.window, self.fonts
+        ui.draw_text(window, fonts["title"], "Learn", (PANEL_X + PANEL_WIDTH // 2, SETUP_HEADER_Y), GOLD, center=True)
+        ui.draw_text(window, fonts["small"], f"Lessons read: {len(self.stats['lessons_read'])} of {len(LESSONS)}",
+                     (PANEL_X, SETUP_BACK_RECT.y - 40), SOFT)
+
+    def _draw_learn_marks(self, mouse: tuple[int, int]) -> None:
+        """Draw the tier tabs (the chosen one lit) and a green dot on every lesson already read.
+
+        The tabs use a smaller font than buttons so "Intermediate" fits a third of
+        the panel under any system font; this runs after the buttons so the dots
+        stay on top.
+        """
+
+        read = set(self.stats["lessons_read"])
+        for button in self._learn_buttons():
+            if button.key.startswith("tier_"):
+                chosen = button.key == f"tier_{self.learn_tier}"
+                hovered = button.rect.collidepoint(mouse)
+                pygame.draw.rect(self.window, GOLD if chosen else PANEL_CARD, button.rect, border_radius=8)
+                pygame.draw.rect(self.window, WHITE_TEXT if hovered else PANEL_EDGE, button.rect, 2, border_radius=8)
+                font = tab_font(self.fonts, button.text, button.rect.width)
+                label = ui.ellipsize(font, button.text, button.rect.width - 8)
+                ui.draw_text(self.window, font, label, button.rect.center, INK if chosen else WHITE_TEXT, center=True)
+            elif button.key.removeprefix("lesson_") in read:
+                pygame.draw.circle(self.window, SUCCESS, (button.rect.right - 18, button.rect.centery), 7)
+
+    def _draw_lesson(self) -> None:
+        """The open lesson: its diagram on the board, its text and page number in the panel."""
+
+        lesson = self.lesson
+        assert lesson is not None
+        page = lesson.pages[self.page_index]
+        window, fonts = self.window, self.fonts
+        self.menu_view.draw(window, self.lesson_position, fonts["tiny"],
+                            marks=frozenset(parse_square(name) for name in page.highlights),
+                            arrows=tuple((parse_square(a), parse_square(b)) for a, b in page.arrows))
+        ui.draw_text(window, fonts["small"], lesson.tier, (PANEL_X, 44), GOLD)
+        title_rect = pygame.Rect(PANEL_X, 76, PANEL_WIDTH, 100)
+        ui.draw_wrapped(window, fonts["header"], lesson.title, title_rect, WHITE_TEXT)
+        ui.draw_wrapped(window, fonts["body"], page.text, LEARN_TEXT_RECT, WHITE_TEXT, line_gap=8)
+        ui.draw_text(window, fonts["small"], f"Page {self.page_index + 1} of {len(lesson.pages)}",
+                     (PANEL_X, PLAY_BUTTON_ROWS[0] - 36), SOFT)
+
+    def _draw_puzzle_panel(self) -> None:
+        """The puzzle's number, title, difficulty, what to do, and how many are solved."""
+
+        run = self.puzzle_run
+        assert run is not None
+        window, fonts = self.window, self.fonts
+        puzzle = run.puzzle
+        ui.draw_text(window, fonts["header"], f"Puzzle {self.puzzle_index + 1} of {len(PUZZLES)}", (PANEL_X, 44),
+                     WHITE_TEXT)
+        ui.draw_text(window, fonts["body"], puzzle.title, (PANEL_X, 96), GOLD)
+        for star in range(3):
+            centre = (PANEL_X + PANEL_WIDTH - 80 + star * 26, 108)
+            if star < puzzle.difficulty:
+                pygame.draw.circle(window, GOLD, centre, 9)
+            else:
+                pygame.draw.circle(window, PANEL_EDGE, centre, 9, 2)
+        if run.solved:
+            pygame.draw.circle(window, SUCCESS, (PANEL_X + 10, 160), 10)
+        ui.draw_wrapped(window, fonts["body"], self.message, PUZZLE_TEXT_RECT, SUCCESS if run.solved else WHITE_TEXT)
+        solved = len(self.stats["puzzles_solved"])
+        ui.draw_text(window, fonts["small"], f"Solved: {solved} of {len(PUZZLES)}",
+                     (PANEL_X, PUZZLE_BUTTON_ROWS[0] - 40), SOFT)
 
     def _strength_text(self, number: int) -> str:
         """Return a level's strength line: an estimate for our engine, the setting for Stockfish's levels."""
@@ -1329,6 +1601,12 @@ class ChessApp:
 
 # Keyboard letters for the promotion picker.
 PROMOTION_KEYS = {pygame.K_q: QUEEN, pygame.K_r: ROOK, pygame.K_b: BISHOP, pygame.K_n: KNIGHT}
+
+
+def tab_font(fonts: dict[str, pygame.font.Font], text: str, width: int) -> pygame.font.Font:
+    """Return the small font if ``text`` fits a tab ``width`` wide (with margin), else the tiny one."""
+
+    return fonts["small"] if fonts["small"].size(text)[0] <= width - 12 else fonts["tiny"]
 
 
 def _notch_rect(number: int, shown: int) -> pygame.Rect:

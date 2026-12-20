@@ -7,6 +7,10 @@ passant, promotion, check, checkmate, stalemate and all the automatic draws.
 Win at Level 10 without a takeback and a hidden eleventh level wakes up:
 **The Final Boss**.
 
+Between games, **Learn** teaches chess from how the pieces move to rook
+endgames in 24 short illustrated lessons, and **Puzzles** sets tactics to
+solve: mates in one to three and winning combinations.
+
 Everything you see and hear is made in code: the pieces are drawn from
 shapes, and the sound effects and the calm waltz playing in the background
 are synthesised when the game starts.
@@ -23,7 +27,10 @@ are synthesised when the game starts.
   weakening.
 - `openings.py` - 179 named opening lines the bot plays from and the window
   names.
-- `bot.py` - runs the bot's thinking on a background thread.
+- `bot.py` - runs the bot's thinking on a background thread, and the shared
+  Stockfish session for levels 6-11.
+- `lessons.py`, `puzzles.py` - the Learn screen's lessons and the tactic
+  puzzles (with `PuzzleRun`, which checks your moves and plays the replies).
 - `stockfish.py` - talks to a Stockfish engine over UCI (levels 6-11 and
   `calibrate.py`).
 - `pieces.py`, `board_render.py`, `ui.py` - procedural pieces, the board,
@@ -74,6 +81,21 @@ The game ends automatically on checkmate, stalemate, insufficient material,
 the fifty-move rule or threefold repetition. The panel shows the opening
 being played, the move list and the pieces each side has captured.
 
+## Learn and Puzzles
+
+- **Learn:** pick a tier (Beginner, Intermediate, Advanced) and a lesson.
+  Each page shows a position with arrows and ringed squares; `<` / `>` (or
+  the arrow keys) turn the pages, and finishing a lesson ticks it off.
+- **Puzzles:** find the best move for the side to move. Wrong moves are
+  refused (try again), right ones are answered at once, and any checkmate
+  counts. **Hint** rings the piece to move; **Retry** starts over. Solved
+  puzzles are remembered, and the menu's Puzzles button opens the first one
+  you have not solved yet.
+
+The puzzle positions come from games the bot played against itself. Each was
+kept only when Stockfish found one clearly best move (a forced mate, or a
+win of at least two and a half pawns from a level position).
+
 ## The Levels
 
 | Level | Strength | Played by |
@@ -116,7 +138,8 @@ and the game says so on screen.
 ```text
 %APPDATA%\Chess\
     stats.json       results per level, the Final Boss unlock, your last
-                     colour and level, and the sound on/off setting
+                     colour and level, lessons read, puzzles solved, and
+                     the sound on/off setting
     savegame.json    the in-progress game (saved after every move)
 ```
 

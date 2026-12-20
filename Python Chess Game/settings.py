@@ -31,6 +31,8 @@ PANEL_WIDTH = SCREEN_WIDTH - PANEL_X - 24
 
 # A moved piece glides to its square over this many milliseconds.
 MOVE_ANIM_MS = 160
+# In puzzles, the opponent's reply follows a correct move after this pause.
+PUZZLE_REPLY_DELAY_MS = 500
 # The bot's move appears no sooner than this after it starts thinking, so a
 # quick reply still feels like a reply, and the bot is stopped (playing its
 # best move so far) if it is still thinking after the cap.
@@ -330,6 +332,9 @@ SFX_RECIPES: dict[str, list[Note]] = {
     "select": [knock(4200.0, 0.0, 0.05, ring=0.02), pluck(88, 0.0, 0.04, 0.05, voice="sine")],
     # A short, soft two-note click for every button.
     "click": [pluck(84, 0.0, 0.05, 0.2, voice="sine"), pluck(91, 0.012, 0.04, 0.07, voice="sine")],
+    # A puzzle solved: a quick, bright C major run up to a high sparkle.
+    "solved": [pluck(pitch, index * 0.05, 0.25, 0.16, voice="sine")
+               for index, pitch in enumerate((72, 76, 79, 84, 88))],
     # A new game begins: an open A minor chord, struck low to high.
     "start": [pluck(pitch, index * 0.08, 0.5, 0.16) for index, pitch in enumerate((57, 64, 69, 72))],
 }
