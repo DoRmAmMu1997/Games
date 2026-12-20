@@ -129,6 +129,41 @@ CALIBRATION_MAX_PLIES = 300
 CALIBRATION_STOCKFISH_MOVETIME_MS = 300
 
 # ---------------------------------------------------------------------------
+# Piece art (pieces.py)
+# ---------------------------------------------------------------------------
+# Ivory and ebony pieces. Each colour has an outline, plus a detail colour for
+# inner strokes (the bishop's slit, the knight's mane) that contrasts with its
+# fill so the details read on both light and dark squares.
+PIECE_WHITE_FILL = (246, 240, 226)
+PIECE_WHITE_OUTLINE = (44, 38, 34)
+PIECE_WHITE_DETAIL = (92, 80, 70)
+PIECE_BLACK_FILL = (46, 44, 50)
+PIECE_BLACK_OUTLINE = (14, 13, 16)
+PIECE_BLACK_DETAIL = (196, 192, 200)
+# Outline thickness as a fraction of the square, and the shadow's opacity (0-255).
+PIECE_OUTLINE_FRACTION = 0.028
+PIECE_SHADOW_ALPHA = 70
+# Pieces are drawn this many times larger, then smooth-scaled down (antialiasing).
+PIECE_SUPERSAMPLE = 4
+
+# ---------------------------------------------------------------------------
+# Board (board_render.py)
+# ---------------------------------------------------------------------------
+# Classic wood colours, and the see-through (RGBA) overlays drawn on top.
+LIGHT_SQUARE = (240, 217, 181)
+DARK_SQUARE = (181, 136, 99)
+BOARD_BORDER = (92, 64, 44)
+BOARD_COORD_LIGHT = (240, 217, 181)  # coordinate text on dark squares
+BOARD_COORD_DARK = (150, 108, 76)    # coordinate text on light squares
+LAST_MOVE_TINT = (246, 222, 90, 105)
+SELECTED_TINT = (100, 190, 110, 125)
+CHECK_GLOW = (232, 36, 36, 210)
+LEGAL_DOT = (24, 24, 28, 80)
+LEGAL_CAPTURE_RING = (24, 24, 28, 85)
+# A legal-move dot's radius as a fraction of the square.
+LEGAL_DOT_FRACTION = 0.16
+
+# ---------------------------------------------------------------------------
 # Sound
 # ---------------------------------------------------------------------------
 # Every sound is a recipe: a list of `Note`s that audio.py renders into
