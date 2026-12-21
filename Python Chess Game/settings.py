@@ -136,12 +136,12 @@ FULL_STRENGTH = Level(0, "Full strength", 0, depth=64, nodes=400_000, noise_cp=0
 
 # Levels 1-5 were tuned with calibrate.py (seeded matches, 40-48 games each).
 # Level 5 scored 39% against Stockfish held to 1360 (Level 6), on an otherwise
-# idle machine. Each lower level was then placed by matches against the levels
-# around it, roughly 75-155 Elo a step. Noise costs more than it looks: the
+# idle machine. Each lower level then scored 31-41% against the one above it,
+# roughly 60-140 Elo a step. Noise costs more than it looks: the
 # root search must score every move near the best exactly, which uses up the
 # node budget, so a noisy level often finishes one ply less.
 LEVELS = (
-    Level(1, "Level 1", 800, depth=1, nodes=1_500, noise_cp=50, blunder_chance=0.03, book_plies=4),
+    Level(1, "Level 1", 800, depth=2, nodes=2_000, noise_cp=40, blunder_chance=0.01, book_plies=4),
     Level(2, "Level 2", 910, depth=3, nodes=4_000, noise_cp=40, blunder_chance=0.0, book_plies=6),
     Level(3, "Level 3", 1020, depth=3, nodes=6_000, noise_cp=25, blunder_chance=0.0, book_plies=8),
     Level(4, "Level 4", 1130, depth=3, nodes=8_000, noise_cp=15, blunder_chance=0.0, book_plies=10),
