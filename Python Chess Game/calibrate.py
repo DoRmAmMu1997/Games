@@ -2,16 +2,23 @@
 
 Run it from this folder, for example::
 
-    python calibrate.py --level 10 --stockfish-elo 1800 --games 24
-    python calibrate.py --ladder --games 24
+    python calibrate.py --level 5 --stockfish-elo 1360 --games 40
+    python calibrate.py --ladder --games 40
 
 The first plays one of our engine's levels (1-5) against Stockfish limited to
-a given Elo (``UCI_LimitStrength``, thinking as long as at levels 6-10);
-Stockfish 16's limit goes down to 1320, so those games anchor Level 5. The
-second plays each of our levels against the next one up, which measures the
-gaps all the way down to Level 1. (Levels 6-10 are Stockfish itself, so
-their labels need no measuring.) Colours
-alternate, and every game has its own seed, so a run is repeatable.
+a given Elo (``UCI_LimitStrength``, thinking as long as at levels 6-10).
+Stockfish 16's limit goes down to 1320, and Level 6 is Stockfish at 1360, so
+those games anchor Level 5 just below Level 6. The second plays each of our
+levels against the next one up, which measures the gaps all the way down to
+Level 1. (Levels 6-10 are Stockfish itself, so their labels need no
+measuring.) Colours alternate, and every game has its own seed, so a run is
+repeatable.
+
+Run the Stockfish matches on an otherwise idle computer. Stockfish thinks for
+a fixed time per move, so anything else using the processor (another match,
+a build, a test run) makes it search less and play weaker, and our level then
+looks stronger than it is. The ladder is not affected: both sides there are
+limited by positions searched, not by time.
 
 Beginner note: if a player scores a fraction ``s`` of the points against an
 opponent, their rating difference is about ``-400 * log10(1 / s - 1)``. A 64%

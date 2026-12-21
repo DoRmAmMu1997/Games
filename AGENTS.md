@@ -112,7 +112,9 @@ animation state, and persistence. Keep it that way:
   back to our engine at full strength and the window says so. Stockfish is a
   separate GPL program the build bundles only when `engines/stockfish.exe`
   exists; never import or vendor its code. Level Elo labels come from
-  `calibrate.py`; re-run it after changing the engine or a level's knobs.
+  `calibrate.py`; re-run it after changing the engine or a level's knobs,
+  and run its Stockfish matches on an otherwise idle machine (Stockfish
+  thinks for a fixed time, so a busy CPU weakens it and inflates our score).
 - Audio: every game plays procedural sound effects and a looping track
   through its `audio.py`. The Ludo, Monopoly and Chess engines push event names
   (`roll`, `capture`, `go_salary`, ...) onto an unsaved `events` queue; the
