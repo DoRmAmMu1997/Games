@@ -24,7 +24,6 @@ import contextlib
 import os
 import queue
 import re
-import shutil
 import subprocess  # nosec B404
 import sys
 import threading
@@ -57,14 +56,27 @@ def find_stockfish(bundle_dir: Path) -> str | None:
     """Return the path of a Stockfish to use, or None when there is none.
 
     The copy bundled with the game (``<bundle_dir>/engines/``) comes first,
-    then one on the PATH or in the usual Linux install folders.
+    then one in a folder on the PATH or in the usual Linux install folders.
+
+    Only absolute folders are searched, and only for the exact file name
+    (``stockfish.exe`` on Windows). Beginner note: ``shutil.which`` would
+    also look in the folder the game was started from, and on Windows it
+    accepts ``stockfish.bat`` too, so a file someone left in Downloads could
+    run instead of a real engine. Searching by hand rules that out.
     """
 
-    bundled = bundle_dir / "engines" / binary_name()
+    name = binary_name()
+    bundled = bundle_dir / "engines" / name
     if bundled.is_file():
         return str(bundled)
-    search = os.pathsep.join(part for part in (os.environ.get("PATH", ""), *UCI_EXTRA_SEARCH_DIRS) if part)
-    return shutil.which("stockfish", path=search)
+    folders = (*os.environ.get("PATH", "").split(os.pathsep), *UCI_EXTRA_SEARCH_DIRS)
+    for folder in folders:
+        if not folder or not os.path.isabs(folder):
+            continue
+        candidate = Path(folder) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 class UciEngine:

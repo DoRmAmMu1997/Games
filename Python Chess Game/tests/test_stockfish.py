@@ -7,6 +7,7 @@ real Stockfish when one is installed (CI installs it) and is skipped otherwise.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -151,22 +152,63 @@ class FindTests(unittest.TestCase):
     def test_the_bundled_engine_wins(self) -> None:
         """A Stockfish shipped inside the game folder is used first."""
 
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
             bundled = Path(folder) / "engines" / stockfish.binary_name()
             bundled.parent.mkdir()
             bundled.write_text("", encoding="utf-8")
-            with mock.patch("shutil.which", return_value="/elsewhere/stockfish"):
+            _make_program(Path(tools))
+            with mock.patch.dict("os.environ", {"PATH": tools}):
                 self.assertEqual(stockfish.find_stockfish(Path(folder)), str(bundled))
 
     def test_the_path_is_searched_next(self) -> None:
-        """Without a bundled engine, the PATH lookup is used (or None)."""
+        """Without a bundled engine, the first PATH folder holding the engine is used (or None)."""
 
-        with tempfile.TemporaryDirectory() as folder:
-            with mock.patch("shutil.which", return_value="/usr/bin/stockfish") as which:
-                self.assertEqual(stockfish.find_stockfish(Path(folder)), "/usr/bin/stockfish")
-                which.assert_called_once()
-            with mock.patch("shutil.which", return_value=None):
-                self.assertIsNone(stockfish.find_stockfish(Path(folder)))
+        with tempfile.TemporaryDirectory() as game, tempfile.TemporaryDirectory() as tools:
+            engine = _make_program(Path(tools))
+            with mock.patch.object(stockfish, "UCI_EXTRA_SEARCH_DIRS", ()):
+                with mock.patch.dict("os.environ", {"PATH": tools}):
+                    self.assertEqual(stockfish.find_stockfish(Path(game)), str(engine))
+                with mock.patch.dict("os.environ", {"PATH": game}):
+                    self.assertIsNone(stockfish.find_stockfish(Path(game)))
+
+    def test_the_extra_folders_are_searched_after_the_path(self) -> None:
+        """A Stockfish in one of ``UCI_EXTRA_SEARCH_DIRS`` (such as /usr/games) is found too."""
+
+        with tempfile.TemporaryDirectory() as game, tempfile.TemporaryDirectory() as games_dir:
+            engine = _make_program(Path(games_dir))
+            with mock.patch.object(stockfish, "UCI_EXTRA_SEARCH_DIRS", (games_dir,)), \
+                    mock.patch.dict("os.environ", {"PATH": ""}):
+                self.assertEqual(stockfish.find_stockfish(Path(game)), str(engine))
+
+    def test_the_current_folder_is_never_searched(self) -> None:
+        """A planted engine in the working folder is ignored, even through a relative PATH entry.
+
+        On Windows ``shutil.which`` would look in the current folder first and
+        accept ``stockfish.bat``; a file someone left in Downloads must never run.
+        """
+
+        with tempfile.TemporaryDirectory() as game, tempfile.TemporaryDirectory() as downloads:
+            _make_program(Path(downloads))
+            Path(downloads, "stockfish.bat").write_text("", encoding="utf-8")
+            here = Path.cwd()
+            try:
+                os.chdir(downloads)
+                with mock.patch.object(stockfish, "UCI_EXTRA_SEARCH_DIRS", ()), \
+                        mock.patch.dict("os.environ", {"PATH": os.pathsep.join((".", "", "sub"))}):
+                    self.assertIsNone(stockfish.find_stockfish(Path(game)))
+                    with mock.patch.object(sys, "platform", "win32"):
+                        self.assertIsNone(stockfish.find_stockfish(Path(game)))
+            finally:
+                os.chdir(here)
+
+    def test_a_folder_named_like_the_engine_is_skipped(self) -> None:
+        """Only a real file counts, not a folder that happens to be called stockfish."""
+
+        with tempfile.TemporaryDirectory() as game, tempfile.TemporaryDirectory() as tools:
+            Path(tools, stockfish.binary_name()).mkdir()
+            with mock.patch.object(stockfish, "UCI_EXTRA_SEARCH_DIRS", ()), \
+                    mock.patch.dict("os.environ", {"PATH": tools}):
+                self.assertIsNone(stockfish.find_stockfish(Path(game)))
 
     def test_binary_name_follows_the_platform(self) -> None:
         """Windows engines end in .exe."""
@@ -175,6 +217,15 @@ class FindTests(unittest.TestCase):
             self.assertEqual(stockfish.binary_name(), "stockfish.exe")
         with mock.patch.object(sys, "platform", "linux"):
             self.assertEqual(stockfish.binary_name(), "stockfish")
+
+
+def _make_program(folder: Path) -> Path:
+    """Create an empty executable file named like Stockfish in ``folder`` and return its path."""
+
+    program = folder / stockfish.binary_name()
+    program.write_text("", encoding="utf-8")
+    program.chmod(0o755)
+    return program
 
 
 REAL = stockfish.find_stockfish(GAME_DIR)
