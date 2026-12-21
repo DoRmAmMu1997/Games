@@ -107,8 +107,8 @@ win of at least two and a half pawns from a level position).
 Every rating sits on one scale: Stockfish's own limited-strength setting
 (`UCI_LimitStrength` / `UCI_Elo`). Levels 6-10 are simply Stockfish set to
 that number. Levels 1-5 were measured with `calibrate.py`: Level 5 scored
-about 40% against Stockfish held to 1360 (Level 6), and each lower level
-scored about 30-40% against the one above it. These are engine-scale
+39% against Stockfish held to 1360 (Level 6), and each lower level was
+placed by matches against the levels around it. These are engine-scale
 ratings; how they compare with your online or club rating is only
 approximate, which is why the game says "about".
 

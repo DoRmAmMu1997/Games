@@ -134,17 +134,18 @@ class Level:
 # whole opening book. Levels 6-11 fall back to it when Stockfish is missing.
 FULL_STRENGTH = Level(0, "Full strength", 0, depth=64, nodes=400_000, noise_cp=0, blunder_chance=0.0, book_plies=16)
 
-# Levels 1-5 were tuned with calibrate.py (seeded matches, 32-48 games each).
-# Level 5 scored about 40% against Stockfish held to 1360 (Level 6). Each lower
-# level then scored about 30-40% against the one above it, which is roughly
-# 75-125 Elo a step. The search looks only 1-3 moves ahead at these levels:
-# Stockfish punishes the deep-but-noisy settings much harder than humans do.
+# Levels 1-5 were tuned with calibrate.py (seeded matches, 40-48 games each).
+# Level 5 scored 39% against Stockfish held to 1360 (Level 6), on an otherwise
+# idle machine. Each lower level was then placed by matches against the levels
+# around it, roughly 75-155 Elo a step. Noise costs more than it looks: the
+# root search must score every move near the best exactly, which uses up the
+# node budget, so a noisy level often finishes one ply less.
 LEVELS = (
-    Level(1, "Level 1", 800, depth=1, nodes=900, noise_cp=80, blunder_chance=0.06, book_plies=4),
-    Level(2, "Level 2", 910, depth=1, nodes=1_500, noise_cp=50, blunder_chance=0.03, book_plies=6),
-    Level(3, "Level 3", 1020, depth=2, nodes=2_000, noise_cp=40, blunder_chance=0.01, book_plies=8),
-    Level(4, "Level 4", 1130, depth=3, nodes=4_000, noise_cp=40, blunder_chance=0.0, book_plies=10),
-    Level(5, "Level 5", 1240, depth=3, nodes=8_000, noise_cp=15, blunder_chance=0.0, book_plies=12),
+    Level(1, "Level 1", 800, depth=1, nodes=1_500, noise_cp=50, blunder_chance=0.03, book_plies=4),
+    Level(2, "Level 2", 910, depth=3, nodes=4_000, noise_cp=40, blunder_chance=0.0, book_plies=6),
+    Level(3, "Level 3", 1020, depth=3, nodes=6_000, noise_cp=25, blunder_chance=0.0, book_plies=8),
+    Level(4, "Level 4", 1130, depth=3, nodes=8_000, noise_cp=15, blunder_chance=0.0, book_plies=10),
+    Level(5, "Level 5", 1240, depth=3, nodes=20_000, noise_cp=8, blunder_chance=0.0, book_plies=12),
     *(replace(FULL_STRENGTH, number=number, name=f"Level {number}", elo=elo, stockfish_elo=elo,
               movetime_ms=STOCKFISH_MOVETIME_MS)
       for number, elo in ((6, 1360), (7, 1470), (8, 1580), (9, 1690), (10, 1800))),
