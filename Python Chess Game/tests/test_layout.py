@@ -1,0 +1,149 @@
+"""Text-fit checks for every screen, under several fonts.
+
+CI machines resolve font names differently (DejaVu Sans, Liberation Sans, or
+pygame's built-in default), so every check runs once per font and leaves real
+margin instead of asserting a one-pixel fit.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+GAME_DIR = Path(__file__).resolve().parents[1]
+if str(GAME_DIR) not in sys.path:
+    sys.path.insert(0, str(GAME_DIR))
+
+import pygame
+
+import main
+import ui
+from chess_rules import WHITE
+from game import ChessGame
+from lessons import LESSONS, TIERS
+from settings import FINAL_BOSS_BLURB, FINAL_BOSS_LEVEL, LEVEL_BLURBS
+
+FONTS = ("dejavusans", "liberationsans", "freesans", "arial")
+MARGIN = 12  # pixels a label must leave inside its button
+
+
+def lines_needed(font: pygame.font.Font, text: str, width: int) -> int:
+    """Return how many wrapped lines ``text`` takes at ``width`` pixels."""
+
+    return len(ui.wrap_lines(font, text, width))
+
+
+class LayoutTests(unittest.TestCase):
+    """Every label, blurb, lesson page and message fits its space under every font."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Start pygame once for the class."""
+
+        pygame.init()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        """Shut pygame down after the class."""
+
+        pygame.quit()
+
+    def setUp(self) -> None:
+        """Keep saves in a temporary folder and Stockfish out of the way."""
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        save_dir = Path(folder.name) / "Chess"
+        for name, value in (("SAVE_DIR", save_dir), ("SAVEGAME_PATH", save_dir / "savegame.json"),
+                            ("STATS_PATH", save_dir / "stats.json"), ("find_stockfish", lambda _path: None)):
+            patcher = mock.patch.object(main, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def fonts_for(self, name: str) -> dict[str, pygame.font.Font]:
+        """Return the app's font set built from the system font ``name``."""
+
+        real = pygame.font.SysFont
+        with mock.patch.object(pygame.font, "SysFont", lambda _n, size, bold=False: real(name, size, bold=bold)):
+            return ui.make_fonts()
+
+    def every_button(self, app: main.ChessApp) -> list[ui.Button]:
+        """Return the buttons of every screen, in their widest states."""
+
+        app.stats["final_boss_unlocked"] = True
+        buttons = app._menu_buttons()
+        app.screen = "setup"
+        buttons += app._setup_buttons()
+        app.start_game(ChessGame(human_colour=WHITE, level=1))
+        app.resign_armed_ms = 1
+        buttons += app._play_buttons()
+        buttons += app._over_buttons()
+        for tier in TIERS:
+            app.learn_tier = tier
+            buttons += app._learn_buttons()
+        app._on_button(f"lesson_{LESSONS[0].key}")
+        buttons += app._lesson_buttons()
+        return buttons
+
+    def test_button_labels_fit(self) -> None:
+        """Each button's label (tier tabs in the small font) fits with margin."""
+
+        app = main.ChessApp(persist=False, threaded_bot=False, seed=1)
+        buttons = self.every_button(app)
+        for name in FONTS:
+            fonts = self.fonts_for(name)
+            for button in buttons:
+                font = main.tab_font(fonts, button.text, button.rect.width) if button.key.startswith("tier_") \
+                    else fonts["button"]
+                with self.subTest(font=name, label=button.text):
+                    self.assertLessEqual(font.size(button.text)[0], button.rect.width - MARGIN)
+
+    def test_level_card_text_fits(self) -> None:
+        """Each level blurb fits its 100 px box, and the Stockfish note its 80 px box."""
+
+        note = "Stockfish was not found, so our own engine plays this level at full strength."
+        width = main.SETUP_CARD_RECT.width - 36
+        for name in FONTS:
+            small = self.fonts_for(name)["small"]
+            line = small.get_height() + 4
+            for blurb in (*LEVEL_BLURBS, FINAL_BOSS_BLURB):
+                with self.subTest(font=name, blurb=blurb[:20]):
+                    self.assertLessEqual(lines_needed(small, blurb, width) * line, 100)
+            self.assertLessEqual(lines_needed(small, note, width) * line, 80)
+
+    def test_every_lesson_page_fits(self) -> None:
+        """Each page fits the lesson text box, and each title fits in two lines."""
+
+        for name in FONTS:
+            fonts = self.fonts_for(name)
+            body, header = fonts["body"], fonts["header"]
+            for lesson in LESSONS:
+                with self.subTest(font=name, lesson=lesson.key):
+                    self.assertLessEqual(lines_needed(header, lesson.title, main.PANEL_WIDTH), 2)
+                    for page in lesson.pages:
+                        height = lines_needed(body, page.text, main.LEARN_TEXT_RECT.width) * (body.get_height() + 8)
+                        self.assertLessEqual(height, main.LEARN_TEXT_RECT.height - 40)
+
+    def test_panel_messages_fit(self) -> None:
+        """The longest status and puzzle messages fit their boxes."""
+
+        messages = ("Not quite. Look again: is there something stronger?",
+                    "The highlighted piece is the one to move.", "Black to move. Win material.",
+                    f"{main.level_title(FINAL_BOSS_LEVEL)} is thinking...", "You lost - insufficient material.")
+        for name in FONTS:
+            body = self.fonts_for(name)["body"]
+            for message in messages:
+                with self.subTest(font=name, message=message):
+                    lines = lines_needed(body, message, main.PANEL_WIDTH)
+                    self.assertLessEqual(lines * (body.get_height() + 4), main.PLAY_STATUS_RECT.height + 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

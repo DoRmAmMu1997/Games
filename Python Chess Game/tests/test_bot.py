@@ -1,0 +1,219 @@
+"""Checks for ``bot.BotWorker``: background thinking, stopping, and error safety."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+GAME_DIR = Path(__file__).resolve().parents[1]
+if str(GAME_DIR) not in sys.path:
+    sys.path.insert(0, str(GAME_DIR))
+
+import bot
+from chess_rules import START_FEN, Position, move_to_uci
+from settings import FINAL_BOSS, FINAL_BOSS_LEVEL, LEVELS, STOCKFISH_MOVETIME_MS
+from stockfish import UciError
+
+FAKE = Path(__file__).with_name("fake_uci.py")
+
+
+class LevelLookupTests(unittest.TestCase):
+    """``level_settings`` maps a level number to its settings."""
+
+    def test_levels_and_the_final_boss(self) -> None:
+        """1-10 come from LEVELS; the Final Boss is its own entry; there is no level 0."""
+
+        self.assertEqual(bot.level_settings(1), LEVELS[0])
+        self.assertEqual(bot.level_settings(10), LEVELS[9])
+        self.assertEqual(bot.level_settings(FINAL_BOSS_LEVEL), FINAL_BOSS)
+        with self.assertRaises(ValueError):
+            bot.level_settings(0)
+
+    def test_the_own_engine_version_drops_stockfish(self) -> None:
+        """A Stockfish level's fallback is the same level played by our engine."""
+
+        own = bot.own_engine_version(LEVELS[5])
+        self.assertIsNone(own.stockfish_elo)
+        self.assertEqual((own.number, own.nodes), (LEVELS[5].number, LEVELS[5].nodes))
+        self.assertIs(bot.own_engine_version(LEVELS[0]), LEVELS[0])
+
+
+class WorkerTests(unittest.TestCase):
+    """The worker thinks on its own copy and reports a legal move."""
+
+    def test_inline_worker_finishes_with_a_legal_move(self) -> None:
+        """``threaded=False`` thinks right away (the autotest uses this)."""
+
+        position = Position.start()
+        worker = bot.BotWorker(position, LEVELS[0], seed=3, threaded=False)
+        worker.start()
+        self.assertTrue(worker.done)
+        self.assertIn(worker.move, position.legal_moves())
+
+    def test_threaded_worker_finishes_and_leaves_the_position_alone(self) -> None:
+        """A background worker ends with a legal move; the caller's position is untouched."""
+
+        position = Position.from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+        before = position.fen()
+        worker = bot.BotWorker(position, replace(LEVELS[3], book_plies=0), seed=1)
+        worker.start()
+        worker.wait(timeout=30)
+        self.assertTrue(worker.done)
+        self.assertIn(worker.move, position.legal_moves())
+        self.assertEqual(position.fen(), before)
+
+    def test_stop_asks_for_the_best_move_so_far(self) -> None:
+        """Stopping a deep search still yields a legal move quickly."""
+
+        position = Position.start()
+        deep = replace(LEVELS[-1], nodes=10_000_000, depth=30, book_plies=0)
+        worker = bot.BotWorker(position, deep, seed=1)
+        worker.start()
+        worker.stop()
+        worker.wait(timeout=30)
+        self.assertTrue(worker.done)
+        self.assertIn(worker.move, position.legal_moves())
+
+    def test_same_seed_same_move(self) -> None:
+        """The worker's choice is repeatable for a given seed."""
+
+        moves = set()
+        for _ in range(2):
+            worker = bot.BotWorker(Position.start(), LEVELS[4], seed=11, threaded=False)
+            worker.start()
+            moves.add(worker.move)
+        self.assertEqual(len(moves), 1)
+
+    def test_an_error_while_thinking_is_kept_not_lost(self) -> None:
+        """If the bot raises, the worker still finishes and keeps the error for the window to log."""
+
+        with mock.patch("openings.pick_bot_move", side_effect=RuntimeError("boom")):
+            worker = bot.BotWorker(Position.start(), LEVELS[0], seed=1, threaded=False)
+            worker.start()
+        self.assertTrue(worker.done)
+        self.assertIsNone(worker.move)
+        self.assertIsInstance(worker.error, RuntimeError)
+
+
+class FakeEngineCase(unittest.TestCase):
+    """Shared helpers: a session driving ``tests/fake_uci.py`` and its command log."""
+
+    def setUp(self) -> None:
+        """Give each test a log file for the commands the fake engine receives."""
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "commands.log"
+        self.log.touch()
+
+    def session(self, mode: str = "good") -> bot.StockfishSession:
+        """Return a session driving the fake engine in ``mode``, closed after the test."""
+
+        session = bot.StockfishSession([sys.executable, str(FAKE), mode, str(self.log)])
+        self.addCleanup(session.close)
+        return session
+
+    def sent(self) -> list[str]:
+        """Return the commands the fake engine received."""
+
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+
+class StockfishSessionTests(FakeEngineCase):
+    """The shared Stockfish process: configured per level, and retired when it fails."""
+
+    def test_best_move_is_parsed_and_the_elo_set_once(self) -> None:
+        """The reply becomes a legal move; UCI_Elo is sent only when the level changes."""
+
+        session = self.session()
+        position = Position.start()
+        self.assertEqual(move_to_uci(session.best_move(position, LEVELS[5])), "e2e4")
+        session.best_move(position, LEVELS[5])
+        session.best_move(position, LEVELS[6])
+        commands = self.sent()
+        self.assertEqual(commands.count("setoption name UCI_LimitStrength value true"), 2)
+        self.assertEqual(commands.count(f"setoption name UCI_Elo value {LEVELS[5].stockfish_elo}"), 1)
+        self.assertIn(f"go movetime {STOCKFISH_MOVETIME_MS}", commands)
+
+    def test_the_game_is_sent_as_start_position_plus_moves(self) -> None:
+        """Stockfish sees the whole game, so it knows about repetitions too."""
+
+        session = self.session()
+        position = Position.start()
+        for uci in ("e2e4", "e7e5"):
+            position.push(position.parse_uci(uci))
+        with self.assertRaises(UciError):  # the fake answers e2e4, illegal here
+            session.best_move(position, LEVELS[5])
+        self.assertIn(f"position fen {START_FEN} moves e2e4 e7e5", self.sent())
+        self.assertTrue(session.broken)
+
+    def test_a_crash_retires_the_session(self) -> None:
+        """After a failure the session refuses further work instead of retrying forever."""
+
+        session = self.session("crash")
+        with self.assertRaises(UciError):
+            session.best_move(Position.start(), LEVELS[5])
+        self.assertTrue(session.broken)
+        with self.assertRaises(UciError):
+            session.best_move(Position.start(), LEVELS[5])
+
+    def test_close_is_safe_before_and_after_use(self) -> None:
+        """Closing an unused session does nothing; closing a used one sends quit."""
+
+        self.session().close()
+        used = self.session()
+        used.best_move(Position.start(), LEVELS[5])
+        used.close()
+        used.close()
+        self.assertEqual(self.sent()[-1], "quit")
+
+
+class StockfishWorkerTests(FakeEngineCase):
+    """Workers ask Stockfish for its levels and fall back to our engine when needed."""
+
+    def test_a_stockfish_level_asks_stockfish(self) -> None:
+        """Level 6 with a working session plays Stockfish's move."""
+
+        worker = bot.BotWorker(Position.start(), LEVELS[5], seed=1, threaded=False, stockfish=self.session())
+        worker.start()
+        self.assertEqual(move_to_uci(worker.move or 0), "e2e4")
+        self.assertIsNone(worker.error)
+
+    def test_no_stockfish_means_our_engine_plays(self) -> None:
+        """Without a session a Stockfish level is played by our engine, silently."""
+
+        quick = replace(LEVELS[5], nodes=2_000, book_plies=0)
+        worker = bot.BotWorker(Position.start(), quick, seed=1, threaded=False, stockfish=None)
+        worker.start()
+        self.assertIn(worker.move, Position.start().legal_moves())
+        self.assertIsNone(worker.error)
+
+    def test_a_failing_stockfish_falls_back_and_reports(self) -> None:
+        """A crash is reported in ``error``, our engine still moves, and later workers skip Stockfish."""
+
+        session = self.session("crash")
+        quick = replace(LEVELS[5], nodes=2_000, book_plies=0)
+        worker = bot.BotWorker(Position.start(), quick, seed=1, threaded=False, stockfish=session)
+        worker.start()
+        self.assertIsInstance(worker.error, UciError)
+        self.assertIn(worker.move, Position.start().legal_moves())
+        later = bot.BotWorker(Position.start(), quick, seed=1, threaded=False, stockfish=session)
+        later.start()
+        self.assertIsNone(later.error)
+        self.assertIn(later.move, Position.start().legal_moves())
+
+    def test_our_levels_never_ask_stockfish(self) -> None:
+        """Levels 1-5 ignore the session entirely."""
+
+        session = mock.Mock()
+        worker = bot.BotWorker(Position.start(), LEVELS[0], seed=1, threaded=False, stockfish=session)
+        worker.start()
+        session.best_move.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
