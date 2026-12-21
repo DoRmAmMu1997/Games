@@ -565,30 +565,47 @@ class Searcher:
         return best
 
     def _quiesce(self, alpha: int, beta: int, ply: int, middlegame: int, endgame: int, phase: int) -> int:
-        """Follow captures until the position is quiet, then return the static score."""
+        """Follow captures until the position is quiet, then return the static score.
+
+        Beginner note: "standing pat" means taking the static score when no
+        capture looks better. That is only fair when the side to move could
+        make a quiet move instead, so in check there is no standing pat: every
+        escape (quiet ones too) is searched, and having none is checkmate.
+        """
 
         self._tick()
         position = self.position
         side = position.side
-        stand_pat = self._static(middlegame, endgame, phase, alpha, beta)
-        if stand_pat >= beta:
-            return stand_pat
-        if stand_pat > alpha:
-            alpha = stand_pat
+        in_check = position.in_check()
+        if ply >= MAX_PLY:
+            return self._static(middlegame, endgame, phase, alpha, beta)
+        if in_check:
+            stand_pat = -INF
+            moves = position.pseudo_moves()
+        else:
+            stand_pat = self._static(middlegame, endgame, phase, alpha, beta)
+            if stand_pat >= beta:
+                return stand_pat
+            if stand_pat > alpha:
+                alpha = stand_pat
+            moves = position.pseudo_moves(captures_only=True)
         board = position.board
         slot = 0 if side == WHITE else 1
-        for move in self._ordered(position.pseudo_moves(captures_only=True), 0, MAX_PLY + 1):
-            victim = abs(board[(move >> 7) & 127])
-            gain = PIECE_VALUES[victim] + (PIECE_VALUES[QUEEN] if (move >> 14) & 7 else 0)
-            if (move >> 17) == FLAG_EN_PASSANT:
-                gain = PIECE_VALUES[PAWN]
-            if stand_pat + gain + DELTA_MARGIN_CP < alpha:
-                continue
+        legal = 0
+        for move in self._ordered(moves, 0, MAX_PLY + 1):
+            if not in_check:
+                victim = abs(board[(move >> 7) & 127])
+                gain = PIECE_VALUES[victim] + (PIECE_VALUES[QUEEN] if (move >> 14) & 7 else 0)
+                if (move >> 17) == FLAG_EN_PASSANT:
+                    gain = PIECE_VALUES[PAWN]
+                if stand_pat + gain + DELTA_MARGIN_CP < alpha:
+                    continue
             delta = move_delta(position, move)
             position.push(move)
             if position.is_attacked(position.kings[slot], -side):
                 position.pop()
                 continue
+            legal += 1
             try:
                 score = -self._quiesce(-beta, -alpha, ply + 1, middlegame + delta[0], endgame + delta[1],
                                        phase + delta[2])
@@ -598,6 +615,8 @@ class Searcher:
                 return score
             if score > alpha:
                 alpha = score
+        if in_check and legal == 0:
+            return -MATE + ply
         return alpha
 
     def _ordered(self, moves: list[int], tt_move: int, ply: int) -> list[int]:

@@ -86,6 +86,45 @@ class TacticsTests(unittest.TestCase):
                 self.assertEqual(move_to_uci(result.move), expected)
                 self.assertGreaterEqual(result.score, engine.MATE - 10)
 
+    def test_quiescence_sees_a_mating_capture_past_the_horizon(self) -> None:
+        """A capture that mates is scored as mate in quiescence, not by the stand-pat score.
+
+        After 1. e4 e5 2. Bc4 Nc6 3. Qh5, the reply 3...Nf6?? allows Qxf7#. A
+        one-ply search reaches Qxf7 only in quiescence, which must notice that
+        the checked side has no escape (and must never stand pat in check).
+        """
+
+        position = Position.from_fen("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3")
+        result = engine.Searcher(position, 50_000).run(1, margin=2 * engine.MATE)
+        scores = {move_to_uci(move): score for move, score in result.root_scores}
+        self.assertLessEqual(scores["g8f6"], -engine.MATE_THRESHOLD)
+        self.assertNotEqual(move_to_uci(result.move or 0), "g8f6")
+        mated = Position.from_fen("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4")
+        searcher = engine.Searcher(mated, 1_000)
+        self.assertEqual(searcher._quiesce(-engine.INF, engine.INF, 3, *engine.score_parts(mated)), 3 - engine.MATE)
+
+    def test_quiescence_in_check_searches_quiet_escapes(self) -> None:
+        """In check, quiescence tries every escape (here only king steps) and never stands pat."""
+
+        # White's king is checked by a rook; it must step aside. Standing pat
+        # would report white's extra queen without seeing the check.
+        position = Position.from_fen("4k3/8/8/8/8/8/3Q4/r3K3 w - - 0 1")
+        self.assertTrue(position.in_check())
+        searcher = engine.Searcher(position, 10_000)
+        score = searcher._quiesce(-engine.INF, engine.INF, 0, *engine.score_parts(position))
+        self.assertLess(abs(score), engine.MATE_THRESHOLD)
+        self.assertGreater(searcher.nodes, 1)
+
+    def test_quiescence_stops_at_the_ply_limit(self) -> None:
+        """At ``MAX_PLY`` quiescence returns the static score, so endless check chains cannot recurse forever."""
+
+        position = Position.from_fen("4k3/8/8/8/8/8/3Q4/r3K3 w - - 0 1")
+        searcher = engine.Searcher(position, 10_000)
+        parts = engine.score_parts(position)
+        score = searcher._quiesce(-engine.INF, engine.INF, engine.MAX_PLY, *parts)
+        self.assertEqual(score, searcher._static(*parts, -engine.INF, engine.INF))
+        self.assertEqual(searcher.nodes, 1)
+
     def test_finds_mate_in_two(self) -> None:
         """The two-rook ladder mates in two for white and for black."""
 
