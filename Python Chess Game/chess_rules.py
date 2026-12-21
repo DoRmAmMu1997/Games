@@ -238,6 +238,13 @@ class Position:
         line: the pieces rank by rank from rank 8 down (digits count empty
         squares), whose move it is, the castling rights, the en-passant square,
         and two counters. The two counters may be left off, as many books do.
+        For example, the starting position is
+        ``rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1``: capital
+        letters are white, ``8`` is a whole empty rank, ``w`` means white to
+        move and ``KQkq`` means both sides may still castle both ways.
+
+        Saved games and lessons come through here, so it refuses anything a
+        real game could never reach rather than trusting the text.
         """
 
         fields = fen.split()
@@ -255,6 +262,8 @@ class Position:
         if not (halfmove.isdigit() and fullmove.isdigit()) or int(fullmove) < 1:
             raise ValueError("the move counters must be whole numbers (fullmove from 1)")
         position.halfmove, position.fullmove = int(halfmove), int(fullmove)
+        # If the side that just moved were still in check, its last move would
+        # have been illegal, so no real game can reach such a position.
         if position.is_attacked(position.kings[_king_slot(-position.side)], position.side):
             raise ValueError("the side not to move is in check")
         position.zobrist = position.compute_hash()
@@ -268,12 +277,13 @@ class Position:
         if len(ranks) != 8:
             raise ValueError("a FEN board needs 8 ranks")
         king_counts = {WHITE: 0, BLACK: 0}
+        # FEN lists rank 8 first, so row 0 of the text is rank index 7.
         for row, text in enumerate(ranks):
             rank = 7 - row
             file = 0
             for char in text:
                 if char in "12345678":
-                    file += int(char)
+                    file += int(char)  # a digit skips that many empty squares
                     continue
                 kind = FEN_TO_PIECE.get(char.upper())
                 if kind is None or file > 7:
@@ -466,25 +476,35 @@ class Position:
         board = self.board
         side = self.side
         moves: list[int] = []
+        # Looking up ``moves.append`` once and calling the local name is a
+        # small but real speed-up in a loop the bot runs millions of times.
         add = moves.append
+        # Pawns walk "up" the board for white (+10 per rank) and "down" for black.
         forward = 10 * side
         start_rank = 1 if side == WHITE else 6
         last_rank = 7 if side == WHITE else 0
         for origin in SQUARES:
+            # Multiplying by ``side`` turns our pieces positive and the enemy's
+            # negative, so one set of tests below works for both colours.
             piece = board[origin] * side
             if piece <= 0:
-                continue
+                continue  # empty, or an enemy piece
             if piece == PAWN:
                 target = origin + forward
                 promotes = rank_of(target) == last_rank
+                # Pawns move straight ahead only onto an empty square...
                 if board[target] == EMPTY:
                     if promotes:
+                        # The quiescence search only follows the queen promotion:
+                        # under-promotions almost never matter there.
                         for promo in (PROMOTION_PIECES[:1] if captures_only else PROMOTION_PIECES):
                             add(encode_move(origin, target, promo))
                     elif not captures_only:
                         add(encode_move(origin, target))
+                        # ...and two squares from their starting rank, when both are empty.
                         if rank_of(origin) == start_rank and board[target + forward] == EMPTY:
                             add(encode_move(origin, target + forward, 0, FLAG_DOUBLE))
+                # ...but capture one square diagonally forward, left or right.
                 for target in (origin + forward - 1, origin + forward + 1):
                     victim = board[target]
                     if victim != OFF and victim * side < 0:
@@ -493,20 +513,26 @@ class Position:
                                 add(encode_move(origin, target, promo))
                         else:
                             add(encode_move(origin, target))
+                    # The en-passant square is empty, so it needs its own test
+                    # (``and target`` skips the 0 that means "no en passant").
                     elif target == self.en_passant and target:
                         add(encode_move(origin, target, 0, FLAG_EN_PASSANT))
             elif piece in (KNIGHT, KING):
+                # Knights and kings jump: try each fixed step once.
                 for step in (KNIGHT_STEPS if piece == KNIGHT else KING_STEPS):
                     target = origin + step
                     victim = board[target]
                     if victim == OFF:
-                        continue
+                        continue  # fell off the board into the mailbox border
                     if victim == EMPTY:
                         if not captures_only:
                             add(encode_move(origin, target))
                     elif victim * side < 0:
-                        add(encode_move(origin, target))
+                        add(encode_move(origin, target))  # an enemy piece: a capture
             else:
+                # Bishops, rooks and queens slide: keep stepping in each
+                # direction over empty squares, then stop at the first piece
+                # (capturing it if it is an enemy) or at the border.
                 for step in SLIDER_DIRECTIONS[piece]:
                     target = origin + step
                     while board[target] == EMPTY:
@@ -530,73 +556,112 @@ class Position:
             king, kingside, queenside = E1, WHITE_KINGSIDE, WHITE_QUEENSIDE
         else:
             king, kingside, queenside = E8, BLACK_KINGSIDE, BLACK_QUEENSIDE
+        # The rules: no castling out of check, and the king may not pass over
+        # or land on an attacked square. The squares between king and rook
+        # must be empty. (The right itself already proves that the king and
+        # that rook have never moved; see ``CASTLE_MASK``.)
         if self.is_attacked(king, enemy):
             return
+        # Kingside (O-O): f- and g-file empty and safe; the king goes two right.
         if (self.castling & kingside and board[king + 1] == EMPTY and board[king + 2] == EMPTY
                 and not self.is_attacked(king + 1, enemy) and not self.is_attacked(king + 2, enemy)):
             add(encode_move(king, king + 2, 0, FLAG_CASTLE))
+        # Queenside (O-O-O): d-, c- and b-file empty, but only d and c must be
+        # safe, because the king never crosses b (only the rook does).
         if (self.castling & queenside and board[king - 1] == EMPTY and board[king - 2] == EMPTY
                 and board[king - 3] == EMPTY
                 and not self.is_attacked(king - 1, enemy) and not self.is_attacked(king - 2, enemy)):
             add(encode_move(king, king - 2, 0, FLAG_CASTLE))
 
     def legal_moves(self) -> list[int]:
-        """Return every legal move for the side to move."""
+        """Return every legal move for the side to move.
+
+        Beginner note: this is the simple "try it and see" approach. Each
+        pseudo-legal move is played, and it is kept only if our own king is
+        not attacked afterwards (moving into check, or ignoring a check, is
+        illegal). It is slower than tracking pins, but it is hard to get wrong.
+        """
 
         side = self.side
         slot = _king_slot(side)
         legal = []
         for move in self.pseudo_moves():
             self.push(move)
+            # After ``push`` it is the opponent's turn, so check whether
+            # *they* attack the king of the side that just moved.
             if not self.is_attacked(self.kings[slot], -side):
                 legal.append(move)
             self.pop()
         return legal
 
     def push(self, move: int) -> None:
-        """Play a move (it must come from ``pseudo_moves`` or ``legal_moves``)."""
+        """Play a move (it must come from ``pseudo_moves`` or ``legal_moves``).
+
+        Beginner note: ``push`` and ``pop`` are "make" and "unmake". Rather than
+        copying the whole position for every move the bot considers, it
+        changes this one position in place and remembers just enough in
+        ``_undo`` to put everything back. The hash is updated the same way:
+        XOR out what left a square, XOR in what arrived (see the Zobrist note
+        at the top of the module).
+        """
 
         board = self.board
         side = self.side
+        # Unpack the move (the same bit layout as ``encode_move``, written out
+        # inline because function calls are slow in this hot path).
         origin, target = move & 127, (move >> 7) & 127
         promotion, flag = (move >> 14) & 7, move >> 17
         piece = board[origin]
         captured = board[target]
         value = self.zobrist
+        # Everything ``pop`` cannot work out from the move itself: what was
+        # captured, and the old castling rights, en-passant square, clock and hash.
         self._undo.append((move, captured, self.castling, self.en_passant, self.halfmove, value))
+        # Take the old en-passant file and castling rights out of the hash;
+        # their new values are XOR-ed back in below.
         if self.en_passant:
             value ^= ZOBRIST_EN_PASSANT[file_of(self.en_passant)]
         value ^= ZOBRIST_CASTLING[self.castling]
+        # Lift the piece off its square (``+ 6`` turns -6..6 into a list index).
         value ^= ZOBRIST_PIECE[piece + 6][origin]
         board[origin] = EMPTY
         if flag == FLAG_EN_PASSANT:
+            # In passing, the captured pawn is not on the target square but
+            # beside the start square, one rank behind the target.
             taken_square = target - 10 * side
             value ^= ZOBRIST_PIECE[board[taken_square] + 6][taken_square]
             board[taken_square] = EMPTY
         elif captured:
             value ^= ZOBRIST_PIECE[captured + 6][target]
+        # Put the piece down (a promoting pawn becomes the chosen piece).
         placed = promotion * side if promotion else piece
         board[target] = placed
         value ^= ZOBRIST_PIECE[placed + 6][target]
         if flag == FLAG_CASTLE:
+            # The king has already moved two squares; now hop the rook over it
+            # (h-file rook to the f-file, or a-file rook to the d-file).
             rook_from, rook_to = (origin + 3, origin + 1) if target > origin else (origin - 4, origin - 1)
             rook = board[rook_from]
             board[rook_from] = EMPTY
             board[rook_to] = rook
             value ^= ZOBRIST_PIECE[rook + 6][rook_from] ^ ZOBRIST_PIECE[rook + 6][rook_to]
         if piece == KING * side:
-            self.kings[_king_slot(side)] = target
+            self.kings[_king_slot(side)] = target  # kings are tracked for fast check tests
+        # Moving from (or capturing on) a king or rook home square loses those rights.
         self.castling &= CASTLE_MASK[origin] & CASTLE_MASK[target]
         value ^= ZOBRIST_CASTLING[self.castling]
         self.en_passant = 0
+        # A double step makes an en-passant chance, but only when an enemy pawn
+        # stands beside the landing square and could legally take.
         if flag == FLAG_DOUBLE and (board[target - 1] == -side or board[target + 1] == -side):
-            passed = (origin + target) // 2
+            passed = (origin + target) // 2  # the square the pawn skipped over
             if self._can_take_in_passing(passed, -side):
                 self.en_passant = passed
                 value ^= ZOBRIST_EN_PASSANT[file_of(passed)]
+        # The fifty-move clock restarts on any pawn move or capture.
         self.halfmove = 0 if piece == PAWN * side or captured else self.halfmove + 1
         if side == BLACK:
-            self.fullmove += 1
+            self.fullmove += 1  # the move number rises after black's move
         self.side = -side
         value ^= ZOBRIST_BLACK_TO_MOVE
         self.zobrist = value
@@ -611,10 +676,12 @@ class Position:
         side = -self.side  # the side that made the move
         origin, target = move & 127, (move >> 7) & 127
         flag = move >> 17
+        # A promoted piece goes back as the pawn it was.
         piece = PAWN * side if (move >> 14) & 7 else board[target]
         board[origin] = piece
-        board[target] = captured
+        board[target] = captured  # EMPTY when nothing was captured there
         if flag == FLAG_EN_PASSANT:
+            # Put the pawn taken in passing back beside the start square.
             board[target - 10 * side] = -PAWN * side
         elif flag == FLAG_CASTLE:
             rook_from, rook_to = (origin + 3, origin + 1) if target > origin else (origin - 4, origin - 1)
@@ -623,6 +690,8 @@ class Position:
         if piece == KING * side:
             self.kings[_king_slot(side)] = origin
         self.side = side
+        # Restore what the move cannot tell us, straight from the undo record
+        # (including the hash, so it never needs recomputing).
         self.castling, self.en_passant, self.halfmove, self.zobrist = castling, en_passant, halfmove, value
         if side == BLACK:
             self.fullmove -= 1
@@ -680,6 +749,9 @@ class Position:
         that tail of the history is scanned.
         """
 
+        # ``history`` holds the hash after every move. A hash also encodes
+        # whose turn it is, castling rights and en passant, so equal hashes
+        # mean "the same position" in the FIDE sense.
         recent = self.history[-(self.halfmove + 1):]
         return recent.count(self.zobrist)
 
@@ -710,12 +782,15 @@ class Position:
         """
 
         if not self.legal_moves():
+            # No legal move: in check that is checkmate (the other side wins),
+            # otherwise it is stalemate, which is a draw.
             if self.in_check():
                 winner = -self.side
                 return Outcome("1-0" if winner == WHITE else "0-1", "checkmate", winner)
             return Outcome("1/2-1/2", "stalemate", None)
         if self.is_insufficient_material():
             return Outcome("1/2-1/2", "insufficient_material", None)
+        # Fifty moves by each side (100 plies) with no capture and no pawn move.
         if self.halfmove >= 100:
             return Outcome("1/2-1/2", "fifty_move", None)
         if self.repetition_count() >= 3:
@@ -735,10 +810,16 @@ class Position:
         else:
             capture = self.board[target] != EMPTY or flag == FLAG_EN_PASSANT
             if kind == PAWN:
+                # Pawn moves have no piece letter; a capture names the file it
+                # came from ("exd5"), and a promotion adds the new piece ("e8=Q").
                 text = (FILES[file_of(origin)] + "x" if capture else "") + square_name(target)
                 if move_promotion(move):
                     text += "=" + PIECE_LETTERS[move_promotion(move)]
             else:
+                # Disambiguation: when another piece of the same kind could also
+                # reach the target, add just enough to tell them apart. Use the
+                # file if that is unique ("Nbd2"), else the rank ("R1a3"), else
+                # the whole square ("Qh4e1", rare, with three or more queens).
                 rivals = [move_from(other) for other in self.legal_moves()
                           if move_to(other) == target and move_from(other) != origin
                           and self.board[move_from(other)] == piece]
@@ -751,6 +832,7 @@ class Position:
                     else:
                         hint = square_name(origin)
                 text = PIECE_LETTERS[kind] + hint + ("x" if capture else "") + square_name(target)
+        # Play the move to see whether it checks ("+") or mates ("#"), then undo it.
         self.push(move)
         if self.in_check():
             text += "#" if not self.legal_moves() else "+"
@@ -801,7 +883,15 @@ def _plain_san(text: str) -> str:
 
 
 def perft(position: Position, depth: int) -> int:
-    """Count the leaf positions reached by every legal move sequence of ``depth`` plies."""
+    """Count the leaf positions reached by every legal move sequence of ``depth`` plies.
+
+    Beginner note: "perft" (performance test) is how chess programmers check a
+    move generator. From the starting position there are exactly 20 moves,
+    400 two-move sequences, 8,902 three-move ones and so on. These numbers
+    are published for many tricky positions, so if ours match, castling, en
+    passant, promotion and pins are all handled correctly. A "ply" is one
+    move by one side.
+    """
 
     if depth == 0:
         return 1

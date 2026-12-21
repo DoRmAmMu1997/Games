@@ -227,10 +227,17 @@ def _build() -> tuple[dict[int, str], dict[int, dict[int, int]], int]:
     for name, line in OPENING_LINES:
         position = Position.from_fen(START_FEN)
         for san in line.split():
+            # ``parse_san`` raises ValueError for a typo in the table, so a
+            # broken line fails loudly at start-up (and in the tests).
             move = position.parse_san(san)
+            # Count how many lines continue with each move from this
+            # position: a move shared by many lines (like 1. e4) gets a bigger
+            # weight, so the bot plays popular moves more often.
             continuations = book.setdefault(position.zobrist, {})
             continuations[move] = continuations.get(move, 0) + 1
             position.push(move)
+        # The line's last position carries its name. ``setdefault`` keeps the
+        # first name when two lines end in the same position.
         names.setdefault(position.zobrist, name)
     return names, book, start_hash
 

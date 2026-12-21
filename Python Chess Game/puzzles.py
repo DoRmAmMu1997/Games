@@ -69,6 +69,8 @@ class PuzzleRun:
             return "done"
         expected = self._expected()
         if move in self.position.legal_moves():
+            # Try the move to see whether it mates: any checkmate solves a
+            # puzzle, even one that differs from the stored solution.
             self.position.push(move)
             outcome = self.position.outcome()
             mated = outcome is not None and outcome.reason == "checkmate"
@@ -77,10 +79,12 @@ class PuzzleRun:
                 if mated or self.step >= len(self.puzzle.solution):
                     self.solved = True
                     return "solved"
+                # The solution alternates solver, opponent, solver, ...: play
+                # the opponent's scripted reply straight away.
                 self.position.push(self.position.parse_uci(self.puzzle.solution[self.step]))
                 self.step += 1
                 return "correct"
-            self.position.pop()
+            self.position.pop()  # not the move we wanted: take it back
         self.mistakes += 1
         return "wrong"
 

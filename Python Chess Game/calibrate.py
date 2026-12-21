@@ -92,9 +92,11 @@ def play_game(white: Player, black: Player, rng: random.Random, max_plies: int =
     for _ply in range(max_plies):
         outcome = position.outcome()
         if outcome is not None:
+            # A win is 1 point, a draw half a point, a loss 0 (white's view).
             return 0.5 if outcome.winner is None else (1.0 if outcome.winner == WHITE else 0.0)
         player = white if position.side == WHITE else black
         position.push(player.move(position, rng))
+    # The move limit was reached; the last move may still have ended the game.
     outcome = position.outcome()
     if outcome is not None and outcome.winner is not None:
         return 1.0 if outcome.winner == WHITE else 0.0

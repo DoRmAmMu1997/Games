@@ -133,14 +133,20 @@ class ChessGame:
             raise ValueError("that move is not legal now")
         board = self.position.board
         flag = move_flag(move)
+        # Note what is captured *before* the move changes the board. In passing,
+        # the target square is empty: the victim is the enemy pawn beside us.
         captured = board[move_to(move)]
         if flag == FLAG_EN_PASSANT:
             captured = -PAWN * self.position.side
+        # SAN has to be written before the move is played (it describes the
+        # move from the position it starts in).
         self.sans.append(self.position.san(move))
         self.position.push(move)
         self._captured_flags.append(captured != EMPTY)
         if captured != EMPTY:
             self.captures.append(captured)
+        # Exactly one "what kind of move" event, most special first, so the
+        # window plays one matching sound.
         if move_promotion(move):
             self.events.append("promote")
         elif flag == FLAG_CASTLE:
@@ -179,6 +185,9 @@ class ChessGame:
         if not self.can_take_back():
             return False
         movers = self._movers()
+        # Undo moves newest-first until one of the human's own moves has been
+        # undone: normally the bot's reply and then the human's move (two
+        # plies), or just the human's move if the bot had not replied yet.
         while True:
             mover = movers.pop()
             self._undo_one()
@@ -208,11 +217,15 @@ class ChessGame:
     def _refresh_state(self) -> None:
         """Recompute the outcome and ``awaiting`` after the position changed."""
 
+        # A resignation is not something the board shows, so it is kept;
+        # every other result is re-read from the position.
         if self.outcome is None or self.outcome.reason != "resignation":
             self.outcome = self.position.outcome()
         if self.outcome is not None:
             if self.awaiting != "game_over":
                 self.awaiting = "game_over"
+                # No jingle for a game that was already over before any move
+                # (a finished position typed in as a start FEN).
                 if self.position.move_count:
                     self.events.append("game_over")
             return
@@ -240,6 +253,10 @@ class ChessGame:
         Loading queues no sound events.
         """
 
+        # Beginner note: a save file is outside data. A crash, a disk error or
+        # someone editing it by hand can leave anything in it, so every field
+        # is checked for the right type before it is used, and any problem
+        # becomes one ValueError that the window knows how to handle.
         if not isinstance(data, dict):
             raise ValueError("a save must be a JSON object")
         try:
@@ -256,9 +273,11 @@ class ChessGame:
             raise ValueError("the saved start position and moves must be text")
         if isinstance(takebacks, bool) or not isinstance(takebacks, int) or takebacks < 0:
             raise ValueError("the saved takeback count must be a whole number")
+        # The constructor validates the level and the FEN; ``parse_uci`` and
+        # ``play`` refuse any move that is not legal at that point.
         game = cls(colours[colour_text], level, start_fen)
         for text in moves:
             game.play(game.position.parse_uci(text))
         game.takebacks = takebacks
-        game.drain_events()
+        game.drain_events()  # replaying should not fire a burst of sounds
         return game

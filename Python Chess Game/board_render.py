@@ -92,6 +92,10 @@ class BoardView:
         add ``marks`` (squares ringed in gold) and ``arrows`` (from, to).
         """
 
+        # Beginner note: drawing is done in layers, back to front, because each
+        # layer paints over the one before: border, squares (with their tints),
+        # coordinates, pieces, lesson rings and arrows, then the move hints on
+        # top so they stay visible even over a piece that can be captured.
         size = self.square_size
         pygame.draw.rect(surface, BOARD_BORDER, self.rect.inflate(12, 12), border_radius=6)
         highlights = set(last_move or ())
@@ -99,6 +103,7 @@ class BoardView:
             for file in range(8):
                 index = square(file, rank)
                 rect = self.square_rect(index)
+                # a1 (file 0, rank 0) is dark, and colours alternate from there.
                 light = (file + rank) % 2 == 1
                 pygame.draw.rect(surface, LIGHT_SQUARE if light else DARK_SQUARE, rect)
                 if index in highlights:
@@ -114,6 +119,8 @@ class BoardView:
                 surface.blit(piece_surface(piece, size), self.square_rect(index))
         for index in marks:
             rect = self.square_rect(index)
+            # SRCALPHA gives the overlay its own transparency, so the ring can
+            # be see-through and the square under it still shows.
             overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
             pygame.draw.circle(overlay, MARK_RING, (size // 2, size // 2), size // 2 - 3, max(3, size // 16))
             surface.blit(overlay, rect)

@@ -66,21 +66,33 @@ class StockfishSession:
         """Return Stockfish's move for ``position`` at ``level``'s Elo, raising UciError on any failure."""
 
         assert level.stockfish_elo is not None
+        # Only one thread may talk to the engine at a time: a second question
+        # sent before the first answer arrives would mix up the replies.
         with self._lock:
             if self.broken:
                 raise UciError("Stockfish is not available")
             try:
+                # Start the engine on first use, so players who never pick
+                # levels 6-11 never pay its start-up time.
                 if self._engine is None:
                     self._engine = UciEngine(self._command)
+                # Changing the strength is only needed when the level changes.
                 if self._elo != level.stockfish_elo:
                     self._engine.configure({"UCI_LimitStrength": "true", "UCI_Elo": str(level.stockfish_elo)})
                     self._elo = level.stockfish_elo
+                # Send the game's starting position plus every move played,
+                # not just the current FEN: that way Stockfish knows the
+                # history and can see repetitions coming.
                 start = position.copy()
                 while start.move_count:
                     start.pop()
                 moves = [move_to_uci(move) for move in position.played_moves]
+                # ``parse_uci`` turns its answer back into one of our moves,
+                # raising ValueError if the engine suggested an illegal one.
                 return position.parse_uci(self._engine.best_move(start.fen(), moves, level.movetime_ms))
             except (UciError, ValueError) as error:
+                # Any failure retires the engine for good; the worker then
+                # plays our own engine's move instead.
                 self.broken = True
                 self._shut_down()
                 raise UciError(f"Stockfish failed: {error}") from error
@@ -136,12 +148,15 @@ class BotWorker:
 
         try:
             level, session = self._level, self._stockfish
+            # Levels 6-11 ask Stockfish first, when there is one that still works.
             if level.stockfish_elo is not None and session is not None and not session.broken:
                 try:
                     self.move = session.best_move(self._position, level)
-                    return
+                    return  # ``finally`` below still marks the worker as done
                 except UciError as error:
                     self.error = error  # reported to the window; our engine steps in below
+            # Everything else (and any Stockfish failure) uses our own engine:
+            # a book move early on, otherwise a search.
             self.move = openings.pick_bot_move(self._position, own_engine_version(level), self._rng, self._stop)
         # Any failure is caught: an exception escaping a thread would be lost,
         # and the window would wait for a move forever.

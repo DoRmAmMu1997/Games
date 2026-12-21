@@ -66,14 +66,20 @@ def find_stockfish(bundle_dir: Path) -> str | None:
     """
 
     name = binary_name()
+    # 1. The copy shipped inside the game (the .exe unpacks it next to itself).
     bundled = bundle_dir / "engines" / name
     if bundled.is_file():
         return str(bundled)
+    # 2. Each folder on the PATH, then the usual install folders, in order.
+    # PATH entries are separated by ";" on Windows and ":" elsewhere (os.pathsep).
     folders = (*os.environ.get("PATH", "").split(os.pathsep), *UCI_EXTRA_SEARCH_DIRS)
     for folder in folders:
+        # An empty or relative entry (such as ".") would mean "wherever the
+        # game was started from", which is exactly the folder we must not trust.
         if not folder or not os.path.isabs(folder):
             continue
         candidate = Path(folder) / name
+        # os.X_OK asks "may this file be run?" (on Windows any existing file passes).
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return None
@@ -144,6 +150,8 @@ class UciEngine:
     def _wait(self, keyword: str, timeout: float | None = None) -> str:
         """Return the first output line starting with ``keyword``, raising UciError on timeout or exit."""
 
+        # One deadline for the whole wait (time.monotonic never jumps when the
+        # clock is changed), so a chatty engine cannot keep us waiting forever.
         deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         while True:
             remaining = deadline - time.monotonic()
@@ -152,9 +160,11 @@ class UciEngine:
             except queue.Empty:
                 raise UciError(f"the engine did not answer {keyword!r} in time") from None
             if line is None:
-                raise UciError("the engine stopped")
+                raise UciError("the engine stopped")  # the reader thread saw the output close
             if line.startswith("id name "):
                 self.name = line[len("id name "):]
+            # Engines print lots of other lines ("info depth 12 ..."); skip
+            # them until the one we are waiting for.
             if line == keyword or line.startswith(keyword + " "):
                 return line
 

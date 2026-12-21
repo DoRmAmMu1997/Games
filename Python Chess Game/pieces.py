@@ -114,6 +114,9 @@ def piece_surface(piece: int, size: int) -> pygame.Surface:
     fill = PIECE_WHITE_FILL if white else PIECE_BLACK_FILL
     outline = PIECE_WHITE_OUTLINE if white else PIECE_BLACK_OUTLINE
     detail = PIECE_WHITE_DETAIL if white else PIECE_BLACK_DETAIL
+    # Beginner note: pygame draws polygons with hard, jagged edges. Drawing the
+    # piece several times larger and then shrinking it with ``smoothscale``
+    # averages neighbouring pixels, which smooths the edges ("supersampling").
     big = size * PIECE_SUPERSAMPLE
     line = max(1, round(big * PIECE_OUTLINE_FRACTION))
     canvas = pygame.Surface((big, big), pygame.SRCALPHA)
@@ -121,6 +124,9 @@ def piece_surface(piece: int, size: int) -> pygame.Surface:
     shadow = pygame.Rect(0, 0, round(big * 0.66), round(big * 0.10))
     shadow.center = (big // 2, round(big * 0.92))
     pygame.draw.ellipse(canvas, (0, 0, 0, PIECE_SHADOW_ALPHA), shadow)
+    # Every piece shares the same foot and collar; its own outline comes on
+    # top, then round parts (heads, balls), then the detail strokes and dots.
+    # Each shape is filled first and outlined second, so outlines stay crisp.
     for polygon in (_FOOT, _COLLAR, *_POLYGONS[kind]):
         points = _scaled(polygon, big)
         pygame.draw.polygon(canvas, fill, points)

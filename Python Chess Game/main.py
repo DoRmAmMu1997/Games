@@ -5,9 +5,10 @@ mouse clicks and key presses into calls on ``ChessGame``, runs the bot on a
 background thread (``bot.BotWorker``), animates moves, and saves the game and
 lifetime stats under ``%APPDATA%\\Chess``. It never decides a rule itself.
 
-The app has four screens, held in ``ChessApp.screen``: ``"menu"``,
-``"setup"`` (choose a colour and a level), ``"playing"`` and ``"over"`` (the
-result, drawn over the final position).
+The app has seven screens, held in ``ChessApp.screen``: ``"menu"``,
+``"setup"`` (choose a colour and a level), ``"playing"``, ``"over"`` (the
+result, drawn over the final position), ``"learn"`` (the lesson list),
+``"lesson"`` (one lesson's pages and diagrams) and ``"puzzle"``.
 
 Beginner note: everything is drawn onto a fixed 1280x900 "logical" canvas and
 then scaled to the real window. Layout constants below are therefore in
@@ -471,7 +472,8 @@ class ChessApp:
     when the bot thinks.
 
     Key attributes:
-        screen: ``"menu"``, ``"setup"``, ``"playing"`` or ``"over"``.
+        screen: ``"menu"``, ``"setup"``, ``"playing"``, ``"over"``,
+            ``"learn"``, ``"lesson"`` or ``"puzzle"``.
         game: The active ``ChessGame``, or None before the first game.
         view: The ``BoardView`` (where the board is drawn, and which way up).
         selected / targets: The human's picked-up piece and where it can go.
@@ -951,6 +953,10 @@ class ChessApp:
         puzzle = PUZZLES[self.puzzle_index]
         self._cancel_bot()
         self.puzzle_run = PuzzleRun(puzzle)
+        # A puzzle borrows an ordinary ChessGame so the normal board input
+        # (clicks, drags, the promotion picker) works unchanged. Its level is
+        # never used: the bot does not move in the puzzle screen, the run
+        # supplies the replies, and puzzles are never saved or scored.
         self.game = ChessGame(human_colour=self.puzzle_run.solver, level=1, start_fen=puzzle.fen)
         self.view.flipped = self.puzzle_run.solver == BLACK
         self.screen = "puzzle"
@@ -993,9 +999,12 @@ class ChessApp:
 
         game = self.game
         assert game is not None
+        # Clicks only count on the human's turn, and not while a move is still
+        # gliding into place (the board would not yet show the real position).
         if game.awaiting != "human_move" or self.anim is not None:
             return
         piece = game.position.piece_at(square)
+        # Clicking one of your own pieces picks it up (or switches to it).
         if piece != EMPTY and piece * game.position.side > 0:
             self.selected = square
             # Each reachable square, marked True when moving there captures.
@@ -1006,8 +1015,10 @@ class ChessApp:
             self.dragging = True
             self.drag_pos = pos
             self.sounds.play("select")
+        # With a piece picked up, a highlighted square moves it there...
         elif self.selected is not None and square in self.targets:
             self._choose_target(square)
+        # ...and any other square puts it down with a soft "nope".
         elif self.selected is not None:
             self.sounds.play("illegal")
             self._clear_selection()
@@ -1018,6 +1029,8 @@ class ChessApp:
         game = self.game
         assert game is not None and self.selected is not None
         moves = [move for move in game.moves_from(self.selected) if move_to(move) == square]
+        # Only a promotion has several moves to the same square (one per new
+        # piece), so more than one match means "ask which piece".
         if len(moves) > 1:
             self.promotion_moves = moves
             self.dragging = False
@@ -1051,6 +1064,9 @@ class ChessApp:
             return
         run = self.puzzle_run
         assert run is not None
+        # The puzzle decides first; only a right move reaches the board. The
+        # run keeps its own copy of the position, and the window's game
+        # follows it move for move.
         verdict = run.try_move(move)
         if verdict == "wrong":
             self.sounds.play("illegal")
@@ -1066,6 +1082,8 @@ class ChessApp:
                 if self.persist:
                     save_stats(self.stats)
         else:
+            # The run has already played the opponent's reply on its copy;
+            # the window shows it after a short pause, so the solver sees it happen.
             self.message = "Good move! Keep going."
             self.pending_reply = run.position.last_move
             self.reply_wait_ms = PUZZLE_REPLY_DELAY_MS
@@ -1160,14 +1178,18 @@ class ChessApp:
         self._clear_selection()
         if self.persist:
             clear_saved_game()
+        # A result counts once per game, even if ``_finish`` runs again for
+        # the same game (``start_game`` resets the flag for the next one).
         if self.result_recorded:
             return
         self.result_recorded = True
         result = game.result_for_human()
         self.music.stop(MUSIC_GAME_OVER_FADE_MS)
-        if result is not None:
+        if result is not None:  # None: a bot-only game (the autotest) is not recorded
+            # Stats are keyed by the level number as text (JSON keys are strings).
             record = self.stats["results"][str(game.level)]
             record[{"win": "wins", "loss": "losses", "draw": "draws"}[result]] += 1
+            # The hidden level wakes up after a Level 10 win with no takebacks.
             if game.level == LEVEL_COUNT and game.is_clean_win() and not self.stats["final_boss_unlocked"]:
                 self.stats["final_boss_unlocked"] = True
                 self.just_unlocked = True
@@ -1204,13 +1226,19 @@ class ChessApp:
             if self.anim["elapsed"] >= MOVE_ANIM_MS or self.instant_bot:
                 self.anim = None
         game = self.game
+        # Puzzles: once the solver's move has finished gliding, wait a moment,
+        # then play the opponent's scripted reply.
         if self.screen == "puzzle" and self.pending_reply is not None and self.anim is None:
             self.reply_wait_ms -= elapsed_ms
             if self.reply_wait_ms <= 0:
                 reply, self.pending_reply = self.pending_reply, None
                 self._play_move(reply)
+        # The bot only thinks during a real game, on its turn, with the board settled.
         if self.screen != "playing" or game is None or game.awaiting != "bot_move" or self.anim is not None:
             return
+        # Beginner note: the bot's turn is spread over many frames. The first
+        # frame starts a worker thread; later frames just check whether it has
+        # finished, so the window keeps drawing and answering clicks meanwhile.
         if self.worker is None:
             self.worker = BotWorker(game.position, level_settings(game.level), self.rng.getrandbits(32),
                                     threaded=self.threaded_bot, stockfish=self.stockfish)
@@ -1218,8 +1246,11 @@ class ChessApp:
             self.worker.start()
             return
         self.bot_elapsed_ms += elapsed_ms
+        # Past the time cap, ask the search to wrap up with its best move so far.
         if self.bot_elapsed_ms >= BOT_MAX_THINK_MS:
             self.worker.stop()
+        # Wait for the answer, and never reply faster than BOT_MIN_DELAY_MS:
+        # an instant reply feels abrupt and is hard to follow.
         if not self.worker.done or (self.bot_elapsed_ms < BOT_MIN_DELAY_MS and not self.instant_bot):
             return
         worker, self.worker = self.worker, None
@@ -1530,7 +1561,9 @@ class ChessApp:
         if fields[1] == "b":
             sans.insert(0, "...")  # the game started with black to move
         first_number = int(fields[5]) if len(fields) == 6 else 1
+        # Pair the moves up as a scoresheet does: "1. e4 e5", "2. Nf3 Nc6", ...
         rows = [(first_number + index // 2, sans[index:index + 2]) for index in range(0, len(sans), 2)]
+        # Show only the rows that fit, newest last, so the list scrolls itself.
         visible = (rect.height - 24) // PLAY_MOVE_ROW
         font = self.fonts["small"]
         y = rect.y + 12
