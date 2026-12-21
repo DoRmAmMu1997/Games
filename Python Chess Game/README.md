@@ -106,18 +106,18 @@ win of at least two and a half pawns from a level position).
 
 Every rating sits on one scale: Stockfish's own limited-strength setting
 (`UCI_LimitStrength` / `UCI_Elo`). Levels 6-10 are simply Stockfish set to
-that number. Levels 1-5 were measured with `calibrate.py`: Level 5 against
-Stockfish limited to 1320 (the lowest it goes), and each lower level against
-the one above it. These are engine-scale ratings; how they compare with your
-online or club rating is only approximate, which is why the game says
-"about".
+that number. Levels 1-5 were measured with `calibrate.py`: Level 5 scored
+about 40% against Stockfish held to 1360 (Level 6), and each lower level
+scored about 30-40% against the one above it. These are engine-scale
+ratings; how they compare with your online or club rating is only
+approximate, which is why the game says "about".
 
 **The Final Boss** stays locked until you win a game at Level 10 without
 using a takeback.
 
 Without a Stockfish binary (see below) the game still runs: levels 6-11 are
-then played by our own engine at full strength (roughly Level 5's strength),
-and the game says so on screen.
+then played by our own engine at full strength (stronger than Level 5, though
+short of Level 10), and the game says so on screen.
 
 ## Sound
 

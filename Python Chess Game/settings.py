@@ -134,12 +134,17 @@ class Level:
 # whole opening book. Levels 6-11 fall back to it when Stockfish is missing.
 FULL_STRENGTH = Level(0, "Full strength", 0, depth=64, nodes=400_000, noise_cp=0, blunder_chance=0.0, book_plies=16)
 
+# Levels 1-5 were tuned with calibrate.py (seeded matches, 32-48 games each).
+# Level 5 scored about 40% against Stockfish held to 1360 (Level 6). Each lower
+# level then scored about 30-40% against the one above it, which is roughly
+# 75-125 Elo a step. The search looks only 1-3 moves ahead at these levels:
+# Stockfish punishes the deep-but-noisy settings much harder than humans do.
 LEVELS = (
-    Level(1, "Level 1", 800, depth=1, nodes=600, noise_cp=220, blunder_chance=0.18, book_plies=2),
-    Level(2, "Level 2", 910, depth=2, nodes=2_500, noise_cp=130, blunder_chance=0.10, book_plies=4),
-    Level(3, "Level 3", 1020, depth=3, nodes=10_000, noise_cp=70, blunder_chance=0.05, book_plies=6),
-    Level(4, "Level 4", 1130, depth=5, nodes=50_000, noise_cp=30, blunder_chance=0.02, book_plies=8),
-    Level(5, "Level 5", 1240, depth=8, nodes=250_000, noise_cp=0, blunder_chance=0.0, book_plies=12),
+    Level(1, "Level 1", 800, depth=1, nodes=900, noise_cp=80, blunder_chance=0.06, book_plies=4),
+    Level(2, "Level 2", 910, depth=1, nodes=1_500, noise_cp=50, blunder_chance=0.03, book_plies=6),
+    Level(3, "Level 3", 1020, depth=2, nodes=2_000, noise_cp=40, blunder_chance=0.01, book_plies=8),
+    Level(4, "Level 4", 1130, depth=3, nodes=4_000, noise_cp=40, blunder_chance=0.0, book_plies=10),
+    Level(5, "Level 5", 1240, depth=3, nodes=8_000, noise_cp=15, blunder_chance=0.0, book_plies=12),
     *(replace(FULL_STRENGTH, number=number, name=f"Level {number}", elo=elo, stockfish_elo=elo,
               movetime_ms=STOCKFISH_MOVETIME_MS)
       for number, elo in ((6, 1360), (7, 1470), (8, 1580), (9, 1690), (10, 1800))),
@@ -151,7 +156,7 @@ LEVEL_BLURBS = (
     "Knows the basics, still blunders a piece now and then. A friendly first opponent.",
     "Spots simple captures and threats, but longer combinations slip past it.",
     "Plays sensible openings and punishes loose pieces. Think before you move.",
-    "Our own engine at full strength: it looks many moves ahead and rarely errs.",
+    "Our own engine near its best: it reads three moves ahead and rarely hangs a piece.",
     "Stockfish, held back to club level. Sees simple tactics, still makes mistakes.",
     "Stockfish, a notch stronger: two- and three-move combinations come naturally.",
     "Stockfish as a solid club player: sharp in tactics, patient in quiet positions.",
