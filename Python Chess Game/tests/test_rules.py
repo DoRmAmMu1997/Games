@@ -140,6 +140,32 @@ class SpecialMoveTests(unittest.TestCase):
         position = Position.from_fen("8/8/8/KPp4r/8/8/8/7k w - c6 0 1")
         self.assertNotIn("b5c6", legal_ucis(position))
 
+    def test_a_pinned_pawn_gives_no_en_passant_right(self) -> None:
+        """A double step next to a pinned pawn is not an en-passant chance, in the FEN or the hash.
+
+        FIDE counts positions as repeated when the same moves are possible, so a
+        capture that would be illegal must not make two equal positions differ.
+        """
+
+        position = Position.from_fen("kn2r3/3p4/8/4P3/8/8/8/4K1N1 b - - 0 1")
+        play(position, "d5")
+        self.assertEqual(position.en_passant, 0)
+        self.assertEqual(position.fen().split()[3], "-")
+        self.assertEqual(position.zobrist, position.compute_hash())
+        for _lap in range(2):
+            play(position, "Nf3", "Nc6", "Ng1", "Nb8")
+        self.assertEqual(position.repetition_count(), 3)
+        outcome = position.outcome()
+        assert outcome is not None
+        self.assertEqual(outcome.reason, "threefold_repetition")
+        loaded = Position.from_fen("kn2r3/8/8/3pP3/8/8/8/4K1N1 w - d6 0 2")
+        self.assertEqual((loaded.en_passant, loaded.fen().split()[3]), (0, "-"))
+        # An unpinned pawn beside it still may take, from a move or from a FEN.
+        free = play(Position.from_fen("kn5r/3p4/8/4P3/8/8/8/4K1N1 b - - 0 1"), "d5")
+        self.assertEqual(square_name(free.en_passant), "d6")
+        self.assertIn("e5d6", legal_ucis(free))
+        self.assertEqual(Position.from_fen(free.fen()).fen(), free.fen())
+
     def test_promotion_offers_all_four_pieces(self) -> None:
         """A pawn reaching the last rank may become a queen, rook, bishop or knight."""
 

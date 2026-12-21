@@ -192,8 +192,9 @@ class Position:
     - ``side``: ``WHITE`` or ``BLACK``, the side to move.
     - ``castling``: castling-right bits still available.
     - ``en_passant``: the square a pawn could capture onto in passing, or 0.
-      It is only set when an enemy pawn really stands ready to take, so equal
-      positions always compare (and hash) equal.
+      It is only set when an enemy pawn can really, legally take there (not
+      when that pawn is pinned), so equal positions always compare (and hash)
+      equal and threefold repetition is counted the way FIDE counts it.
     - ``halfmove``: plies since the last capture or pawn move (fifty-move rule).
     - ``fullmove``: the move number, rising after each black move.
     - ``zobrist``: the hash of the position (see ``ZOBRIST_PIECE``).
@@ -312,7 +313,7 @@ class Position:
             self.castling |= bit
 
     def _read_en_passant(self, text: str) -> None:
-        """Read the en-passant field; keep it only when a pawn can really capture there."""
+        """Read the en-passant field; keep it only when a pawn can legally capture there."""
 
         if text == "-":
             return
@@ -325,7 +326,7 @@ class Position:
         if (self.board[target] != EMPTY or self.board[start_square] != EMPTY
                 or self.board[pawn_square] != PAWN * mover):
             raise ValueError("the en-passant square does not follow a pawn's double step")
-        if self.board[pawn_square - 1] == PAWN * self.side or self.board[pawn_square + 1] == PAWN * self.side:
+        if self._can_take_in_passing(target, self.side):
             self.en_passant = target
 
     def compute_hash(self) -> int:
@@ -342,6 +343,30 @@ class Position:
         if self.en_passant:
             value ^= ZOBRIST_EN_PASSANT[file_of(self.en_passant)]
         return value
+
+    def _can_take_in_passing(self, passed: int, taker: int) -> bool:
+        """Return True when a ``taker`` pawn may legally capture onto ``passed`` in passing.
+
+        ``passed`` is the square the enemy pawn just skipped over. The capture is
+        tried on the board and undone at once: it is legal unless it leaves the
+        taker's own king attacked (a pinned pawn, or a rank opened by removing
+        both pawns). Only called just after a double step lands beside a pawn,
+        which is rare, so the search stays fast.
+        """
+
+        board = self.board
+        victim = passed - 10 * taker  # the pawn that made the double step
+        pawn = PAWN * taker
+        king = self.kings[_king_slot(taker)]
+        for origin in (victim - 1, victim + 1):
+            if board[origin] != pawn:
+                continue
+            board[origin], board[victim], board[passed] = EMPTY, EMPTY, pawn
+            safe = not self.is_attacked(king, -taker)
+            board[origin], board[victim], board[passed] = pawn, -pawn, EMPTY
+            if safe:
+                return True
+        return False
 
     def copy(self) -> Position:
         """Return an independent copy, including the move history needed for ``pop`` and repetitions."""
@@ -565,8 +590,10 @@ class Position:
         value ^= ZOBRIST_CASTLING[self.castling]
         self.en_passant = 0
         if flag == FLAG_DOUBLE and (board[target - 1] == -side or board[target + 1] == -side):
-            self.en_passant = (origin + target) // 2
-            value ^= ZOBRIST_EN_PASSANT[file_of(self.en_passant)]
+            passed = (origin + target) // 2
+            if self._can_take_in_passing(passed, -side):
+                self.en_passant = passed
+                value ^= ZOBRIST_EN_PASSANT[file_of(passed)]
         self.halfmove = 0 if piece == PAWN * side or captured else self.halfmove + 1
         if side == BLACK:
             self.fullmove += 1
