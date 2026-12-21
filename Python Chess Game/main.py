@@ -974,6 +974,8 @@ class ChessApp:
             self._cancel_bot()
             if game.takeback():
                 self._clear_selection()
+                # An open promotion picker belongs to the position just undone.
+                self.promotion_moves = []
                 self.anim = None
                 self.message = "Move taken back."
                 self._save_game()

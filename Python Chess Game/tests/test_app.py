@@ -347,6 +347,24 @@ class TakebackAndResignTests(AppTestCase):
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_z, mod=pygame.KMOD_CTRL))
         self.assertEqual(game.takebacks, 2)
 
+    def test_takeback_closes_an_open_promotion_picker(self) -> None:
+        """Ctrl+Z with the picker open closes it, so a stale promotion can never be played."""
+
+        app = self.make_app()
+        game = self.start(app, fen="4k3/8/P7/8/8/8/8/7K w - - 0 1")
+        self.click_square(app, "a6")
+        self.click_square(app, "a7")
+        self.let_bot_move(app)
+        app._update(main.MOVE_ANIM_MS)  # let the bot's move finish gliding
+        self.click_square(app, "a7")
+        self.click_square(app, "a8")
+        self.assertEqual(len(app.promotion_moves), 4)
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_z, mod=pygame.KMOD_CTRL))
+        self.assertEqual(app.promotion_moves, [])
+        self.assertEqual(game.sans, [])
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q, mod=0))
+        self.assertEqual(game.sans, [])
+
     def test_resign_needs_a_second_click_in_time(self) -> None:
         """The first click arms Resign; it disarms after a while; two quick clicks resign."""
 
