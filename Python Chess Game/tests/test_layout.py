@@ -94,7 +94,6 @@ class LayoutTests(unittest.TestCase):
         app.start_game(ChessGame(human_colour=WHITE, level=1))
         app.resign_armed_ms = 1
         buttons += app._play_buttons()
-        buttons += app._over_buttons()
         for tier in TIERS:
             app.learn_tier = tier
             buttons += app._learn_buttons()
@@ -104,6 +103,7 @@ class LayoutTests(unittest.TestCase):
         assert app.game is not None
         app.game.resign()
         app._after_move()
+        buttons += app._over_buttons()  # with Review, now that the game is remembered
         app._on_button("review")
         buttons += app.review_screen.review_buttons()
         return buttons

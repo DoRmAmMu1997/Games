@@ -1268,6 +1268,41 @@ class ReviewGamesTests(AppTestCase):
                 self.press_button(app, "history")
                 self.assertEqual(app.review_screen.records, [])
 
+    def test_games_finished_while_the_history_was_locked_join_it_later(self) -> None:
+        """Once the file can be read again, the games kept in memory go in front of the saved ones."""
+
+        self.finish_a_game(self.make_app(), level=3)
+        app = self.make_app()
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+            self.finish_a_game(app, level=7)
+            self.finish_a_game(app, level=8)
+        app._on_button("menu")
+        self.press_button(app, "history")
+        self.assertEqual([r.game.level for r in app.review_screen.records], [8, 7, 3])
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual([r.game.level for r in again.review_screen.records], [8, 7, 3])
+
+    def test_a_finished_save_offers_no_review(self) -> None:
+        """A save that was already over was never remembered here, so there is nothing to open."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        over = ChessGame(human_colour=WHITE, level=3)
+        for san in ("f3", "e5", "g4", "Qh4#"):
+            over.play(over.position.parse_san(san))
+        for history in ("empty", "holding another game"):
+            if history == "empty":
+                app = self.make_app()
+            else:
+                self.finish_a_game(app)
+            (self.save_dir / "savegame.json").write_text(json.dumps(over.to_dict()), encoding="utf-8")
+            app._on_button("menu")
+            self.press_button(app, "resume")
+            with self.subTest(history=history):
+                self.assertEqual(app.screen, "over")
+                self.assertNotIn("review", [button.key for button in app.buttons()])
+
     def test_a_history_that_cannot_be_read_is_not_overwritten(self) -> None:
         """If the file is locked for a moment, finishing a game must not wipe the older ones."""
 

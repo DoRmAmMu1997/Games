@@ -848,12 +848,18 @@ class ChessApp:
         ]
 
     def _over_buttons(self) -> list[ui.Button]:
-        """Rematch, New Game, Review (for a game the human played) and Menu along the bottom of the result plaque."""
+        """Rematch, New Game, Review and Menu along the bottom of the result plaque.
+
+        Review opens the newest remembered game, so it is only offered when
+        that is the game on the plaque: not after a bot-only game, nor after
+        resuming a save that was already over.
+        """
 
         assert self.game is not None
         choices = [(118, "Rematch", "rematch"), (138, "New Game", "new_game"), (122, "Review", "review"),
                    (122, "Menu", "menu")]
-        if self.game.human_colour is None:
+        records = self.review_screen.records
+        if not records or records[0].game is not self.game:
             del choices[2]
         widths = tuple(width for width, _label, _key in choices)
         plaque = _over_plaque_rect(self.view)
@@ -1122,14 +1128,23 @@ class ChessApp:
                 save_history(self.review_screen.records)
 
     def _load_history(self) -> bool:
-        """Read the finished games once per session; return False when the file could not be read."""
+        """Read the finished games once per session; return False when the file could not be read.
+
+        Games finished while it could not be read are only in memory so far:
+        they go in front of the older ones from the file, and are saved now.
+        """
 
         if not self.history_loaded:
             records = load_history(persist=self.persist)
             if records is None:
                 return False
+            waiting = self.review_screen.records
+            for record in reversed(waiting):
+                records = remember(records, record)
             self.review_screen.records = records
             self.history_loaded = True
+            if waiting and self.persist:
+                save_history(records)
         return True
 
     def _remember_game(self, game: ChessGame) -> None:
