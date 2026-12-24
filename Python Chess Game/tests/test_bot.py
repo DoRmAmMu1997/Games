@@ -232,6 +232,20 @@ class StockfishSessionTests(FakeEngineCase):
         self.assertIn(f"position fen {START_FEN} moves e2e4 e7e5", self.sent())
         self.assertTrue(session.broken)
 
+    def test_analysing_lifts_the_strength_limit_and_playing_restores_it(self) -> None:
+        """A review wants the truth, not a 1360 player's opinion; the next game wants the 1360 player back."""
+
+        session = self.session()
+        position = Position.start()
+        session.think(position, LEVELS[5])
+        self.assertEqual(session.analyse(position, 70), Thought(position.parse_uci("e2e4"), 20))
+        session.analyse(position, 70)
+        session.think(position, LEVELS[5])
+        limits = [line for line in self.sent() if "UCI_LimitStrength" in line or line.startswith("go")]
+        play, look = f"go movetime {STOCKFISH_MOVETIME_MS}", "go movetime 70"
+        on, off = (f"setoption name UCI_LimitStrength value {value}" for value in ("true", "false"))
+        self.assertEqual(limits, [on, play, off, look, look, on, play])
+
     def test_a_crash_retires_the_session(self) -> None:
         """After a failure the session refuses further work instead of retrying forever."""
 

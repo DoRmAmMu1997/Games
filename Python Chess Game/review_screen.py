@@ -1,8 +1,10 @@
 """The Review screens: the list of finished games, and one game replayed on the board.
 
 ``ReviewScreen`` draws both and turns their buttons, clicks and keys into
-steps through a ``review.Review``. ``main.ChessApp`` decides which screen is
-open and loads and saves the games.
+steps through a ``review.Review``. While a game is open, a background
+``AnalysisWorker`` looks at its positions; the bar beside the board, the marks
+in the move list and the comment fill in as it goes. ``main.ChessApp`` decides
+which screen is open and loads and saves the games.
 """
 
 from __future__ import annotations
@@ -14,13 +16,18 @@ import pygame
 import openings
 import ui
 from board_render import BoardView
+from bot import StockfishSession
 from canvas import Canvas, ScaledFont
 from chess_rules import BLACK, KING, SQUARES, WHITE, move_from, move_to
-from review import GameRecord, Review
+from engine import MATE, MATE_THRESHOLD
+from review import AnalysisWorker, GameRecord, Review, win_chance
 from settings import (
+    BAR_BLACK,
+    BAR_WHITE,
     BOARD_ORIGIN,
     DANGER,
     GOLD,
+    MISTAKE,
     PANEL_CARD,
     PANEL_EDGE,
     PANEL_WIDTH,
@@ -43,6 +50,10 @@ LIST_BACK = pygame.Rect(PANEL_X, 790, PANEL_WIDTH, 46)
 NOTHING_YET = "No games yet. Finish a game against any level and it appears here, ready to replay."
 # One game: what it was, its moves, a comment on the move shown, then the buttons.
 CARD = pygame.Rect(PANEL_X, 36, PANEL_WIDTH, 92)
+# The analysis: the score of the position shown, then each side's slips.
+SCORE_Y = 138
+TALLY_ROWS = (172, 200)
+TALLY_COLUMNS = (170, 240, 310)
 MOVES = pygame.Rect(PANEL_X, 236, PANEL_WIDTH, 360)
 MOVE_ROW = 28
 MOVE_COLUMNS = (70, 220)  # where white's and black's moves start inside MOVES
@@ -50,6 +61,11 @@ MOVE_WIDTH = 146
 COMMENT = pygame.Rect(PANEL_X, 606, PANEL_WIDTH, 92)
 BUTTON_ROWS = (708, 766, 824)
 BUTTON_HEIGHT = 48
+# The evaluation bar, in the margin left of the board.
+BAR = pygame.Rect(24, BOARD_ORIGIN[1], 20, SQUARE_SIZE * 8)
+# How each slip is written after a move (as chess books do), its colour, and in words.
+SLIP_MARKS = {"inaccuracy": ("?!", GOLD), "mistake": ("?", MISTAKE), "blunder": ("??", DANGER)}
+SLIP_WORDS = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder"}
 RESULT_TEXT = {"win": ("You won", SUCCESS), "loss": ("You lost", DANGER), "draw": ("Draw", GOLD)}
 
 
@@ -62,12 +78,51 @@ class ReviewScreen:
         self.records: list[GameRecord] = []
         self.review: Review | None = None
         self.view = BoardView(BOARD_ORIGIN, SQUARE_SIZE)
+        self.worker: AnalysisWorker | None = None
+        self._taken = 0  # how many of the worker's looks are in the record already
 
-    def open(self, index: int) -> None:
-        """Open the game in row ``index`` at its start, the way up the player saw it."""
+    def open(self, index: int, stockfish: StockfishSession | None = None, *, threaded: bool = True) -> None:
+        """Open the game in row ``index`` at its start, the way up the player saw it, and analyse it if needed."""
 
-        self.review = Review(self.records[index])
-        self.view.flipped = self.review.record.game.human_colour == BLACK
+        record = self.records[index]
+        self.review = Review(record)
+        self.view.flipped = record.game.human_colour == BLACK
+        if not record.analysed:
+            self.worker = AnalysisWorker(record, stockfish, threaded=threaded)
+            self._taken = 0
+            self.worker.start()
+
+    # ---------------------------------------------------------- analysis
+    def update(self) -> AnalysisWorker | None:
+        """Copy new results into the record; when the analysis has just ended, return its worker."""
+
+        worker = self.worker
+        if worker is None:
+            return None
+        done = worker.done  # read first: looks added after this are taken next time
+        self._collect(worker)
+        if not done:
+            return None
+        self.worker = None
+        return worker
+
+    def close(self) -> bool:
+        """Stop the analysis when the game is left; return True if it had got anywhere worth saving."""
+
+        if self.worker is None:
+            return False
+        self.worker.stop()
+        self._collect(self.worker)
+        self.worker = None
+        return self._taken > 0
+
+    def _collect(self, worker: AnalysisWorker) -> None:
+        """Move the looks the worker has finished into the record."""
+
+        assert self.review is not None
+        new = worker.looks[self._taken:]
+        self.review.record.looks.extend(new)
+        self._taken += len(new)
 
     # ------------------------------------------------------------- input
     def list_buttons(self) -> list[ui.Button]:
@@ -78,11 +133,11 @@ class ReviewScreen:
         return [*rows, ui.Button(LIST_BACK, "Back", "back")]
 
     def review_buttons(self) -> list[ui.Button]:
-        """Start, back, forward and end, then Flip and the way back to the list."""
+        """Start, back, forward and end, then Next Mistake, Flip and the way back to the list."""
 
         review = self.review
         assert review is not None
-        top, _middle, bottom = BUTTON_ROWS
+        top, middle, bottom = BUTTON_ROWS
         start, back, forward, end = ui.button_row(PANEL_X, top, (87, 88, 88, 87), BUTTON_HEIGHT)
         flip, games = ui.button_row(PANEL_X, bottom, (185, 185), BUTTON_HEIGHT)
         more, some = review.ply < len(review.moves), review.ply > 0
@@ -91,6 +146,8 @@ class ReviewScreen:
             ui.Button(back, "<", "review_back", enabled=some),
             ui.Button(forward, ">", "review_next", enabled=more),
             ui.Button(end, ">|", "review_end", enabled=more),
+            ui.Button(pygame.Rect(PANEL_X, middle, PANEL_WIDTH, BUTTON_HEIGHT), "Next Mistake", "review_slip",
+                      enabled=self._next_slip() is not None),
             ui.Button(flip, "Flip", "review_flip"),
             ui.Button(games, "Games", "history"),
         ]
@@ -103,8 +160,19 @@ class ReviewScreen:
         if key == "review_flip":
             self.view.flipped = not self.view.flipped
             return
+        if key == "review_slip":
+            slip = self._next_slip()
+            review.go(review.ply if slip is None else slip)
+            return
         review.go({"review_start": 0, "review_back": review.ply - 1, "review_next": review.ply + 1,
                    "review_end": len(review.moves)}[key])
+
+    def _next_slip(self) -> int | None:
+        """Return the player's own next mistake or blunder, if the analysis has found one."""
+
+        review = self.review
+        assert review is not None and review.record.game.human_colour is not None
+        return review.next_slip(review.record.game.human_colour)
 
     def click(self, pos: tuple[int, int]) -> None:
         """Jump to the move under ``pos`` in the move list, if there is one."""
@@ -170,11 +238,15 @@ class ReviewScreen:
         check = None
         if position.in_check():
             check = next(index for index in SQUARES if position.piece_at(index) == KING * position.side)
+        better = review.better(review.ply) if review.ply else None
         self.view.draw(canvas, position, fonts["tiny"], check_square=check,
-                       last_move=None if last is None else (move_from(last), move_to(last)))
+                       last_move=None if last is None else (move_from(last), move_to(last)),
+                       arrows=() if better is None else ((move_from(better[0]), move_to(better[0])),))
+        self._draw_bar(canvas, review)
         self._draw_card(canvas, fonts, review.record)
+        self._draw_analysis(canvas, fonts, review)
         self._draw_moves(canvas, fonts["small"], review)
-        ui.draw_wrapped(canvas, fonts["body"], self._comment(), COMMENT, WHITE_TEXT)
+        ui.draw_wrapped(canvas, fonts["body"], self.comment(), COMMENT, WHITE_TEXT)
         for button in self.review_buttons():
             button.draw(canvas, fonts, mouse)
 
@@ -190,8 +262,44 @@ class ReviewScreen:
         detail = ui.ellipsize(fonts["tiny"], f"you played {played} - {outcome_text(game)} - {_day(record)}", width)
         ui.draw_text(canvas, fonts["tiny"], detail, (CARD.x + 16, CARD.y + 58), SOFT)
 
+    def _draw_bar(self, canvas: Canvas, review: Review) -> None:
+        """Draw the evaluation bar: white's share of it is white's chance of winning.
+
+        White's part grows from white's side of the board, so the bar matches
+        the board whichever way up it is. Before the analysis gets here, the
+        bar stays empty.
+        """
+
+        look = review.look(review.ply)
+        canvas.rect(BAR_BLACK if look else PANEL_CARD, BAR, border_radius=4)
+        if look is not None:
+            share = pygame.Rect(BAR.x, BAR.y, BAR.width, round(BAR.height * win_chance(look.score)))
+            if not self.view.flipped:
+                share.bottom = BAR.bottom
+            canvas.rect(BAR_WHITE, share, border_radius=4)
+        canvas.rect(PANEL_EDGE, BAR, 1, border_radius=4)
+
+    def _draw_analysis(self, canvas: Canvas, fonts: dict[str, ScaledFont], review: Review) -> None:
+        """Draw the score of the position shown, how far the analysis is, and how many slips each side made."""
+
+        look, small = review.look(review.ply), fonts["small"]
+        ui.draw_text(canvas, fonts["body"], score_text(look.score) if look else "Analysing...", (PANEL_X, SCORE_Y),
+                     GOLD if look else SOFT)
+        if self.worker is not None:
+            progress = f"{100 * len(review.record.looks) // (len(review.moves) + 1)}% analysed"
+            left = PANEL_X + PANEL_WIDTH - small.size(progress)[0]
+            ui.draw_text(canvas, small, progress, (left, SCORE_Y + 3), SOFT)
+        human = review.record.game.human_colour
+        assert human is not None
+        for y, name, colour in ((TALLY_ROWS[0], "You", human),
+                                (TALLY_ROWS[1], level_title(review.record.game.level), -human)):
+            ui.draw_text(canvas, small, name, (PANEL_X, y), WHITE_TEXT)
+            for (kind, count), column in zip(review.counts(colour).items(), TALLY_COLUMNS, strict=True):
+                mark, tint = SLIP_MARKS[kind]
+                ui.draw_text(canvas, small, f"{count} {mark}", (PANEL_X + column, y), tint if count else SOFT)
+
     def _draw_moves(self, canvas: Canvas, font: ScaledFont, review: Review) -> None:
-        """Draw the move list with the current move lit; each move can be clicked."""
+        """Draw the move list with the current move lit and slips marked; each move can be clicked."""
 
         canvas.rect(PANEL_CARD, MOVES, border_radius=12)
         fields = review.record.game.start_fen.split()
@@ -203,18 +311,38 @@ class ReviewScreen:
                 ui.draw_text(canvas, font, f"{first_number + row}.", (MOVES.x + 14, rect.y), SOFT)
             if ply == review.ply:
                 canvas.rect(SELECTED_ROW, rect.move(-8, -3), border_radius=6)
-            ui.draw_text(canvas, font, review.record.game.sans[ply - 1], rect.topleft, WHITE_TEXT)
+            mark, tint = SLIP_MARKS.get(review.verdict(ply) or "", ("", WHITE_TEXT))
+            ui.draw_text(canvas, font, review.record.game.sans[ply - 1] + mark, rect.topleft, tint)
 
-    def _comment(self) -> str:
-        """Return the line about the move shown: where in the game it is, and the opening's name."""
+    def comment(self) -> str:
+        """Return the line about the move shown: what was wrong with it, or where in the game it is."""
 
         review = self.review
         assert review is not None
-        if review.ply == 0:
+        ply = review.ply
+        if ply == 0:
             return "The start. Step forward with > or the right arrow key."
-        place = f"Move {(review.ply + 1) // 2} of {(len(review.moves) + 1) // 2}."
-        opening = openings.opening_name(review.position)
+        slip = review.verdict(ply)
+        if slip is not None:
+            text = f"{review.record.game.sans[ply - 1]} was {SLIP_WORDS[slip]}."
+            better = review.better(ply)
+            return f"{text} Better: {better[1]}" if better else text
+        place = f"Move {(ply + 1) // 2} of {(len(review.moves) + 1) // 2}."
+        opening = "The best move." if review.is_best(ply) else openings.opening_name(review.position)
         return f"{place} {opening}" if opening else place
+
+
+def score_text(score: int) -> str:
+    """Return a score (white's view) in words: ``White +3.2``, ``Level``, ``Black mates in 4``."""
+
+    side = "White" if score > 0 else "Black"
+    size = abs(score)
+    if size == MATE:
+        return f"{side} has won"
+    if size >= MATE_THRESHOLD:
+        return f"{side} mates in {(MATE - size + 1) // 2}"  # stored in single moves; people count pairs
+    pawns = f"{size / 100:.1f}"
+    return "Level" if pawns == "0.0" else f"{side} +{pawns}"
 
 
 def _day(record: GameRecord) -> str:

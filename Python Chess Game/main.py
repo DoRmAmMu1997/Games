@@ -900,6 +900,8 @@ class ChessApp:
             if max_frames is not None and frames >= max_frames:
                 break
         self._cancel_bot()
+        if self.review_screen.close():
+            self._keep_analysis()
         if self.stockfish is not None:
             self.stockfish.close()
 
@@ -1043,6 +1045,9 @@ class ChessApp:
             self._on_review_button(key)
         else:
             self._on_play_button(key)
+        # Whichever button left the review, its analysis must not run on behind the next screen.
+        if self.screen != "review" and self.review_screen.close():
+            self._keep_analysis()
 
     def _on_learn_button(self, key: str) -> None:
         """Open the lesson list, switch tiers, open a lesson, and turn its pages."""
@@ -1101,10 +1106,20 @@ class ChessApp:
             self.screen = "history"
         elif key == "review" or key.startswith("record_"):
             # The result plaque's Review means the game just finished, which is the newest.
-            self.review_screen.open(0 if key == "review" else int(key.removeprefix("record_")))
+            self.review_screen.open(0 if key == "review" else int(key.removeprefix("record_")), self.stockfish,
+                                    threaded=self.threaded_bot)
             self.screen = "review"
         else:
             self.review_screen.press(key)
+
+    def _keep_analysis(self, error: Exception | None = None) -> None:
+        """Save what a review's analysis has found, and log what stopped it, if anything did."""
+
+        if self.persist:
+            if error is not None:
+                _log_error(error)
+            if self.history_loaded:
+                save_history(self.review_screen.records)
 
     def _load_history(self) -> bool:
         """Read the finished games once per session; return False when the file could not be read."""
@@ -1431,6 +1446,10 @@ class ChessApp:
             self.anim["elapsed"] += elapsed_ms
             if self.anim["elapsed"] >= MOVE_ANIM_MS or self.instant_bot:
                 self.anim = None
+        if self.screen == "review":
+            ended = self.review_screen.update()
+            if ended is not None:
+                self._keep_analysis(ended.error)
         game = self.game
         # Puzzles: once the solver's move has finished gliding, wait a moment,
         # then play the opponent's scripted reply.
@@ -1908,7 +1927,7 @@ class ChessApp:
 PROMOTION_KEYS = {pygame.K_q: QUEEN, pygame.K_r: ROOK, pygame.K_b: BISHOP, pygame.K_n: KNIGHT}
 # Keys for stepping through a finished game, and the button each one presses.
 REVIEW_KEYS = {pygame.K_LEFT: "review_back", pygame.K_RIGHT: "review_next", pygame.K_HOME: "review_start",
-               pygame.K_END: "review_end", pygame.K_f: "review_flip"}
+               pygame.K_END: "review_end", pygame.K_f: "review_flip", pygame.K_n: "review_slip"}
 
 
 def tab_font(fonts: dict[str, ScaledFont], text: str, width: int) -> ScaledFont:

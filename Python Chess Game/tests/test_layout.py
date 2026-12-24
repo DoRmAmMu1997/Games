@@ -173,6 +173,22 @@ class LayoutTests(unittest.TestCase):
                     lines = lines_needed(body, text, box.width)
                     self.assertLessEqual(lines * (body.get_height() + gap) - gap, box.height)
 
+    def test_analysis_texts_fit_side_by_side(self) -> None:
+        """The score leaves room for the progress, and each tally for the next one."""
+
+        first, second, third = review_screen.TALLY_COLUMNS
+        for name, fonts in self.font_sets():
+            small = fonts["small"]
+            with self.subTest(font=name):
+                score = max(fonts["body"].size(text)[0] for text in ("White mates in 88", "Analysing..."))
+                self.assertLess(score + 8 + small.size("100% analysed")[0], main.PANEL_WIDTH)
+                self.assertLess(small.size(main.level_title(FINAL_BOSS_LEVEL))[0] + 8, first)
+                for text, room in (("88 ?!", second - first), ("88 ?", third - second),
+                                   ("88 ??", main.PANEL_WIDTH - third)):
+                    self.assertLess(small.size(text)[0] + 4, room)
+                for san in ("Qa1xb2+??", "exd8=Q+??"):
+                    self.assertLess(small.size(san)[0], review_screen.MOVE_WIDTH)
+
     def test_the_shortcut_hint_fits_in_two_lines(self) -> None:
         """Every shortcut, F11 included, is readable under the play buttons."""
 

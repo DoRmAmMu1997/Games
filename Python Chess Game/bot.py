@@ -109,7 +109,7 @@ class StockfishSession:
 
         self._command = list(command)
         self._engine: UciEngine | None = None
-        self._elo: int | None = None
+        self._strength: int | None = 0  # the Elo limit last sent; None: no limit; 0: nothing sent yet
         self._lock = threading.Lock()
         self.broken = False
 
@@ -117,6 +117,16 @@ class StockfishSession:
         """Return Stockfish's move and score for ``position`` at ``level``'s Elo, raising UciError on any failure."""
 
         assert level.stockfish_elo is not None
+        return self._ask(position, level.stockfish_elo, level.movetime_ms)
+
+    def analyse(self, position: Position, movetime_ms: int) -> Thought:
+        """Return the best move and the score at full strength (for reviews), raising UciError on any failure."""
+
+        return self._ask(position, None, movetime_ms)
+
+    def _ask(self, position: Position, elo: int | None, movetime_ms: int) -> Thought:
+        """Ask for a move with Stockfish held to ``elo``, or unlimited when it is None."""
+
         # Only one thread may talk to the engine at a time: a second question
         # sent before the first answer arrives would mix up the replies.
         with self._lock:
@@ -127,10 +137,11 @@ class StockfishSession:
                 # levels 6-11 never pay its start-up time.
                 if self._engine is None:
                     self._engine = UciEngine(self._command)
-                # Changing the strength is only needed when the level changes.
-                if self._elo != level.stockfish_elo:
-                    self._engine.configure({"UCI_LimitStrength": "true", "UCI_Elo": str(level.stockfish_elo)})
-                    self._elo = level.stockfish_elo
+                # Changing the strength is only needed when it differs from last time.
+                if self._strength != elo:
+                    self._engine.configure({"UCI_LimitStrength": "false"} if elo is None
+                                           else {"UCI_LimitStrength": "true", "UCI_Elo": str(elo)})
+                    self._strength = elo
                 # Send the game's starting position plus every move played,
                 # not just the current FEN: that way Stockfish knows the
                 # history and can see repetitions coming.
@@ -140,7 +151,7 @@ class StockfishSession:
                 moves = [move_to_uci(move) for move in position.played_moves]
                 # ``parse_uci`` turns its answer back into one of our moves,
                 # raising ValueError if the engine suggested an illegal one.
-                move, score = self._engine.think(start.fen(), moves, level.movetime_ms)
+                move, score = self._engine.think(start.fen(), moves, movetime_ms)
                 return Thought(position.parse_uci(move), score)
             except (UciError, ValueError) as error:
                 # Any failure retires the engine for good; the worker then

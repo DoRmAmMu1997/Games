@@ -26,10 +26,15 @@ import pygame
 
 import main
 import puzzles
+import review_screen
 from bot import StockfishSession
 from chess_rules import BLACK, KNIGHT, QUEEN, WHITE, parse_square
+from engine import MATE
 from game import ChessGame
+from review import GameRecord, Look
 from settings import (
+    BAR_BLACK,
+    BAR_WHITE,
     BOT_MAX_THINK_MS,
     BOT_MIN_DELAY_MS,
     DARK_SQUARE,
@@ -1044,6 +1049,14 @@ class DrawingAndWindowTests(AppTestCase):
 class ReviewGamesTests(AppTestCase):
     """Finished games are remembered, listed and replayed."""
 
+    def setUp(self) -> None:
+        """Keep the analysis short in these tests."""
+
+        super().setUp()
+        patcher = mock.patch("review.REVIEW_NODES", 1500)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def finish_a_game(self, app: main.ChessApp, colour: int = WHITE, level: int = 1) -> ChessGame:
         """Play 1. e4 e5 2. Nf3 and give up."""
 
@@ -1128,6 +1141,80 @@ class ReviewGamesTests(AppTestCase):
         self.press_button(app, "review_flip")
         self.assertTrue(app.review_screen.view.flipped)
 
+    def analyse(self, app: main.ChessApp) -> None:
+        """Let the analysis of the open game finish (it runs inside the frame in tests)."""
+
+        app._update(1)
+        app._update(1)
+
+    def test_the_open_game_is_analysed_once_and_kept(self) -> None:
+        """Opening a review analyses it; the result is saved, so the next session shows it at once."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        self.analyse(app)
+        record = app.review_screen.records[0]
+        self.assertEqual(len(record.looks), 4)
+        app._draw()
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual(again.review_screen.records[0].looks, record.looks)
+        with mock.patch("engine.search", side_effect=AssertionError("analysed twice")):
+            self.press_button(again, "record_0")
+            self.analyse(again)
+
+    def test_mistakes_are_marked_and_linked(self) -> None:
+        """Next Mistake walks through the player's own slips and explains each."""
+
+        app = self.make_app()
+        game = self.start(app, colour=BLACK)
+        for san in ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]:
+            app._play_move(game.position.parse_san(san))
+        self.assertEqual(app.screen, "over")
+        self.press_button(app, "review")
+        self.assertFalse(self.button(app, "review_slip").enabled)  # nothing known yet
+        self.analyse(app)
+        review = app.review_screen.review
+        assert review is not None
+        self.press_button(app, "review_slip")
+        self.assertEqual(review.ply, 6)
+        self.assertRegex(app.review_screen.comment(), r"Nf6 was a blunder\. Better: \S+")
+        app._draw()
+        self.assertFalse(self.button(app, "review_slip").enabled)
+
+    def test_leaving_stops_the_analysis_and_keeps_its_progress(self) -> None:
+        """No engine keeps running behind the menu, and nothing is worked out twice."""
+
+        for leave in ("history", "menu", "quit"):
+            app = self.make_app()
+            self.finish_a_game(app)
+            self.press_button(app, "review")
+            worker = mock.Mock(looks=[Look(20, "e2e4")], done=False, error=None)
+            app.review_screen.worker = worker
+            if leave == "quit":
+                app.run(max_frames=1)
+            else:
+                app._update(1)
+                app._on_button(leave)
+            with self.subTest(leave=leave):
+                worker.stop.assert_called_once()
+                self.assertIsNone(app.review_screen.worker)
+                saved = json.loads((self.save_dir / "history.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["games"][0]["looks"], [[20, "e2e4"]])
+
+    def test_a_failed_analysis_is_logged_and_the_replay_still_works(self) -> None:
+        """An engine error costs the marks, not the game."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        with mock.patch("engine.search", side_effect=RuntimeError("no idea")):
+            self.press_button(app, "review")
+            self.analyse(app)
+        self.assertIn("no idea", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        self.press_button(app, "review_next")
+        app._draw()
+
     def test_escape_goes_back_one_screen_at_a_time(self) -> None:
         """Review, then the list, then the menu."""
 
@@ -1191,6 +1278,37 @@ class ReviewGamesTests(AppTestCase):
         with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
             self.finish_a_game(app)
         self.assertEqual((self.save_dir / "history.json").read_bytes(), before)
+
+
+class EvaluationBarTests(AppTestCase):
+    """The bar beside the board shows who is winning."""
+
+    def test_the_split_follows_the_score_and_the_side_of_the_board(self) -> None:
+        """White's share grows with white's chances, from white's end of the board."""
+
+        app = self.make_app(persist=False)
+        game = ChessGame(human_colour=WHITE, level=1)
+        game.resign()
+        app.review_screen.records = [GameRecord(game, "2026-12-24", [Look(300, "e2e4")])]
+        app._on_button("record_0")
+        bar = review_screen.BAR
+        top, bottom = bar.top + 9, bar.bottom - 9
+        for flipped, white_end, black_end in ((False, bottom, top), (True, top, bottom)):
+            app.review_screen.view.flipped = flipped
+            app._draw()
+            with self.subTest(flipped=flipped):
+                for y, colour in ((white_end, BAR_WHITE), (bar.centery, BAR_WHITE), (black_end, BAR_BLACK)):
+                    self.assertEqual(app.window.surface.get_at(app.window._point((bar.centerx, y)))[:3], colour)
+
+    def test_scores_read_like_sentences(self) -> None:
+        """Nobody should need to know what a centipawn is."""
+
+        self.assertEqual(review_screen.score_text(0), "Level")
+        self.assertEqual(review_screen.score_text(320), "White +3.2")
+        self.assertEqual(review_screen.score_text(-75), "Black +0.8")
+        self.assertEqual(review_screen.score_text(MATE - 5), "White mates in 3")
+        self.assertEqual(review_screen.score_text(-MATE + 2), "Black mates in 1")
+        self.assertEqual(review_screen.score_text(-MATE), "Black has won")
 
 
 class FullscreenTests(AppTestCase):

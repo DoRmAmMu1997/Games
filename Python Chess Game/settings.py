@@ -82,6 +82,11 @@ PANEL_EDGE = (84, 90, 112)
 TRAY_BG = (114, 120, 142)
 # Behind the current move in a reviewed game's move list.
 SELECTED_ROW = (84, 92, 128)
+# A mistake's colour, between an inaccuracy (GOLD) and a blunder (DANGER).
+MISTAKE = (240, 150, 80)
+# The evaluation bar beside a reviewed game's board: white's share and black's.
+BAR_WHITE = (236, 232, 222)
+BAR_BLACK = (58, 56, 64)
 INK = (22, 22, 26)
 WHITE = (238, 240, 245)
 SOFT = (176, 182, 198)
@@ -201,6 +206,27 @@ FINAL_BOSS_BLURB = "The summit. It punishes every slip and hardly ever slips its
 FINAL_BOSS_NAME = "The Final Boss"
 FINAL_BOSS = replace(FULL_STRENGTH, number=FINAL_BOSS_LEVEL, name=FINAL_BOSS_NAME, elo=FINAL_BOSS_ELO,
                      stockfish_elo=FINAL_BOSS_ELO, movetime_ms=FINAL_BOSS_MOVETIME_MS)
+
+# ---------------------------------------------------------------------------
+# Reviewing a finished game
+# ---------------------------------------------------------------------------
+# Stockfish's thinking time per position, at full strength: a 75-move game
+# has 151 positions, so its analysis takes about 25 seconds. Compared with
+# looks more than four times as long over 300 moves, it judged 266 the same
+# and never more than one step off.
+REVIEW_MOVETIME_MS = 150
+# Our own engine's effort per position when there is no Stockfish (about half
+# a second). It rarely calls a good move bad, but it misses subtler mistakes.
+REVIEW_NODES = 20_000
+# How a move is judged: by how much of the winning chance (0 to 1) it gave
+# away. Centipawns alone would mislead: losing a pawn matters in a level
+# game and hardly at all when a queen ahead.
+REVIEW_INACCURACY = 0.05
+REVIEW_MISTAKE = 0.10
+REVIEW_BLUNDER = 0.15
+# Turns centipawns into a winning chance: 1 / (1 + e^(-k * score)). This k is
+# the one Lichess fitted to real games: a pawn ahead wins about 59%.
+WIN_CHANCE_SLOPE = 0.00368208
 
 # ---------------------------------------------------------------------------
 # Search
