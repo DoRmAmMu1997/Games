@@ -140,6 +140,8 @@ class TokenHitTests(unittest.TestCase):
         renderer = BoardRenderer(game.layout)
         pins = renderer.token_pins(game)
         second_click = pixel(pins[(0, 1)][0])
+        # First make sure the test is worth something: the two tokens really
+        # are close enough to be confused.
         self.assertLessEqual(
             math.dist(second_click, pins[(0, 0)][0]), TOKEN_HIT_RADIUS, "test needs overlapping hit radii"
         )
@@ -172,6 +174,7 @@ class TokenHitTests(unittest.TestCase):
         renderer = BoardRenderer(layout)
         pins = renderer.token_pins(game)
 
+        # Click exactly where each pawn was drawn.
         for token_index in (0, 1):
             with self.subTest(token=token_index + 1):
                 move = renderer.move_at_pos(pixel(pins[(0, token_index)][0]), moves, game)

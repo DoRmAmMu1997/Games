@@ -44,6 +44,8 @@ class SaveValidationTests(unittest.TestCase):
                 seats.append(extra)
             del seats[count:]
 
+        # Each entry spoils a valid save in one way. JSON turns the board
+        # positions into text, so they are strings such as "40" here.
         corruptions = {
             "one player": lambda p: players(p, 1),
             "five players": lambda p: players(p, 5),
@@ -123,6 +125,8 @@ class SaveValidationTests(unittest.TestCase):
         game.awaiting = "post_roll"
         game.owners = {1: 1, 3: 2}
         game.houses = {1: 0}
+        # Take the jail card out of the Chance pile and hand it to a player, as
+        # drawing it would.
         jail_index = next(i for i, card in enumerate(game.chance.master)
                           if card["kind"] == "jail_card")
         if jail_index in game.chance.order:

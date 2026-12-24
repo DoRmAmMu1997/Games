@@ -1,7 +1,7 @@
 """Talk to a UCI chess engine (Stockfish) running as a separate program.
 
-The Final Boss level and the calibration script use this to ask Stockfish for
-moves. Stockfish is never imported or linked: it is a separate program that
+Levels 6-11, the review of a finished game and the calibration script use this
+to ask Stockfish for moves and scores. Stockfish is never imported or linked: it is a separate program that
 the game starts and talks to through its standard input and output, the way
 every chess GUI does. That keeps Stockfish's GPL licence separate from this
 game's MIT licence (see ``THIRD_PARTY_NOTICES.md``).
@@ -32,9 +32,14 @@ from pathlib import Path
 from types import TracebackType
 
 from chess_rules import Position
+from engine import MATE
 from settings import UCI_EXTRA_SEARCH_DIRS, UCI_QUIT_WAIT_S, UCI_TIMEOUT_S
 
 UCI_MOVE = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+# "info depth 9 ... score cp -31 ..." or "... score mate -4 ...". A score marked
+# lowerbound or upperbound is unfinished ("at least", "at most"), so it is not
+# matched. The \b stops the pattern from settling for part of the number.
+INFO_SCORE = re.compile(r" score (cp|mate) (-?\d+)\b(?! (?:lower|upper)bound)")
 OPTION_NAME = re.compile(r"^[A-Za-z0-9_]+( [A-Za-z0-9_]+)*$")
 OPTION_VALUE = re.compile(r"^[A-Za-z0-9_.+-]*$")
 # On Windows a console program started from a windowed game would flash a
@@ -66,7 +71,8 @@ def find_stockfish(bundle_dir: Path) -> str | None:
     """
 
     name = binary_name()
-    # 1. The copy shipped inside the game (the .exe unpacks it next to itself).
+    # 1. The copy shipped inside the game. A one-file .exe unpacks it into a
+    # temporary folder when it starts, and ``bundle_dir`` is that folder.
     bundled = bundle_dir / "engines" / name
     if bundled.is_file():
         return str(bundled)
@@ -97,6 +103,7 @@ class UciEngine:
 
         self.timeout = timeout
         self.name = ""
+        self._score: int | None = None  # the latest finished score seen by _wait
         self._closed = False
         try:
             # A fixed argument list and no shell, so nothing in it is ever interpreted.
@@ -163,10 +170,31 @@ class UciEngine:
                 raise UciError("the engine stopped")  # the reader thread saw the output close
             if line.startswith("id name "):
                 self.name = line[len("id name "):]
+            if line.startswith("info "):
+                self._note_score(line)
             # Engines print lots of other lines ("info depth 12 ..."); skip
             # them until the one we are waiting for.
             if line == keyword or line.startswith(keyword + " "):
                 return line
+
+    def _note_score(self, line: str) -> None:
+        """Remember the score in an ``info`` line, if it holds a finished one.
+
+        Engines count mates in moves ("mate -3": mated in three). That becomes
+        a huge score like our own engine's, so the two can be compared.
+        """
+
+        match = INFO_SCORE.search(line)
+        if match is None:
+            return
+        kind, value = match[1], int(match[2])
+        # One move is two plies, one by each side, and our engine counts mates
+        # in plies: hence twice the value. A negative value means the side to
+        # move is the one being mated.
+        if kind == "cp":
+            self._score = value
+        else:
+            self._score = MATE - 2 * value if value > 0 else -MATE - 2 * value
 
     # ------------------------------------------------------------ commands
     def ready(self) -> None:
@@ -192,7 +220,17 @@ class UciEngine:
         self.ready()
 
     def best_move(self, fen: str, moves: list[str], movetime_ms: int) -> str:
-        """Return the engine's move (UCI text) for ``fen`` followed by ``moves``, thinking ``movetime_ms``."""
+        """Return just the move of ``think``."""
+
+        return self.think(fen, moves, movetime_ms)[0]
+
+    def think(self, fen: str, moves: list[str], movetime_ms: int) -> tuple[str, int | None]:
+        """Return the engine's move and score for ``fen`` followed by ``moves``, thinking ``movetime_ms``.
+
+        The move is UCI text. The score is in centipawns for the side to move,
+        or None if the engine did not give one. An engine whose strength is
+        limited still reports its true score.
+        """
 
         if "\n" in fen or "\r" in fen:
             raise ValueError("a FEN is one line")
@@ -200,12 +238,13 @@ class UciEngine:
         if not all(UCI_MOVE.match(move) for move in moves):
             raise ValueError("moves must be UCI text such as e2e4")
         self._send(f"position fen {fen}" + (" moves " + " ".join(moves) if moves else ""))
+        self._score = None
         self._send(f"go movetime {int(movetime_ms)}")
         line = self._wait("bestmove", timeout=movetime_ms / 1000 + self.timeout)
         parts = line.split()
         if len(parts) < 2 or not UCI_MOVE.match(parts[1]):
             raise UciError(f"the engine sent a strange move: {line!r}")
-        return parts[1]
+        return parts[1], self._score
 
     def close(self) -> None:
         """Ask the engine to quit, and stop it if it does not. Safe to call twice."""

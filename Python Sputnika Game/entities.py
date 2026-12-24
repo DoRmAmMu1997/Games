@@ -419,7 +419,11 @@ class CelestialBody:
         - fast or flashing -> startled,
         - near the danger line -> worried,
         - strong pulse after a merge -> delighted,
-        - very slow motion + sleepy tier mood -> sleepy.
+        - very slow motion + sleepy tier mood -> sleepy,
+        - quick, but neither startled nor worried -> focused.
+
+        Several can be true at once; the drawing code checks them in its own
+        order and uses the first one that fits.
         """
         speed = self.velocity.length()
         near_danger = self.top < FAIL_LINE_Y + self.radius * 0.7
@@ -461,6 +465,9 @@ class CelestialBody:
         left_x1 = cx - brow_dx + brow_half
         right_x0 = cx + brow_dx - brow_half
         right_x1 = cx + brow_dx + brow_half
+        # Each brow is one line: (left x, left y, right x, right y). Smaller y
+        # is higher on the screen, so raising the inner ends (startled) opens
+        # the face up, and lowering them (worried) pulls it into a tense frown.
         if expression["sleepy"]:
             left = (left_x0, brow_y, left_x1, brow_y + radius * 0.02)
             right = (right_x0, brow_y + radius * 0.02, right_x1, brow_y)

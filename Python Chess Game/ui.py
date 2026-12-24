@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import pygame
 
+from canvas import Canvas, ScaledFont
 from settings import (
     DISABLED,
     DISABLED_FILL,
@@ -33,8 +34,8 @@ class Button:
     actually does.
 
     Attributes:
-        rect: Where the button sits, in window pixels.
-        text: The label; "-", "+", "<" and ">" are drawn as shapes instead.
+        rect: Where the button sits, in layout pixels.
+        text: The label; those in ``STEPPER_SYMBOLS`` are drawn as shapes instead.
         key: The action name ``main.py`` receives on a click.
         enabled: Disabled buttons are drawn muted and ignore clicks.
         accent: Fill colour while the mouse hovers over the button.
@@ -51,7 +52,7 @@ class Button:
 
         return self.enabled and self.rect.collidepoint(pos)
 
-    def draw(self, surface: pygame.Surface, fonts: dict[str, pygame.font.Font], mouse: tuple[int, int]) -> None:
+    def draw(self, canvas: Canvas, fonts: dict[str, ScaledFont], mouse: tuple[int, int]) -> None:
         """Render the button, including disabled and hover states.
 
         A disabled button is drawn darker than an idle one, with a muted
@@ -65,25 +66,35 @@ class Button:
             fill, border, color = self.accent, PANEL_EDGE, INK
         else:
             fill, border, color = PANEL_CARD, PANEL_EDGE, WHITE
-        pygame.draw.rect(surface, fill, self.rect, border_radius=8)
-        pygame.draw.rect(surface, border, self.rect, 2, border_radius=8)
+        canvas.rect(fill, self.rect, border_radius=8)
+        canvas.rect(border, self.rect, 2, border_radius=8)
         if self.text in STEPPER_SYMBOLS:
-            draw_stepper_symbol(surface, self.text, self.rect.center, color)
+            draw_stepper_symbol(canvas, self.text, self.rect.center, color)
         else:
-            draw_text(surface, fonts["button"], self.text, self.rect.center, color, center=True)
+            draw_text(canvas, fonts["button"], self.text, self.rect.center, color, center=True)
 
 
 # Button labels drawn as shapes by draw_stepper_symbol instead of as text.
-STEPPER_SYMBOLS = frozenset({"-", "+", "<", ">"})
+STEPPER_SYMBOLS = frozenset({"-", "+", "<", ">", "|<", ">|"})
+
+
+def button_row(x: int, y: int, widths: tuple[int, ...], height: int) -> list[pygame.Rect]:
+    """Return a row of button rectangles with the given widths, starting at ``x``, 10 pixels apart."""
+
+    rects = []
+    for width in widths:
+        rects.append(pygame.Rect(x, y, width, height))
+        x += width + 10
+    return rects
 
 
 def draw_stepper_symbol(
-    surface: pygame.Surface,
+    canvas: Canvas,
     symbol: str,
     center: tuple[int, int],
     color: tuple[int, int, int],
 ) -> None:
-    """Draw a stepper's -, +, < or > as a shape centred exactly on ``center``.
+    """Draw a stepper's -, +, <, >, |< (to the start) or >| (to the end) as a shape centred on ``center``.
 
     Beginner note: a font glyph such as "+" sits wherever the font designer
     put it inside its line box, so centring the text box does not centre the
@@ -95,18 +106,23 @@ def draw_stepper_symbol(
     half = STEPPER_SYMBOL_HALF
     thick = STEPPER_SYMBOL_THICKNESS
     if symbol in ("-", "+"):
-        pygame.draw.rect(surface, color, (cx - half, cy - thick // 2, 2 * half, thick))
+        canvas.rect(color, pygame.Rect(cx - half, cy - thick // 2, 2 * half, thick))
     if symbol == "+":
-        pygame.draw.rect(surface, color, (cx - thick // 2, cy - half, thick, 2 * half))
+        canvas.rect(color, pygame.Rect(cx - thick // 2, cy - half, thick, 2 * half))
+    if symbol in ("|<", ">|"):
+        # The bar at the end of the line; the triangle moves over to make room.
+        side = 1 if symbol == ">|" else -1
+        canvas.rect(color, pygame.Rect(cx + side * half - thick // 2, cy - half, thick, 2 * half))
+        cx, symbol = cx - side * thick // 2, symbol.strip("|")
     if symbol in ("<", ">"):
         # A play-style triangle three quarters as wide as it is tall.
         reach = half * 3 // 4
         back, tip = (cx - reach, cx + reach - 1) if symbol == ">" else (cx + reach - 1, cx - reach)
-        pygame.draw.polygon(surface, color, [(back, cy - half), (tip, cy), (back, cy + half - 1)])
+        canvas.polygon(color, [(back, cy - half), (tip, cy), (back, cy + half - 1)])
 
 
-def make_fonts() -> dict[str, pygame.font.Font]:
-    """Create the small set of fonts used by the whole app.
+def make_fonts(scale: float = 1.0) -> dict[str, ScaledFont]:
+    """Create the small set of fonts used by the whole app, for a page drawn at ``scale``.
 
     Must be called after ``pygame.init()``. ``SysFont`` asks the operating
     system for Arial and silently falls back to another font when it is
@@ -115,40 +131,33 @@ def make_fonts() -> dict[str, pygame.font.Font]:
     """
 
     return {
-        "huge": pygame.font.SysFont("arial", 58, bold=True),
-        "title": pygame.font.SysFont("arial", 44, bold=True),
-        "header": pygame.font.SysFont("arial", 28, bold=True),
-        "body": pygame.font.SysFont("arial", 22),
-        "small": pygame.font.SysFont("arial", 18),
-        "tiny": pygame.font.SysFont("arial", 15),
-        "button": pygame.font.SysFont("arial", 19, bold=True),
+        "huge": ScaledFont("arial", 58, bold=True, scale=scale),
+        "title": ScaledFont("arial", 44, bold=True, scale=scale),
+        "header": ScaledFont("arial", 28, bold=True, scale=scale),
+        "body": ScaledFont("arial", 22, scale=scale),
+        "small": ScaledFont("arial", 18, scale=scale),
+        "tiny": ScaledFont("arial", 15, scale=scale),
+        "button": ScaledFont("arial", 19, bold=True, scale=scale),
     }
 
 
 def draw_text(
-    surface: pygame.Surface,
-    font: pygame.font.Font,
+    canvas: Canvas,
+    font: ScaledFont,
     text: str,
     pos: tuple[int, int] | tuple[float, float],
     color: tuple[int, int, int] = WHITE,
     *,
     center: bool = False,
 ) -> None:
-    """Draw a single line of text.
+    """Draw a single line of text: its top-left corner, or with ``center=True`` its centre, at ``pos``."""
 
-    Pygame surfaces draw text by rendering it into a tiny image first, then
-    blitting that image onto the main window. ``center=True`` changes how the
-    destination rectangle is positioned.
-    """
-
-    image = font.render(text, True, color)
-    rect = image.get_rect(center=pos) if center else image.get_rect(topleft=pos)
-    surface.blit(image, rect)
+    canvas.text(font, text, pos, color, center=center)
 
 
 def draw_wrapped(
-    surface: pygame.Surface,
-    font: pygame.font.Font,
+    canvas: Canvas,
+    font: ScaledFont,
     text: str,
     rect: pygame.Rect,
     color: tuple[int, int, int] = WHITE,
@@ -165,11 +174,11 @@ def draw_wrapped(
     for line in wrap_lines(font, text, rect.width):
         if y + font.get_height() > rect.bottom:
             break
-        draw_text(surface, font, line, (rect.x, y), color)
+        draw_text(canvas, font, line, (rect.x, y), color)
         y += font.get_height() + line_gap
 
 
-def wrap_lines(font: pygame.font.Font, text: str, width: int) -> list[str]:
+def wrap_lines(font: ScaledFont, text: str, width: int) -> list[str]:
     """Split ``text`` into word-wrapped lines no wider than ``width`` pixels.
 
     A single word wider than ``width`` still gets its own line, because there
@@ -193,7 +202,7 @@ def wrap_lines(font: pygame.font.Font, text: str, width: int) -> list[str]:
     return lines
 
 
-def ellipsize(font: pygame.font.Font, text: str, max_width: int) -> str:
+def ellipsize(font: ScaledFont, text: str, max_width: int) -> str:
     """Return ``text``, shortened with "..." if needed, so it renders within ``max_width``.
 
     Beginner note: characters have different widths ("W" is much wider than

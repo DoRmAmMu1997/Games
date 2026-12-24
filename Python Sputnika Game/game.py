@@ -1091,12 +1091,12 @@ class OrbitalOrchardGame:
         # bodies should appear inside the playfield,
         # UI should appear on top.
 
-        # Start by clearing the canvas with a fresh background draw each frame.
         # For hover effects, a mouse position outside the canvas should behave
         # like "not hovering anything", so we use an off-screen fallback.
         hover_mouse = self._current_canvas_mouse(clamp=False) or (-9999, -9999)
 
-        # Draw background first.
+        # The background covers the whole canvas, so drawing it first also wipes
+        # away the previous frame.
         self.assets.draw_background(self.canvas, self.now, self.background_drift)
 
         # Effects manager provides camera shake as a temporary offset.
@@ -1322,6 +1322,9 @@ class OrbitalOrchardGame:
         launcher = self.world.spawn_point(self.spawn_x, radius) + camera
         direction = self._launch_direction()
         font = self.assets.small_font
+        # The last two points are the ends of the aim line that
+        # `_draw_spawn_indicator` draws, 64 px behind the launcher and 166 px
+        # ahead of it.
         rect = danger_label_rect(
             font.size("Danger line"),
             launcher,
@@ -1376,7 +1379,12 @@ class OrbitalOrchardGame:
         self._aim_at(math.degrees(math.atan2(delta.x, delta.y)))
 
     def _recommended_window_size(self) -> tuple[int, int]:
-        """Choose a starting window size that fits on the current monitor."""
+        """Choose a starting window size that fits on the current monitor.
+
+        The window keeps the canvas's 1024x1280 shape and never starts larger
+        than that. If pygame cannot tell how big the monitor is, the full canvas
+        size is used.
+        """
         display_info = pygame.display.Info()
         if display_info.current_w <= 0 or display_info.current_h <= 0:
             return SCREEN_WIDTH, SCREEN_HEIGHT
@@ -1388,7 +1396,14 @@ class OrbitalOrchardGame:
         return max(1, int(SCREEN_WIDTH * scale)), max(1, int(SCREEN_HEIGHT * scale))
 
     def _update_render_rect(self, window_size: tuple[int, int]) -> None:
-        """Recompute the letterboxed area where the internal canvas should be drawn."""
+        """Recompute the letterboxed area where the internal canvas should be drawn.
+
+        Beginner note:
+        - "Letterboxing" scales the picture as large as it can go without
+          stretching it, then centres it. The smaller of the two scales is the one
+          at which both the width and the height still fit; whatever is left over
+          becomes empty bars at the sides.
+        """
         window_width, window_height = window_size
         scale = min(window_width / SCREEN_WIDTH, window_height / SCREEN_HEIGHT)
         width = max(1, int(SCREEN_WIDTH * scale))
@@ -1406,6 +1421,11 @@ class OrbitalOrchardGame:
         """Convert real window coordinates into internal canvas coordinates.
 
         This is required because the game can be letterboxed inside a resized window.
+
+        Args:
+            position: A point in window pixels, such as a mouse event's `pos`.
+            keep_inside: What to do with a point in the empty bars. False
+                returns None; True moves it to the nearest edge of the canvas.
         """
         if self.render_rect.width <= 0 or self.render_rect.height <= 0:
             return None
@@ -1421,7 +1441,11 @@ class OrbitalOrchardGame:
         return int(relative_x * SCREEN_WIDTH), int(relative_y * SCREEN_HEIGHT)
 
     def _current_canvas_mouse(self, clamp: bool = True) -> tuple[int, int] | None:
-        """Read the current mouse position in internal canvas space."""
+        """Read the current mouse position in internal canvas space.
+
+        With `clamp` a point outside the canvas moves to its nearest edge, so there
+        is always an answer. Without it, a mouse outside the canvas gives None.
+        """
         logical = self._window_to_canvas(pygame.mouse.get_pos(), keep_inside=clamp)
         if logical is not None:
             return logical

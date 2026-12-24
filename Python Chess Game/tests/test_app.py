@@ -26,17 +26,27 @@ import pygame
 
 import main
 import puzzles
+import review_screen
 from bot import StockfishSession
 from chess_rules import BLACK, KNIGHT, QUEEN, WHITE, parse_square
+from engine import MATE
 from game import ChessGame
+from review import GameRecord, Look
 from settings import (
+    BAR_BLACK,
+    BAR_WHITE,
     BOT_MAX_THINK_MS,
     BOT_MIN_DELAY_MS,
+    DARK_SQUARE,
     FINAL_BOSS_LEVEL,
+    GOLD,
     LEVEL_COUNT,
+    LEVELS,
     PUZZLE_REPLY_DELAY_MS,
+    RESIGN_CP,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
+    STOCKFISH_RESIGN_CP,
 )
 
 MATE_IN_ONE = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"  # Qg7#
@@ -65,7 +75,8 @@ class AppTestCase(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.save_dir = Path(folder.name) / "Chess"
         for name, value in (("SAVE_DIR", self.save_dir), ("SAVEGAME_PATH", self.save_dir / "savegame.json"),
-                            ("STATS_PATH", self.save_dir / "stats.json")):
+                            ("STATS_PATH", self.save_dir / "stats.json"),
+                            ("HISTORY_PATH", self.save_dir / "history.json")):
             patcher = mock.patch.object(main, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -141,7 +152,7 @@ class MenuAndSetupTests(AppTestCase):
 
         app = self.make_app()
         self.assertEqual([button.key for button in app.buttons()],
-                         ["play", "resume", "learn", "puzzles", "toggle_sound", "quit"])
+                         ["play", "resume", "learn", "puzzles", "history", "toggle_sound", "toggle_fullscreen", "quit"])
         self.assertFalse(self.button(app, "resume").enabled)
         self.press_button(app, "quit")
         self.assertFalse(app.running)
@@ -170,12 +181,16 @@ class MenuAndSetupTests(AppTestCase):
         self.press_button(app, "play")
         self.press_button(app, "colour_random")
         app.setup_level = 1
+        # At Level 1 there is nothing below, so the left arrow is grey.
         self.assertFalse(self.button(app, "level_prev").enabled)
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
         self.press_button(app, "level_next")
         self.assertEqual(app.setup_level, 3)
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0))
         self.assertEqual(app.setup_level, 2)
+        # Two steps down from Level 2: the second one must stop at Level 1. The
+        # button is grey by then and would refuse a real click, so its action
+        # is called directly.
         app._on_button("level_prev")
         app._on_button("level_prev")
         self.assertEqual(app.setup_level, 1)
@@ -276,6 +291,7 @@ class MoveInputTests(AppTestCase):
     def test_promotion_picker_by_click_key_and_escape(self) -> None:
         """A pawn reaching the last rank opens the picker; a click, a key or Esc resolves it."""
 
+        # By mouse: a click on the knight tile promotes to a knight.
         app = self.make_app()
         game = self.start(app, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app, "b7")
@@ -286,6 +302,8 @@ class MoveInputTests(AppTestCase):
         knight_tile = dict(main._promotion_rects(app.view))[KNIGHT]
         self.click(app, knight_tile.center)
         self.assertEqual(game.sans[-1], "b8=N")
+        # By keyboard: Esc closes the picker without moving, and Q picks the
+        # queen.
         app2 = self.make_app()
         game2 = self.start(app2, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app2, "b7")
@@ -296,6 +314,8 @@ class MoveInputTests(AppTestCase):
         self.click_square(app2, "b8")
         app2._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q, mod=0))
         self.assertEqual(game2.sans[-1], "b8=Q+")
+        # By clicking away: the picker closes, and a stray promotion does
+        # nothing.
         app3 = self.make_app()
         self.start(app3, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app3, "b7")
@@ -381,6 +401,197 @@ class TakebackAndResignTests(AppTestCase):
         stats = json.loads((self.save_dir / "stats.json").read_text(encoding="utf-8"))
         self.assertEqual(stats["results"]["1"]["losses"], 1)
         self.assertFalse((self.save_dir / "savegame.json").exists())
+
+
+class BotResignsTests(AppTestCase):
+    """A bot that knows it is lost stops the game instead of playing on to mate."""
+
+    def test_a_hopeless_bot_resigns(self) -> None:
+        """King against queen and rook: within a few moves the bot gives up and the human has won."""
+
+        app = self.make_app()
+        game = self.start(app, fen="7k/8/8/8/8/8/PPP5/KQR5 w - - 0 1")
+        # Quiet pawn moves are enough: they give the bot time to see a hopeless
+        # score several turns in a row, which is what makes it resign.
+        for san in ("a3", "b3", "c3", "a4", "b4", "c4"):
+            if game.outcome is not None:
+                break
+            app._play_move(game.position.parse_san(san))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+            app._update(main.MOVE_ANIM_MS)
+        assert game.outcome is not None
+        self.assertEqual((game.outcome.reason, game.result_for_human()), ("resignation", "win"))
+        self.assertLessEqual(len(game.sans), 8)
+        self.assertEqual(app.screen, "over")
+        self.assertEqual(app._status_text(), "You win - Level 1 resigned.")
+        self.assertEqual(app.stats["results"]["1"]["wins"], 1)
+        app._draw()
+
+    def test_a_level_10_resignation_wakes_the_final_boss(self) -> None:
+        """A resignation is a full win, so a clean one at Level 10 unlocks Level 11."""
+
+        app = self.make_app()
+        self.start(app, level=10, colour=BLACK)
+        # The bot thinks with Level 1's settings here, only to keep the test
+        # fast; the game itself is still a Level 10 game.
+        with mock.patch.object(main, "level_settings", return_value=LEVELS[0]), \
+                mock.patch.object(main, "should_resign", return_value=True):
+            app._update(1)
+            app._update(BOT_MIN_DELAY_MS)
+        self.assertTrue(app.stats["final_boss_unlocked"])
+
+    def test_stockfish_is_trusted_sooner_than_our_engine(self) -> None:
+        """The limit follows whichever engine really plays the level, not the level's number."""
+
+        app = self.make_app()
+        self.assertEqual(app._resign_limit(1), RESIGN_CP)
+        self.assertEqual(app._resign_limit(6), RESIGN_CP)  # no Stockfish here, so our engine plays Level 6
+        app.stockfish = mock.Mock(broken=False)
+        self.assertEqual(app._resign_limit(1), RESIGN_CP)
+        self.assertEqual(app._resign_limit(6), STOCKFISH_RESIGN_CP)
+        app.stockfish.broken = True
+        self.assertEqual(app._resign_limit(6), RESIGN_CP)
+
+    def test_bots_playing_each_other_never_resign(self) -> None:
+        """With no human to spare, the autotest's game runs its course."""
+
+        app = self.make_app()
+        app.start_game(ChessGame(human_colour=None, level=1))
+        with mock.patch.object(main, "should_resign", return_value=True):
+            app._update(1)
+            app._update(BOT_MIN_DELAY_MS)
+        assert app.game is not None
+        self.assertIsNone(app.game.outcome)
+
+    def test_the_result_replaces_an_old_message(self) -> None:
+        """A leftover note such as "Move taken back." does not hide how the game ended."""
+
+        app = self.make_app()
+        self.start(app)
+        app.message = "Move taken back."
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        self.assertEqual(app._status_text(), "You lost - by resignation.")
+
+    def test_your_own_resignation_reads_as_before(self) -> None:
+        """Losing by resigning does not claim that the bot resigned."""
+
+        app = self.make_app()
+        self.start(app)
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        self.assertEqual(app._status_text(), "You lost - by resignation.")
+
+
+class DrawOfferTests(AppTestCase):
+    """Offer Draw, the bot's answer, and the bot's own offers."""
+
+    # Level and late: one pawn each, nothing to win.
+    LEVEL = "4k3/4p3/8/8/8/8/4P3/4K3 w - - 0 45"
+
+    def offer(self, app: main.ChessApp) -> None:
+        """Press Offer Draw and wait for the answer."""
+
+        self.press_button(app, "offer_draw")
+        app._update(BOT_MIN_DELAY_MS)
+
+    def test_a_fair_offer_is_accepted(self) -> None:
+        """In a level endgame the bot shakes hands, and the draw is recorded."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        self.assertIn("considering", app._status_text())
+        self.assertIsNone(game.outcome)  # it takes a moment to think, however quick the engine
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
+        self.assertEqual(app.stats["results"]["1"]["draws"], 1)
+        app._draw()
+
+    def test_a_winning_bot_declines_and_play_goes_on(self) -> None:
+        """A queen up, the bot wants more; the button then rests, and the game is where it was."""
+
+        app = self.make_app()
+        game = self.start(app, fen="q3k3/8/8/8/8/8/4P3/4K3 w - - 0 45")
+        self.offer(app)
+        self.assertIsNone(game.outcome)
+        self.assertEqual(app._status_text(), "Level 1 declines the draw.")
+        self.assertFalse(self.button(app, "offer_draw").enabled)
+        self.click_square(app, "e2")
+        self.click_square(app, "e4")
+        self.assertEqual(game.sans, ["e4"])
+
+    def test_moving_before_the_answer_withdraws_the_offer(self) -> None:
+        """The human may lose patience; the late answer is then ignored."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        self.click_square(app, "e2")
+        self.click_square(app, "e4")
+        self.assertIsNone(game.draw_offer)
+        self.let_bot_move(app)
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertIsNone(game.outcome)
+
+    def test_leaving_or_taking_back_forgets_the_question(self) -> None:
+        """Nothing answers an offer from a game that is no longer on screen."""
+
+        app = self.make_app()
+        self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        app._on_button("menu")
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertEqual(app.screen, "menu")
+        self.assertIsNone(app.judge)
+
+    def test_the_bot_offers_and_the_human_accepts(self) -> None:
+        """The offer comes with the bot's move; the button turns into Accept."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        # Real offers need a long run of level scores, so the rule is made to
+        # say yes at once.
+        with mock.patch.object(main, "should_offer_draw", return_value=True):
+            app._play_move(game.position.parse_san("e4"))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+        self.assertEqual(game.draw_offer, BLACK)
+        self.assertEqual(app._status_text(), "Level 1 offers a draw. Accept, or play on.")
+        accept = self.button(app, "accept_draw")
+        self.assertEqual(accept.text, "Accept")
+        app._draw()
+        # A point just inside the button's corner is clear of its label, so the
+        # pixel there shows the button's own colour.
+        corner = app.window._point((accept.rect.x + 12, accept.rect.y + 12))
+        self.assertEqual(app.window.surface.get_at(corner)[:3], GOLD)
+        self.press_button(app, "accept_draw")
+        self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
+
+    def test_playing_on_declines_the_bots_offer(self) -> None:
+        """No dialog to dismiss: just move."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        with mock.patch.object(main, "should_offer_draw", return_value=True):
+            app._play_move(game.position.parse_san("e4"))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+        app._update(main.MOVE_ANIM_MS)
+        app._play_move(game.legal_moves()[0])
+        self.assertIsNone(game.draw_offer)
+        self.assertIsNone(game.outcome)
+
+    def test_a_failing_judge_declines(self) -> None:
+        """If the bot cannot form an opinion it says no, and the reason is logged."""
+
+        app = self.make_app()
+        self.start(app, fen=self.LEVEL)
+        with mock.patch("engine.search", side_effect=RuntimeError("no idea")):
+            self.offer(app)
+        self.assertEqual(app._status_text(), "Level 1 declines the draw.")
+        self.assertIn("no idea", (self.save_dir / "error.log").read_text(encoding="utf-8"))
 
 
 class ResultTests(AppTestCase):
@@ -573,12 +784,15 @@ class LearnTests(AppTestCase):
         self.assertEqual((app.screen, app.page_index), ("lesson", 0))
         self.assertFalse(self.button(app, "page_prev").enabled)
         app._draw()
+        # This lesson has two pages, so the second one is the last and its Next
+        # button says Done.
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
         self.assertEqual(app.page_index, 1)
         self.assertEqual(self.button(app, "page_next").text, "Done")
         app._draw()
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0))
         self.assertEqual(app.page_index, 0)
+        # Forward once more, then Done.
         self.press_button(app, "page_next")
         self.press_button(app, "page_next")
         self.assertEqual(app.screen, "learn")
@@ -598,6 +812,8 @@ class LearnTests(AppTestCase):
         self.assertEqual(app.screen, "menu")
 
 
+# Two small puzzles with known answers: name, title, position, solution (the
+# solver's moves and the replies in turn, in UCI text) and difficulty.
 TEST_PUZZLES = (
     puzzles.Puzzle("test-ladder", "Mate in 2", "6k1/8/8/8/8/8/R7/1R4K1 w - - 0 1", ("b1b7", "g8f8", "a2a8"), 2),
     puzzles.Puzzle("test-black", "Mate in 1", "r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", ("a8a1",), 1),
@@ -622,9 +838,12 @@ class PuzzleScreenTests(AppTestCase):
         self.press_button(app, "puzzles")
         self.assertEqual(app.screen, "puzzle")
         app._draw()
+        # 1. Ra7 is legal but is not the solution.
         self.click_square(app, "a2")
         self.click_square(app, "a7")
         self.assertIn("Not quite", app.message)
+        # 1. Rb7 is; after a short wait the game plays black's king move
+        # itself.
         self.click_square(app, "b1")
         self.click_square(app, "b7")
         self.assertIn("Good move", app.message)
@@ -634,6 +853,7 @@ class PuzzleScreenTests(AppTestCase):
         assert app.game is not None
         self.assertEqual(len(app.game.sans), 2)
         app.anim = None
+        # 2. Ra8 is mate, which solves it.
         self.click_square(app, "a2")
         self.click_square(app, "a8")
         self.assertIn("Solved", app.message)
@@ -722,6 +942,9 @@ class PersistenceTests(AppTestCase):
         (self.save_dir / "savegame.json").write_text("{broken", encoding="utf-8")
         before = self.files()
         app = self.make_app(persist=False)
+        # Everything below would normally write a file: setting a broken save
+        # aside, saving a game, the sound setting, a result, an unlock, and the
+        # error log.
         app._on_button("resume")
         self.start(app)
         self.click_square(app, "e2")
@@ -733,6 +956,7 @@ class PersistenceTests(AppTestCase):
         game = self.start(app, level=LEVEL_COUNT, fen=MATE_IN_ONE)
         app._play_move(game.position.parse_san("Qg7#"))
         self.assertTrue(app.stats["final_boss_unlocked"])
+        # A failed search is normally logged, so it is the last thing to try.
         worker = mock.Mock(done=True, move=None, error=RuntimeError("boom"))
         self.start(app, colour=BLACK)
         with mock.patch.object(main, "BotWorker", return_value=worker):
@@ -744,6 +968,8 @@ class PersistenceTests(AppTestCase):
         """Bad counters reset to 0, the boss stays locked unless truly true, sound stays on."""
 
         self.save_dir.mkdir(parents=True)
+        # `"level": true` is a trap: Python counts True as the number 1, but it
+        # is not a level anybody chose.
         (self.save_dir / "stats.json").write_text(json.dumps({
             "results": {"1": {"wins": "lots", "losses": 2, "draws": -4}, "2": "nope"},
             "final_boss_unlocked": "yes",
@@ -756,6 +982,8 @@ class PersistenceTests(AppTestCase):
         self.assertEqual(stats["results"]["2"], {"wins": 0, "losses": 0, "draws": 0})
         self.assertFalse(stats["final_boss_unlocked"])
         self.assertEqual((stats["level"], stats["colour"], stats["sound"]), (1, "white", True))
+        # Whole files that make no sense: the wrong kind of JSON, no JSON at
+        # all, and lists nested so deep that the JSON reader gives up.
         for text in ("[1, 2]", "not json", "[" * 5000):
             (self.save_dir / "stats.json").write_text(text, encoding="utf-8")
             with self.subTest(text=text[:10]):
@@ -801,9 +1029,12 @@ class DrawingAndWindowTests(AppTestCase):
         self.start(app, colour=BLACK)
         self.let_bot_move(app)
         app._draw()
+        # A king in check gets a red glow.
         checked = self.start(app, colour=BLACK, fen="4k3/8/8/8/8/8/8/4R1K1 b - - 0 1")
         self.assertTrue(checked.position.in_check())
         app._draw()
+        # A move played without the window has no animation; one played through
+        # it is drawn part-way across the board.
         opened = self.start(app)
         opened.play(opened.position.parse_san("e4"))
         app._draw()
@@ -811,7 +1042,6 @@ class DrawingAndWindowTests(AppTestCase):
         app._draw()
         app._update(1)
         app._draw()
-        app._present()
 
     def test_window_fits_and_points_map_both_ways(self) -> None:
         """The window shrinks to a small desktop, and clicks map back to the canvas."""
@@ -821,6 +1051,8 @@ class DrawingAndWindowTests(AppTestCase):
         self.assertLessEqual(height, 768 - 40)
         point = main._logical_to_window_point((640, 450), (width, height))
         back = main._window_to_logical_point(point, (width, height))
+        # Going to window pixels and back rounds twice, so the point may land a
+        # pixel or two away.
         self.assertLessEqual(abs(back[0] - 640) + abs(back[1] - 450), 4)
         self.assertEqual(main._window_to_logical_point((-5, 99999), (width, height)), (0, SCREEN_HEIGHT - 1))
         self.assertEqual(main._window_chrome_size(), (0, 0))
@@ -851,6 +1083,498 @@ class DrawingAndWindowTests(AppTestCase):
         """Game over has its own jingle, so it is not mapped to an effect."""
 
         self.assertEqual(main.event_sounds(["capture", "check", "game_over"]), ["capture", "check"])
+
+
+class ReviewGamesTests(AppTestCase):
+    """Finished games are remembered, listed and replayed."""
+
+    def setUp(self) -> None:
+        """Keep the analysis short in these tests."""
+
+        super().setUp()
+        patcher = mock.patch("review.REVIEW_NODES", 1500)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def finish_a_game(self, app: main.ChessApp, colour: int = WHITE, level: int = 1) -> ChessGame:
+        """Play 1. e4 e5 2. Nf3 and give up."""
+
+        game = self.start(app, colour=colour, level=level)
+        for san in ("e4", "e5", "Nf3"):
+            app._play_move(game.position.parse_san(san))
+        app.anim = None
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        return game
+
+    def key(self, app: main.ChessApp, key: int) -> None:
+        """Press a key."""
+
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0))
+
+    def test_nothing_to_review_yet(self) -> None:
+        """A fresh install shows an empty list with a hint, not an error."""
+
+        app = self.make_app()
+        self.press_button(app, "history")
+        self.assertEqual([button.key for button in app.buttons()], ["back"])
+        app._draw()
+        self.press_button(app, "back")
+        self.assertEqual(app.screen, "menu")
+
+    def test_the_last_five_games_are_kept_newest_first(self) -> None:
+        """Six finished games leave five in history.json, and a new session still lists them."""
+
+        app = self.make_app()
+        for level in range(1, 7):
+            self.finish_a_game(app, level=level)
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual([r.game.level for r in again.review_screen.records], [6, 5, 4, 3, 2])
+        self.assertEqual(len(json.loads((self.save_dir / "history.json").read_text(encoding="utf-8"))["games"]), 5)
+        again._draw()
+
+    def test_replaying_with_buttons_and_keys(self) -> None:
+        """Forward, back, start and end move through the game; the board follows."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")  # on the result plaque: straight to this game
+        review = app.review_screen.review
+        assert review is not None
+        self.assertEqual((app.screen, review.ply), ("review", 0))
+        app._draw()
+        for key, ply in (("review_next", 1), ("review_end", 3), ("review_back", 2), ("review_start", 0)):
+            self.press_button(app, key)
+            with self.subTest(button=key):
+                self.assertEqual(review.ply, ply)
+            app._draw()
+        for code, ply in ((pygame.K_RIGHT, 1), (pygame.K_END, 3), (pygame.K_LEFT, 2), (pygame.K_HOME, 0)):
+            self.key(app, code)
+            with self.subTest(key=code):
+                self.assertEqual(review.ply, ply)
+
+    def test_clicking_a_move_jumps_to_it(self) -> None:
+        """Every move in the list is a link to the position after it."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        review = app.review_screen.review
+        assert review is not None
+        for ply, rect in app.review_screen.move_rects():
+            self.click(app, rect.center)
+            with self.subTest(ply=ply):
+                self.assertEqual(review.ply, ply)
+        self.assertEqual(ply, 3)
+
+    def test_a_black_players_game_is_shown_from_blacks_side(self) -> None:
+        """The board is the way up it was played; F and the button turn it."""
+
+        app = self.make_app()
+        self.finish_a_game(app, colour=BLACK)
+        self.press_button(app, "review")
+        self.assertTrue(app.review_screen.view.flipped)
+        self.key(app, pygame.K_f)
+        self.assertFalse(app.review_screen.view.flipped)
+        self.press_button(app, "review_flip")
+        self.assertTrue(app.review_screen.view.flipped)
+
+    def analyse(self, app: main.ChessApp) -> None:
+        """Let the analysis of the open game finish (it runs inside the frame in tests)."""
+
+        app._update(1)
+        app._update(1)
+
+    def test_the_open_game_is_analysed_once_and_kept(self) -> None:
+        """Opening a review analyses it; the result is saved, so the next session shows it at once."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        self.analyse(app)
+        record = app.review_screen.records[0]
+        # Three moves make four positions, the start included, and each is
+        # looked at once.
+        self.assertEqual(len(record.looks), 4)
+        app._draw()
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual(again.review_screen.records[0].looks, record.looks)
+        with mock.patch("engine.search", side_effect=AssertionError("analysed twice")):
+            self.press_button(again, "record_0")
+            self.analyse(again)
+
+    def test_mistakes_are_marked_and_linked(self) -> None:
+        """Next Mistake walks through the player's own slips and explains each."""
+
+        app = self.make_app()
+        game = self.start(app, colour=BLACK)
+        # Scholar's Mate: black's third move, 3...Nf6, allows 4. Qxf7#. It is
+        # the sixth half-move of the game, hence step 6 below.
+        for san in ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]:
+            app._play_move(game.position.parse_san(san))
+        self.assertEqual(app.screen, "over")
+        self.press_button(app, "review")
+        self.assertFalse(self.button(app, "review_slip").enabled)  # nothing known yet
+        self.analyse(app)
+        review = app.review_screen.review
+        assert review is not None
+        self.press_button(app, "review_slip")
+        self.assertEqual(review.ply, 6)
+        self.assertRegex(app.review_screen.comment(), r"Nf6 was a blunder\. Better: \S+")
+        app._draw()
+        self.assertFalse(self.button(app, "review_slip").enabled)
+
+    def test_leaving_stops_the_analysis_and_keeps_its_progress(self) -> None:
+        """No engine keeps running behind the menu, and nothing is worked out twice."""
+
+        for leave in ("history", "menu", "quit"):
+            app = self.make_app()
+            self.finish_a_game(app)
+            self.press_button(app, "review")
+            worker = mock.Mock(looks=[Look(20, "e2e4")], done=False, error=None)
+            app.review_screen.worker = worker
+            if leave == "quit":
+                app.run(max_frames=1)
+            else:
+                app._update(1)
+                app._on_button(leave)
+            with self.subTest(leave=leave):
+                worker.stop.assert_called_once()
+                self.assertIsNone(app.review_screen.worker)
+                saved = json.loads((self.save_dir / "history.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["games"][0]["looks"], [[20, "e2e4"]])
+
+    def test_a_failed_analysis_is_logged_and_the_replay_still_works(self) -> None:
+        """An engine error costs the marks, not the game."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        with mock.patch("engine.search", side_effect=RuntimeError("no idea")):
+            self.press_button(app, "review")
+            self.analyse(app)
+        self.assertIn("no idea", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        self.press_button(app, "review_next")
+        app._draw()
+
+    def test_escape_goes_back_one_screen_at_a_time(self) -> None:
+        """Review, then the list, then the menu."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        app._on_button("menu")
+        self.press_button(app, "history")
+        self.press_button(app, "record_0")
+        self.assertEqual(app.screen, "review")
+        for screen in ("history", "menu"):
+            self.key(app, pygame.K_ESCAPE)
+            self.assertEqual(app.screen, screen)
+
+    def test_a_non_persisting_app_remembers_nothing_on_disk(self) -> None:
+        """Its games can be reviewed until it closes, but no file appears."""
+
+        app = self.make_app(persist=False)
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        self.assertEqual(app.screen, "review")
+        self.assertEqual(self.files(), {})
+
+    def test_bot_only_games_and_puzzles_are_not_remembered(self) -> None:
+        """Only games the player played are worth studying."""
+
+        app = self.make_app()
+        app.start_game(ChessGame(human_colour=None, level=1, start_fen=MATE_IN_ONE))
+        app._play_move(app.game.position.parse_san("Qg7#") if app.game else 0)
+        self.assertEqual(app.screen, "over")
+        self.assertNotIn("review", [button.key for button in app.buttons()])
+        self.assertNotIn("history.json", self.files())
+
+    def test_a_damaged_history_costs_only_the_damaged_games(self) -> None:
+        """The rest load, and each problem is logged once."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.finish_a_game(app)
+        path = self.save_dir / "history.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        # Give the first of the two games an impossible move.
+        data["games"][0]["game"]["moves"] = ["e2e5"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        app = self.make_app()
+        self.press_button(app, "history")
+        self.assertEqual(len(app.review_screen.records), 1)
+        self.assertIn("e2e5", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        # Files that cannot be read at all: cut-off JSON, bytes that are not
+        # text, and lists nested far too deep.
+        for junk in (b"{", b"\xff\xfe", b"[" * 100_000):
+            path.write_bytes(junk)
+            with self.subTest(junk=junk[:3]):
+                app = self.make_app()
+                self.press_button(app, "history")
+                self.assertEqual(app.review_screen.records, [])
+
+    def test_games_finished_while_the_history_was_locked_join_it_later(self) -> None:
+        """Once the file can be read again, the games kept in memory go in front of the saved ones."""
+
+        self.finish_a_game(self.make_app(), level=3)
+        app = self.make_app()
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+            self.finish_a_game(app, level=7)
+            self.finish_a_game(app, level=8)
+        app._on_button("menu")
+        self.press_button(app, "history")
+        self.assertEqual([r.game.level for r in app.review_screen.records], [8, 7, 3])
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual([r.game.level for r in again.review_screen.records], [8, 7, 3])
+
+    def test_a_finished_save_offers_no_review(self) -> None:
+        """A save that was already over was never remembered here, so there is nothing to open."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        over = ChessGame(human_colour=WHITE, level=3)
+        for san in ("f3", "e5", "g4", "Qh4#"):
+            over.play(over.position.parse_san(san))
+        # First in a fresh app that has not looked at its history yet, then in
+        # one that remembers a different game, which must not be opened instead.
+        for history in ("empty", "holding another game"):
+            if history == "empty":
+                app = self.make_app()
+            else:
+                self.finish_a_game(app)
+            (self.save_dir / "savegame.json").write_text(json.dumps(over.to_dict()), encoding="utf-8")
+            app._on_button("menu")
+            self.press_button(app, "resume")
+            with self.subTest(history=history):
+                self.assertEqual(app.screen, "over")
+                self.assertNotIn("review", [button.key for button in app.buttons()])
+
+    def test_a_history_that_cannot_be_read_is_not_overwritten(self) -> None:
+        """If the file is locked for a moment, finishing a game must not wipe the older ones."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        app = self.make_app()
+        before = (self.save_dir / "history.json").read_bytes()
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+            self.finish_a_game(app)
+        self.assertEqual((self.save_dir / "history.json").read_bytes(), before)
+
+
+class EvaluationBarTests(AppTestCase):
+    """The bar beside the board shows who is winning."""
+
+    def test_the_split_follows_the_score_and_the_side_of_the_board(self) -> None:
+        """White's share grows with white's chances, from white's end of the board."""
+
+        app = self.make_app(persist=False)
+        game = ChessGame(human_colour=WHITE, level=1)
+        game.resign()
+        # A score of 300 centipawns: white is three pawns better, so white's
+        # share reaches past the middle of the bar.
+        app.review_screen.records = [GameRecord(game, "2026-12-24", [Look(300, "e2e4")])]
+        app._on_button("record_0")
+        bar = review_screen.BAR
+        # A few pixels in from each end, past the bar's rounded corners.
+        top, bottom = bar.top + 9, bar.bottom - 9
+        for flipped, white_end, black_end in ((False, bottom, top), (True, top, bottom)):
+            app.review_screen.view.flipped = flipped
+            app._draw()
+            with self.subTest(flipped=flipped):
+                for y, colour in ((white_end, BAR_WHITE), (bar.centery, BAR_WHITE), (black_end, BAR_BLACK)):
+                    self.assertEqual(app.window.surface.get_at(app.window._point((bar.centerx, y)))[:3], colour)
+
+    def test_scores_read_like_sentences(self) -> None:
+        """Nobody should need to know what a centipawn is."""
+
+        self.assertEqual(review_screen.score_text(0), "Level")
+        self.assertEqual(review_screen.score_text(320), "White +3.2")
+        self.assertEqual(review_screen.score_text(-75), "Black +0.8")
+        # Mate scores count half-moves: five half-moves are three moves by the
+        # winner, with two replies between them.
+        self.assertEqual(review_screen.score_text(MATE - 5), "White mates in 3")
+        self.assertEqual(review_screen.score_text(-MATE + 2), "Black mates in 1")
+        self.assertEqual(review_screen.score_text(-MATE), "Black has won")
+
+
+class FullscreenTests(AppTestCase):
+    """F11, Alt+Enter and the menu button switch between the window and the whole screen."""
+
+    SCREEN = (1920, 1080)
+
+    def setUp(self) -> None:
+        """Pretend the monitor is 1920x1080 (the dummy video driver has no real screen)."""
+
+        super().setUp()
+        real_set_mode = pygame.display.set_mode
+        self.modes: list[tuple[tuple[int, int], int]] = []
+
+        def set_mode(size: tuple[int, int] = (0, 0), flags: int = 0) -> pygame.Surface:
+            """Record the request; a (0, 0) fullscreen request opens the whole pretend monitor."""
+
+            self.modes.append((size, flags))
+            return real_set_mode(self.SCREEN if flags & pygame.FULLSCREEN else size)
+
+        patcher = mock.patch.object(pygame.display, "set_mode", set_mode)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def key(self, app: main.ChessApp, key: int, mod: int = 0) -> None:
+        """Press a key."""
+
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod))
+
+    def test_every_way_in_and_out(self) -> None:
+        """F11, Alt+Enter and the menu button each toggle, and the label follows."""
+
+        app = self.make_app()
+        self.assertFalse(app.fullscreen)
+        self.assertEqual(self.button(app, "toggle_fullscreen").text, "Fullscreen: Off")
+        self.key(app, pygame.K_F11)
+        self.assertTrue(app.fullscreen)
+        self.assertEqual(self.modes[-1], ((0, 0), pygame.FULLSCREEN))
+        self.assertEqual(self.button(app, "toggle_fullscreen").text, "Fullscreen: On")
+        self.key(app, pygame.K_RETURN, pygame.KMOD_ALT)
+        self.assertFalse(app.fullscreen)
+        self.assertEqual(self.modes[-1][1], 0)
+        self.press_button(app, "toggle_fullscreen")
+        self.assertTrue(app.fullscreen)
+
+    def test_alt_enter_on_the_setup_screen_does_not_start_a_game(self) -> None:
+        """Enter alone starts the game there; with Alt it only switches the display."""
+
+        app = self.make_app()
+        app._on_button("play")
+        self.key(app, pygame.K_RETURN, pygame.KMOD_ALT)
+        self.assertEqual((app.screen, app.fullscreen), ("setup", True))
+
+    def test_the_page_is_centred_and_as_large_as_fits(self) -> None:
+        """On 1920x1080 the 1280x900 page becomes 1536x1080, with equal space left and right."""
+
+        app = self.make_app()
+        self.key(app, pygame.K_F11)
+        # 1080 / 900 = 1.2, so the page is 1280 x 1.2 = 1536 wide. That leaves
+        # 1920 - 1536 = 384 pixels, half on each side.
+        self.assertEqual(app.viewport, pygame.Rect(192, 0, 1536, 1080))
+        # In a tall window the width is the limit, and the space goes above and
+        # below.
+        self.assertEqual(main._page_rect((1280, 1600)), pygame.Rect(0, 350, 1280, 900))
+        app._draw()
+        surface = app.window.surface
+        self.assertEqual(surface.get_at((2, 2))[:3], main.BACKGROUND)  # the side is background, not black
+
+    def test_the_kept_background_follows_the_display(self) -> None:
+        """The empty board is drawn once and kept; after a switch it is redrawn at the new size."""
+
+        app = self.make_app()
+        app._draw()
+        kept = app.backdrop
+        app._draw()
+        self.assertIs(app.backdrop, kept)
+        self.key(app, pygame.K_F11)
+        app._draw()
+        assert app.backdrop is not None
+        self.assertEqual(app.backdrop.get_size(), self.SCREEN)
+        d4 = app.view.square_rect(parse_square("d4")).center  # an empty dark square
+        # From page to screen: times 1.2, then 192 pixels to the right (see the
+        # test above).
+        real = (192 + round(d4[0] * 1.2), round(d4[1] * 1.2))
+        self.assertEqual(app.window.surface.get_at(real)[:3], DARK_SQUARE)
+
+    def test_clicks_land_on_the_right_square_in_fullscreen(self) -> None:
+        """A real-pixel click on e2 picks up the e2 pawn."""
+
+        app = self.make_app()
+        self.start(app)
+        self.key(app, pygame.K_F11)
+        page_x, page_y = self.centre(app, "e2")
+        real = (192 + round(page_x * 1.2), round(page_y * 1.2))
+        app._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=real))
+        self.assertEqual(app.selected, parse_square("e2"))
+
+    def test_the_choice_is_remembered(self) -> None:
+        """Quitting in fullscreen starts the next session in fullscreen."""
+
+        app = self.make_app()
+        self.key(app, pygame.K_F11)
+        self.assertTrue(self.make_app().fullscreen)
+        self.key(app, pygame.K_F11)
+        self.assertFalse(self.make_app().fullscreen)
+
+    def test_a_non_persisting_app_starts_in_a_window_and_never_writes(self) -> None:
+        """The autotest ignores a saved fullscreen choice, and toggling there is not saved."""
+
+        self.key(self.make_app(), pygame.K_F11)
+        before = self.files()
+        app = self.make_app(persist=False)
+        self.assertFalse(app.fullscreen)
+        self.key(app, pygame.K_F11)
+        self.key(app, pygame.K_F11)
+        self.assertEqual(self.files(), before)
+
+    def test_a_refused_fullscreen_stays_in_the_window(self) -> None:
+        """If the display cannot switch, the game carries on in its window and logs why."""
+
+        app = self.make_app()
+        # Keep the working version, so that opening a plain window still
+        # succeeds.
+        works = pygame.display.set_mode
+
+        def refuse(size: tuple[int, int] = (0, 0), flags: int = 0) -> pygame.Surface:
+            """Fail for fullscreen only."""
+
+            if flags & pygame.FULLSCREEN:
+                raise pygame.error("no fullscreen here")
+            return works(size, flags)
+
+        with mock.patch.object(pygame.display, "set_mode", refuse):
+            self.key(app, pygame.K_F11)
+        self.assertFalse(app.fullscreen)
+        self.assertIn("no fullscreen here", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        app._draw()
+
+    def test_a_scaled_windows_display_gets_real_pixels(self) -> None:
+        """At 150% the window covers the same area as before but has 1.5 times the pixels."""
+
+        # The same desktop described twice: at 100%, and at 150%, where every
+        # length is half as large again in real pixels.
+        plain = main._window_size((1280, 760), (16, 40), 1.0)
+        sharp = main._window_size((1920, 1140), (24, 60), 1.5)
+        self.assertEqual(plain, main._fit_window_size((1280, 760), (16, 40)))
+        self.assertEqual(sharp, (round(plain[0] * 1.5), round(plain[1] * 1.5)))
+        self.assertEqual(main._window_size((3840, 2100), (32, 80), 2.0), (2 * SCREEN_WIDTH, 2 * SCREEN_HEIGHT))
+        self.assertEqual(main._display_scale(), 1.0)  # not Windows: nothing to correct
+
+    def test_the_display_scale_is_read_from_windows(self) -> None:
+        """144 dots per inch is 150%; a Windows too old for the call counts as 100%."""
+
+        user32 = mock.Mock()
+        user32.GetDpiForSystem.return_value = 144
+        with mock.patch.object(main.sys, "platform", "win32"):
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=user32))):
+                self.assertEqual(main._display_scale(), 1.5)
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=object()))):
+                self.assertEqual(main._display_scale(), 1.0)
+
+    def test_dpi_awareness_is_requested_before_pygame_starts(self) -> None:
+        """SDL only reads the request while starting, so it must be in place by then."""
+
+        seen: list[str | None] = []
+
+        def start_pygame() -> None:
+            """Note what SDL would read at this moment."""
+
+            seen.append(os.environ.get("SDL_WINDOWS_DPI_AWARENESS"))
+
+        with mock.patch.dict(os.environ, {"CHESS_AUTOTEST": "1"}), \
+                mock.patch.object(main.pygame, "init", start_pygame), \
+                mock.patch.object(main.audio, "init_mixer"), mock.patch.object(main.audio, "reserve_channels"), \
+                mock.patch.object(main, "ChessApp"), mock.patch.object(main.pygame, "quit"):
+            os.environ.pop("SDL_WINDOWS_DPI_AWARENESS", None)
+            main.main()
+        self.assertEqual(seen, ["system"])
 
 
 if __name__ == "__main__":

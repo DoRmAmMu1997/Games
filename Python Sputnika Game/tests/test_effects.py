@@ -64,6 +64,8 @@ class PopupReadabilityTests(unittest.TestCase):
         popup = PopupText("+3", pygame.Vector2(), pygame.Vector2(), WHITE, life=0.9)
         popup.life = 0.5
         self.assertEqual(popup_alpha(popup), 255)
+        # The fade covers the last half of the 0.9 s life, that is 0.45 s. Half
+        # of that is left here, so half the opacity.
         popup.life = 0.225
         self.assertAlmostEqual(popup_alpha(popup), 127, delta=1)
         popup.life = 0.0
@@ -103,6 +105,7 @@ class PopupStackingTests(unittest.TestCase):
 
         font = pygame.font.Font(None, 38)
         manager = EffectsManager()
+        # Three merges only a few pixels apart, as in one frame of a chain.
         for dx, dy, gain, tier in ((0, 0, 12, 3), (10, 10, 24, 4), (-6, -10, 48, 5)):
             manager.merge(pygame.Vector2(400 + dx, 800 + dy), (200, 120, 90), gain, tier)
             manager.combo(3, pygame.Vector2(400 + dx, 800 + dy))

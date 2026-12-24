@@ -270,7 +270,10 @@ class BoardRenderer:
         self._draw_tokens(target, game, fonts, pixel_overrides=token_pixels)
 
     def _draw_buildings(self, target, game) -> None:
-        """Draw houses (green) and hotels (red) on developed streets."""
+        """Draw houses (green squares) and hotels (a wider red block) on developed streets.
+
+        They stand on the coloured band, spread evenly along it.
+        """
         for position, level in game.houses.items():
             if level <= 0:
                 continue
@@ -291,9 +294,15 @@ class BoardRenderer:
                     pygame.draw.rect(target, INK, (spot[0] - 5, spot[1] - 5, 10, 10), 1)
 
     def _building_slots(self, rect, edge, count) -> list:
-        """Return evenly spaced points along a tile's coloured band."""
+        """Return `count` evenly spaced points along a tile's coloured band.
+
+        The band runs along the tile's inner edge, so on the left and right
+        sides of the board the points run downwards instead of across.
+        """
         slots = []
         for i in range(count):
+            # Spread like fence posts: one house stands at 1/2, two at 1/3 and
+            # 2/3.
             frac = (i + 1) / (count + 1)
             if edge == "bottom":
                 slots.append((rect.x + int(rect.width * frac), rect.y + _BAND // 2))

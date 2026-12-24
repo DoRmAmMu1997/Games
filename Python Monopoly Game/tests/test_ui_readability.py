@@ -42,6 +42,8 @@ class ReadabilityHelperTests(unittest.TestCase):
         game = make_game()
         game.owners[1] = 0
         game.owners[3] = 0
+        # The house stands on the other brown street, not on the one offered:
+        # that is enough to block the trade.
         game.houses[1] = 1
         offer: TradeOffer = {
             "from": 0,

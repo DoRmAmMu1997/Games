@@ -63,6 +63,7 @@ class UiWiringTests(unittest.TestCase):
             [("Human", True), ("Iris", False), ("Knox", False), ("Mira", False)],
             seed=10,
         )
+        # Both brown streets, so the human may build.
         game.owners[1] = 0
         game.owners[3] = 0
         app.start_game(game)

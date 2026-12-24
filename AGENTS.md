@@ -72,10 +72,14 @@ no `settings.py`) plus its copy of `audio.py`; it uses pygame-ce for the mixer
 only and never opens a pygame window. Chess splits its engine further:
 `chess_rules.py` (board, legal moves, FEN/SAN), `game.py` (`ChessGame`
 turns, takebacks, saves), `engine.py` (the bot's search and evaluation),
-`openings.py` (the named opening book), `bot.py` (background thinking and
-the shared Stockfish session), `stockfish.py` (the UCI adapter) and
-`calibrate.py` (seeded strength matches, a dev tool); `pieces.py` draws the
-pieces.
+`openings.py` (the named opening book), `bot.py` (background thinking, the
+resign and draw rules, the shared Stockfish session), `review.py` (finished
+games and their analysis), `stockfish.py` (the UCI adapter) and
+`calibrate.py` (seeded strength matches, a dev tool). `lessons.py` and
+`puzzles.py` hold the Learn screen's lessons and the tactic puzzles (plus
+`PuzzleRun`, which checks the player's moves). `pieces.py` draws the pieces,
+`canvas.py` maps the 1280x900 page onto the real screen, `review_screen.py`
+draws the two review screens, and `wording.py` names the levels and endings.
 
 ## 4. Architecture pattern (all five games)
 
@@ -96,7 +100,8 @@ animation state, and persistence. Keep it that way:
   direction (clockwise). `tests/test_board_geometry.py` locks continuity,
   clockwise winding, and start/yard/home alignment — change geometry only
   with those tests green and a headless PNG render inspected. The shared lap
-  is the classic 51 cells (`layout.lap_length`); saves carry `lap_version`
+  is one cell shorter than the track (`layout.lap_length`: the classic 51
+  cells for four players, 64 for five, 77 for six); saves carry `lap_version`
   (now 2), and `LudoGame.from_dict` migrates older saves.
 - Monopoly specifics: a human who cannot pay a debt enters the
   `"raise_funds"` state instead of going bankrupt at once. Debts queue
@@ -115,6 +120,23 @@ animation state, and persistence. Keep it that way:
   `calibrate.py`; re-run it after changing the engine or a level's knobs,
   and run its Stockfish matches on an otherwise idle machine (Stockfish
   thinks for a fixed time, so a busy CPU weakens it and inflates our score).
+- Chess drawing: everything goes through `canvas.Canvas`, in 1280x900 page
+  coordinates; it draws at the screen's real resolution, windowed or
+  fullscreen. Never draw on the display surface directly, and never measure
+  text with a raw `pygame.font.Font`: use `ScaledFont`, whose sizes are page
+  pixels. The background and the empty board are drawn once per window size
+  and copied each frame.
+- Chess resigning and draws: `bot.should_resign`, `accepts_draw` and
+  `should_offer_draw` are pure rules over the bot's own scores (centipawns,
+  the bot's view; None for a move it did not have to think about). Neither
+  runs when two bots play each other. The resign limits in `settings.py` were
+  measured on 280 games played on to the end; measure again before lowering
+  one.
+- Chess reviews: `history.json` holds the last five finished games. The
+  result is stored beside the moves, because moves cannot show a resignation
+  or an agreed draw. Analysis runs in `review.AnalysisWorker`, which only
+  reads the record; the window copies its results in, and must close it
+  whenever the review is left.
 - Audio: every game plays procedural sound effects and a looping track
   through its `audio.py`. The Ludo, Monopoly and Chess engines push event names
   (`roll`, `capture`, `go_salary`, ...) onto an unsaved `events` queue; the
@@ -169,8 +191,9 @@ audio only). Optionally install Stockfish (`apt install stockfish`, or put a
 binary on the `PATH`) so Chess's real-engine test runs instead of skipping;
 CI installs it.
 
-From the repo root, all of these must pass — CI runs exactly this set on
-Python 3.12, 3.13 and 3.14:
+From the repo root, all of these must pass — CI runs them on Python 3.12, 3.13
+and 3.14, and adds the four autotests (§8), `pre-commit validate-config` and
+`pip-audit`:
 
 ```powershell
 # Headless env for the pygame games (PowerShell syntax)
@@ -181,7 +204,7 @@ cd "Python Ludo Game";     python -m pytest tests -q --cov=game --cov=board --co
 cd "Python Monopoly Game"; python -m pytest tests -q --cov=game --cov=ai --cov=cards --cov=board_data --cov=player --cov-fail-under=95; cd ..
 cd "Python Sputnika Game"; python -m pytest tests -q --cov=merge_logic --cov=physics --cov=rules --cov-fail-under=97; cd ..
 cd "Python Solitaire Game"; python -m pytest tests -q --cov=solitaire --cov-fail-under=88; cd ..
-cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov-fail-under=98; cd ..
+cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov=review --cov-fail-under=98; cd ..
 
 # Static gates (repo root)
 python -m compileall -q .
@@ -270,8 +293,9 @@ builds and levels 6-11 use our own engine.
 - Branch names: `claude/<topic>` or `codex/<topic>` by agent, kebab-case.
 - Commits: imperative, single-purpose subject; body explains what and why.
   Stage related work into separate commits rather than one mega-commit.
-- Never commit generated output: `build/`, `dist/`, `*.exe`, `__pycache__`,
-  save-data JSON (all already gitignored).
+- Never commit generated output: `build/`, `dist/`, `*.exe`, `__pycache__`
+  (all gitignored) or save-data JSON (saves live in `%APPDATA%`; `.gitignore`
+  only catches the two oldest file names, so look before you add).
 - PRs target `main`, one topic per PR, imperative title, body summarising
   the change plus how it was verified. All §6 gates must be green locally
   before pushing; the `Quality & Security` workflow must be green before

@@ -82,6 +82,8 @@ class UiSmokeTests(unittest.TestCase):
                     self.assertEqual(row.value_center[1], left_button.centery)
                     self.assertEqual(row.value_center[1], right_button.centery)
 
+                    # Each row must end above the next row's label. The last
+                    # has no next.
                     if offset + 1 < len(rows):
                         next_row = _setup_option_row(row_index + 1)
                         self.assertLessEqual(left_button.bottom, next_row.label_y)
@@ -143,6 +145,7 @@ class UiSmokeTests(unittest.TestCase):
             players = [("Human", True)] + [(f"AI {index}", False) for index in range(1, 4)]
             game = LudoGame(players, LudoRules(total_players=4), seed=4)
             app.start_game(game)
+            # `wraps` lets the real method run and counts the calls.
             with mock.patch.object(game, "roll_die", wraps=game.roll_die) as roll_die, \
                     mock.patch.object(main, "save_game"):
                 app._roll_for_human()
@@ -204,6 +207,8 @@ class UiSmokeTests(unittest.TestCase):
         app = LudoApp()
         try:
             setup_buttons = {button.key: button for button in app.setup_buttons()}
+            # Send each button's centre to window pixels and back, as a real
+            # click travels, and check that it still lands on the button.
             for key in ("resume", "start"):
                 with self.subTest(screen="setup", button=key):
                     window_point = _logical_to_window_point(setup_buttons[key].rect.center, display_size)

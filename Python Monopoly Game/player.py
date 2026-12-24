@@ -61,7 +61,12 @@ class Player:
 
     @classmethod
     def from_dict(cls, data: dict) -> Player:
-        """Rebuild a Player from a `to_dict()` snapshot (used when resuming)."""
+        """Rebuild a Player from a `to_dict()` snapshot (used when resuming).
+
+        Numbers are converted with `int`, so one that is not a number raises an
+        error here instead of causing trouble later in the game. A snapshot
+        without `jail_card_decks` simply gets an empty list.
+        """
         return cls(
             index=int(data["index"]),
             name=str(data["name"]),

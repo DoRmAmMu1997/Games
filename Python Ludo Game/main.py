@@ -251,6 +251,7 @@ def event_sounds(kinds: list[str], last_roll: int | None, human_to_play: bool) -
     sounds: list[tuple[str, int]] = []
     for kind in kinds:
         name = EVENT_SOUNDS.get(kind)
+        # Skip events without an effect, and the three repeats described above.
         if (
             name is None
             or (kind == "rolled_six" and "three_sixes" in kinds)
@@ -288,6 +289,8 @@ def _setup_option_row(index: int) -> SetupOptionRow:
 
     label_y = SETUP_OPTION_LABEL_START_Y + index * SETUP_OPTION_STEP
     control_y = label_y + SETUP_OPTION_CONTROL_OFFSET_Y
+    # The two buttons hug the ends of the row, and the value is centred between
+    # them.
     left_button = pygame.Rect(
         SETUP_CONTROL_X,
         control_y,
@@ -313,7 +316,7 @@ def _fit_window_size(
     available_size: tuple[int, int],
     chrome_size: tuple[int, int] = (0, 0),
 ) -> tuple[int, int]:
-    """Return the largest 16:9-ish Ludo client size that fits the desktop.
+    """Return the largest client size, in the canvas's proportions, that fits the desktop.
 
     The game keeps drawing to a fixed ``SCREEN_WIDTH`` by ``SCREEN_HEIGHT``
     canvas. This helper only decides how large the real OS window should be.
@@ -325,6 +328,8 @@ def _fit_window_size(
     chrome_width, chrome_height = chrome_size
     client_width = max(1, available_width - max(0, chrome_width))
     client_height = max(1, available_height - max(0, chrome_height))
+    # The tighter of the two directions decides, so the whole canvas fits. The
+    # 1.0 means a big desktop never enlarges the window past its natural size.
     scale = min(client_width / SCREEN_WIDTH, client_height / SCREEN_HEIGHT, 1.0)
     return (
         max(1, min(SCREEN_WIDTH, int(SCREEN_WIDTH * scale))),
@@ -712,6 +717,7 @@ class LudoApp:
         ``key`` is handled by ``_on_setup_button``.
         """
 
+        # The three option rows share one helper, so their buttons line up.
         total_row = _setup_option_row(0)
         human_row = _setup_option_row(1)
         ai_row = _setup_option_row(2)
@@ -723,6 +729,9 @@ class LudoApp:
             y = SETUP_TOGGLE_START_Y + index * SETUP_TOGGLE_STEP
             return pygame.Rect(x, y, SETUP_CONTROL_WIDTH, SETUP_TOGGLE_HEIGHT)
 
+        # Each entry is (where, label, key). The key is all that
+        # ``_on_setup_button`` gets to see, so the labels can change without
+        # breaking anything.
         return [
             ui.Button(total_row.left_button, "-", "total_players_prev"),
             ui.Button(total_row.right_button, "+", "total_players_next"),
@@ -897,6 +906,8 @@ class LudoApp:
             if event.key == pygame.K_r and self.game.awaiting == "pre_roll":
                 self._roll_for_human()
             elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4) and self.game.awaiting == "choose_move":
+                # pygame numbers the digit keys in a row, so subtracting K_1
+                # turns the keys 1 to 4 into list positions 0 to 3.
                 index = event.key - pygame.K_1
                 if 0 <= index < len(self.visible_moves):
                     self._apply_move(self.visible_moves[index])
@@ -964,6 +975,7 @@ class LudoApp:
             self.human_count = max(1, self.human_count - 1)
         elif key == "human_count_next":
             self.human_count = min(self.total_players, self.human_count + 1)
+        # ``%`` wraps around: one step back from the first profile is the last.
         elif key == "ai_profile_prev":
             self.ai_profile_index = (self.ai_profile_index - 1) % len(self.ai_profiles)
         elif key == "ai_profile_next":
@@ -1024,6 +1036,7 @@ class LudoApp:
             bonus_on_home=self.rule_home_bonus,
             three_sixes_penalty=self.rule_three_sixes,
         )
+        # One (name, is_human) pair per seat, in turn order.
         players: list[tuple[str, bool]] = []
         ai_number = 1
         for index in range(self.total_players):
@@ -1469,7 +1482,11 @@ class LudoApp:
         return cached
 
     def _draw_board_previews(self) -> None:
-        """Draw the 4P/5P/6P board thumbnails, highlighting the selection."""
+        """Draw the three board thumbnails, one per player count.
+
+        The chosen one gets a thicker gold frame and a brighter label, so changing
+        Total Players shows straight away which board it means.
+        """
 
         for count, center in zip((4, 5, 6), PREVIEW_CENTERS, strict=True):
             thumb = self._board_preview(count)

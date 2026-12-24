@@ -24,7 +24,13 @@ from chess_rules import Position, move_from
 
 @dataclass(frozen=True)
 class Puzzle:
-    """One puzzle: a start position, its solution (UCI moves), a title and a difficulty from 1 to 3."""
+    """One puzzle.
+
+    ``key`` identifies it in the saved stats, so a published key must never be
+    reused for another puzzle. ``title`` says what to look for ("Mate in 2").
+    ``fen`` is the start position, with the solver to move. ``solution`` holds
+    UCI moves (see the module docstring), and ``difficulty`` runs from 1 to 3.
+    """
 
     key: str
     title: str
@@ -47,6 +53,9 @@ class PuzzleRun:
         self.puzzle = puzzle
         self.position = Position.from_fen(puzzle.fen)
         self.solver = self.position.side
+        # ``step`` is the index of the next move in ``solution``. The
+        # opponent's replies count too, so it is even whenever the solver is to
+        # move.
         self.step = 0
         self.mistakes = 0
         self.solved = False

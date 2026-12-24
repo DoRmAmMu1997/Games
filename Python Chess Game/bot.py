@@ -20,11 +20,27 @@ from __future__ import annotations
 
 import random
 import threading
+from collections.abc import Sequence
 from dataclasses import replace
 
+import engine
 import openings
 from chess_rules import Position, move_to_uci
-from settings import FINAL_BOSS, FINAL_BOSS_LEVEL, LEVEL_COUNT, LEVELS, Level
+from engine import Thought
+from settings import (
+    DRAW_ACCEPT_BEHIND_CP,
+    DRAW_ACCEPT_LEVEL_MOVE,
+    DRAW_LEVEL_CP,
+    DRAW_OFFER_MOVE,
+    DRAW_OFFER_TURNS,
+    FINAL_BOSS,
+    FINAL_BOSS_LEVEL,
+    JUDGE_NODES,
+    LEVEL_COUNT,
+    LEVELS,
+    RESIGN_TURNS,
+    Level,
+)
 from stockfish import UciEngine, UciError
 
 
@@ -44,6 +60,41 @@ def own_engine_version(level: Level) -> Level:
     return level if level.stockfish_elo is None else replace(level, stockfish_elo=None)
 
 
+def should_resign(scores: Sequence[int | None], limit: int) -> bool:
+    """Return True when the bot has been ``limit`` centipawns behind for its last ``RESIGN_TURNS`` scored turns.
+
+    ``scores`` are the bot's own opinions of its position, oldest first. A
+    turn without a score (a book or forced move) is skipped. One bad score is
+    not enough: a weak search can be wrong once, and a player who resigns
+    because of a single misread would be giving games away.
+    """
+
+    recent = _latest(scores, RESIGN_TURNS)
+    return len(recent) == RESIGN_TURNS and all(score <= -limit for score in recent)
+
+
+def accepts_draw(score: int | None, fullmove: int) -> bool:
+    """Return True when the bot, scoring its position ``score``, takes a draw offered on move ``fullmove``."""
+
+    if score is None:
+        return False
+    return score <= -DRAW_ACCEPT_BEHIND_CP or (fullmove >= DRAW_ACCEPT_LEVEL_MOVE and score <= DRAW_LEVEL_CP)
+
+
+def should_offer_draw(scores: Sequence[int | None], fullmove: int) -> bool:
+    """Return True when nothing has been happening for a while, late in the game (``scores`` as above)."""
+
+    recent = _latest(scores, DRAW_OFFER_TURNS)
+    return (fullmove >= DRAW_OFFER_MOVE and len(recent) == DRAW_OFFER_TURNS
+            and all(abs(score) <= DRAW_LEVEL_CP for score in recent))
+
+
+def _latest(scores: Sequence[int | None], count: int) -> list[int]:
+    """Return the last ``count`` real scores (fewer if there have not been that many yet)."""
+
+    return [score for score in scores if score is not None][-count:]
+
+
 class StockfishSession:
     """One Stockfish process shared by every game, started the first time it is needed.
 
@@ -58,14 +109,24 @@ class StockfishSession:
 
         self._command = list(command)
         self._engine: UciEngine | None = None
-        self._elo: int | None = None
+        self._strength: int | None = 0  # the Elo limit last sent; None: no limit; 0: nothing sent yet
         self._lock = threading.Lock()
         self.broken = False
 
-    def best_move(self, position: Position, level: Level) -> int:
-        """Return Stockfish's move for ``position`` at ``level``'s Elo, raising UciError on any failure."""
+    def think(self, position: Position, level: Level) -> Thought:
+        """Return Stockfish's move and score for ``position`` at ``level``'s Elo, raising UciError on any failure."""
 
         assert level.stockfish_elo is not None
+        return self._ask(position, level.stockfish_elo, level.movetime_ms)
+
+    def analyse(self, position: Position, movetime_ms: int) -> Thought:
+        """Return the best move and the score at full strength (for reviews), raising UciError on any failure."""
+
+        return self._ask(position, None, movetime_ms)
+
+    def _ask(self, position: Position, elo: int | None, movetime_ms: int) -> Thought:
+        """Ask for a move with Stockfish held to ``elo``, or unlimited when it is None."""
+
         # Only one thread may talk to the engine at a time: a second question
         # sent before the first answer arrives would mix up the replies.
         with self._lock:
@@ -76,10 +137,11 @@ class StockfishSession:
                 # levels 6-11 never pay its start-up time.
                 if self._engine is None:
                     self._engine = UciEngine(self._command)
-                # Changing the strength is only needed when the level changes.
-                if self._elo != level.stockfish_elo:
-                    self._engine.configure({"UCI_LimitStrength": "true", "UCI_Elo": str(level.stockfish_elo)})
-                    self._elo = level.stockfish_elo
+                # Changing the strength is only needed when it differs from last time.
+                if self._strength != elo:
+                    self._engine.configure({"UCI_LimitStrength": "false"} if elo is None
+                                           else {"UCI_LimitStrength": "true", "UCI_Elo": str(elo)})
+                    self._strength = elo
                 # Send the game's starting position plus every move played,
                 # not just the current FEN: that way Stockfish knows the
                 # history and can see repetitions coming.
@@ -89,7 +151,8 @@ class StockfishSession:
                 moves = [move_to_uci(move) for move in position.played_moves]
                 # ``parse_uci`` turns its answer back into one of our moves,
                 # raising ValueError if the engine suggested an illegal one.
-                return position.parse_uci(self._engine.best_move(start.fen(), moves, level.movetime_ms))
+                move, score = self._engine.think(start.fen(), moves, movetime_ms)
+                return Thought(position.parse_uci(move), score)
             except (UciError, ValueError) as error:
                 # Any failure retires the engine for good; the worker then
                 # plays our own engine's move instead.
@@ -116,13 +179,18 @@ class BotWorker:
 
     ``seed`` makes the choice repeatable. ``stockfish`` is the shared session
     for levels that Stockfish plays (None when there is no Stockfish). After
-    ``done`` turns True, ``move`` holds the move. ``error`` holds an exception
+    ``done`` turns True, ``move`` holds the move and ``score`` what the bot
+    thinks of its position (see ``engine.Thought``). ``error`` holds an exception
     if something failed: thinking itself (then ``move`` is None and the
     window recovers), or Stockfish (then our engine still chose ``move``).
+
+    With ``judging`` the worker is only asked for its opinion of ``position``
+    (to answer a draw offer): it always calculates a ``score``, where a
+    playing bot might use its book or skip thinking about a forced move.
     """
 
     def __init__(self, position: Position, level: Level, seed: int, *, threaded: bool = True,
-                 stockfish: StockfishSession | None = None) -> None:
+                 stockfish: StockfishSession | None = None, judging: bool = False) -> None:
         """Prepare to think about a private copy of ``position``."""
 
         self._position = position.copy()
@@ -130,9 +198,11 @@ class BotWorker:
         self._stockfish = stockfish
         self._rng = random.Random(seed)
         self._threaded = threaded
+        self._judging = judging
         self._stop = threading.Event()
         self._finished = threading.Event()
         self.move: int | None = None
+        self.score: int | None = None
         self.error: Exception | None = None
 
     def start(self) -> None:
@@ -151,19 +221,30 @@ class BotWorker:
             # Levels 6-11 ask Stockfish first, when there is one that still works.
             if level.stockfish_elo is not None and session is not None and not session.broken:
                 try:
-                    self.move = session.best_move(self._position, level)
+                    self._keep(session.think(self._position, level))
                     return  # ``finally`` below still marks the worker as done
                 except UciError as error:
                     self.error = error  # reported to the window; our engine steps in below
+            # An opinion must be honest, so ``judge`` skips the level's noise
+            # and blunders. The level still limits how deep it looks: a weak
+            # bot misjudges a draw the way it misjudges a move.
+            if self._judging:
+                self._keep(engine.judge(self._position, level.depth, min(level.nodes, JUDGE_NODES), self._stop))
+                return
             # Everything else (and any Stockfish failure) uses our own engine:
             # a book move early on, otherwise a search.
-            self.move = openings.pick_bot_move(self._position, own_engine_version(level), self._rng, self._stop)
+            self._keep(openings.bot_thought(self._position, own_engine_version(level), self._rng, self._stop))
         # Any failure is caught: an exception escaping a thread would be lost,
         # and the window would wait for a move forever.
         except Exception as error:
             self.error = error
         finally:
             self._finished.set()
+
+    def _keep(self, thought: Thought) -> None:
+        """Store the result where the window reads it."""
+
+        self.move, self.score = thought.move, thought.score
 
     @property
     def done(self) -> bool:

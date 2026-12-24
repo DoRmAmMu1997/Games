@@ -328,6 +328,7 @@ class StackReadabilityTests(unittest.TestCase):
                 with self.subTest(total_players=count, stack=size):
                     game = make_game(count)
                     safe = game.layout.safe_indices[1]
+                    # Up to four pawns of seat 0 first, then pawns of seat 2.
                     seats = [seat for seat in (0, 2) for _ in range(4)][:size]
                     keys = []
                     for slot, seat in enumerate(seats):
@@ -340,6 +341,10 @@ class StackReadabilityTests(unittest.TestCase):
                         ink = self.label_ink(str(key[1] + 1), pins[key][0])
                         for later in order[position + 1:]:
                             (cx, cy), radius = pins[later]
+                            # The point of the number's box that is nearest to
+                            # the later pawn's centre: the centre itself, held
+                            # inside the box. If even that point is outside the
+                            # pawn's head, the whole number is.
                             nearest_x = min(max(cx, ink.left), ink.right)
                             nearest_y = min(max(cy, ink.top), ink.bottom)
                             head = radius + PIN_RING_WIDTH
@@ -639,6 +644,9 @@ class MoveHighlightTests(unittest.TestCase):
             surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
             surface.fill(theme.CREAM)
             renderer._draw_move_highlights(surface, moves, pins)
+            # Walk outwards from the pawn in eight directions and look at every
+            # pixel on the way: the ring's colour and its dark edge must both
+            # turn up.
             for angle in range(0, 360, 45):
                 with self.subTest(ring=name, angle=angle):
                     direction = pygame.math.Vector2(1, 0).rotate(angle)
@@ -964,6 +972,8 @@ class StepperSymbolTests(unittest.TestCase):
                 rect = pygame.Rect(30, 20, 46, 38)
                 ui.Button(rect, symbol, "stepper").draw(surface, self.fonts, (0, 0))
                 fill = luminance(rgb(surface.get_at((rect.x + 5, rect.y + 5))))
+                # The symbol is white on a darker button. Anything brighter
+                # than half way between the two counts as ink.
                 threshold = (fill + luminance(WHITE)) / 2
                 ink = [
                     (x, y)
@@ -971,6 +981,8 @@ class StepperSymbolTests(unittest.TestCase):
                     for y in range(rect.y + 3, rect.bottom - 3)
                     if luminance(rgb(surface.get_at((x, y)))) > threshold
                 ]
+                # The ink's box: its size shows how large the symbol is, and
+                # its middle whether it is centred.
                 xs = [x for x, _ in ink]
                 ys = [y for _, y in ink]
                 width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1

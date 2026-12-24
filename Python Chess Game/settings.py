@@ -24,6 +24,7 @@ FPS = 60
 WINDOW_FIT_PADDING = 8
 
 # The board fills the left of the canvas; the side panel sits on the right.
+# All positions are in layout pixels; canvas.py scales them to the real window.
 BOARD_ORIGIN = (64, 66)
 SQUARE_SIZE = 96
 PANEL_X = 876
@@ -38,6 +39,32 @@ PUZZLE_REPLY_DELAY_MS = 500
 # best move so far) if it is still thinking after the cap.
 BOT_MIN_DELAY_MS = 450
 BOT_MAX_THINK_MS = 12_000
+# The bot resigns when it has judged itself this many centipawns behind on
+# this many of its turns in a row. Measured by playing bot games on to the end
+# past the point where one side would have resigned:
+# - Stockfish's levels, 120 games: at 700, 0 of 109 resigned games would have
+#   been saved (at 500, 4 of 117), ending them about 8 moves sooner.
+# - our own levels, 160 games: at 1500, 0 of 54, about 10 moves sooner (at 900,
+#   7 of 106: weak players often let a won game slip).
+RESIGN_TURNS = 3
+RESIGN_CP = 1500
+STOCKFISH_RESIGN_CP = 700
+# Draw offers. "Level" means the bot scores its position within this many
+# centipawns of zero. It accepts a draw when it is behind by at least
+# DRAW_ACCEPT_BEHIND_CP, or when the game is level (or worse) from move
+# DRAW_ACCEPT_LEVEL_MOVE on: before that there is still a game to play.
+DRAW_LEVEL_CP = 25
+DRAW_ACCEPT_BEHIND_CP = 100
+DRAW_ACCEPT_LEVEL_MOVE = 30
+# It offers one itself after this many level scores in a row, from this move on.
+DRAW_OFFER_TURNS = 8
+DRAW_OFFER_MOVE = 40
+# After asking, each side plays this many moves before it may ask again.
+DRAW_REST_MOVES = 5
+BOT_DRAW_REST_MOVES = 10
+# Positions our engine examines, at most, to answer a draw offer: enough to
+# judge a position well without a long wait. (Reviews use REVIEW_NODES.)
+JUDGE_NODES = 40_000
 # CHESS_AUTOTEST=1 plays a hidden, seeded bot-against-bot game for this many
 # frames, then exits. The fixed seed makes every autotest run identical.
 AUTOTEST_FRAMES = 150
@@ -52,6 +79,18 @@ BACKGROUND_GLOW = (44, 48, 64)
 PANEL_BG = (34, 37, 48)
 PANEL_CARD = (46, 50, 64)
 PANEL_EDGE = (84, 90, 112)
+# Behind the captured pieces: light enough for the black ones, dark enough for the white ones.
+TRAY_BG = (114, 120, 142)
+# Behind the current move in a reviewed game's move list.
+# Darker than the list, so that the marks' colours stay readable on it.
+SELECTED_ROW = (20, 22, 30)
+# The colours of a mistake and a blunder (an inaccuracy is GOLD). BLUNDER is a
+# lighter DANGER, readable in the move list's small text.
+MISTAKE = (240, 150, 80)
+BLUNDER = (244, 124, 118)
+# The evaluation bar beside a reviewed game's board: white's share and black's.
+BAR_WHITE = (236, 232, 222)
+BAR_BLACK = (58, 56, 64)
 INK = (22, 22, 26)
 WHITE = (238, 240, 245)
 SOFT = (176, 182, 198)
@@ -78,8 +117,10 @@ def _user_save_dir() -> Path:
 
 
 SAVE_DIR = _user_save_dir()
-STATS_PATH = SAVE_DIR / "stats.json"          # results per level, unlocks, sound choice
+STATS_PATH = SAVE_DIR / "stats.json"          # results, unlocks, last choices, sound, fullscreen
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable in-progress game
+HISTORY_PATH = SAVE_DIR / "history.json"      # the last finished games, for review
+HISTORY_GAMES = 5
 ICON_FILE = "chess_icon.png"
 
 # ---------------------------------------------------------------------------
@@ -171,6 +212,27 @@ FINAL_BOSS = replace(FULL_STRENGTH, number=FINAL_BOSS_LEVEL, name=FINAL_BOSS_NAM
                      stockfish_elo=FINAL_BOSS_ELO, movetime_ms=FINAL_BOSS_MOVETIME_MS)
 
 # ---------------------------------------------------------------------------
+# Reviewing a finished game
+# ---------------------------------------------------------------------------
+# Stockfish's thinking time per position, at full strength: a 75-move game
+# has 151 positions, so its analysis takes about 25 seconds. Compared with
+# looks more than four times as long over 300 moves, it judged 266 the same
+# and never more than one step off.
+REVIEW_MOVETIME_MS = 150
+# Our own engine's effort per position when there is no Stockfish (about half
+# a second). It rarely calls a good move bad, but it misses subtler mistakes.
+REVIEW_NODES = 20_000
+# How a move is judged: by how much of the winning chance (0 to 1) it gave
+# away. Centipawns alone would mislead: losing a pawn matters in a level
+# game and hardly at all when a queen ahead.
+REVIEW_INACCURACY = 0.05
+REVIEW_MISTAKE = 0.10
+REVIEW_BLUNDER = 0.15
+# Turns centipawns into a winning chance: 1 / (1 + e^(-k * score)). This k is
+# the one Lichess fitted to real games: a pawn ahead wins about 59%.
+WIN_CHANCE_SLOPE = 0.00368208
+
+# ---------------------------------------------------------------------------
 # Search
 # ---------------------------------------------------------------------------
 # The search checks its node budget and stop flag every this many nodes.
@@ -196,7 +258,7 @@ ISOLATED_PAWN = (-12, -16)       # a pawn with no friendly pawn on either neighb
 # file), by how far it has advanced (rank 2 to rank 7 from its own side).
 PASSED_PAWN_MG = (0, 5, 10, 15, 25, 40, 60, 0)
 PASSED_PAWN_EG = (0, 10, 20, 35, 55, 85, 125, 0)
-BISHOP_PAIR = (30, 45)
+BISHOP_PAIR = (30, 45)           # both bishops: together they reach every square
 ROOK_OPEN_FILE = (25, 10)        # no pawns at all on the rook's file
 ROOK_SEMI_OPEN_FILE = (12, 6)    # only enemy pawns on it
 # A middlegame bonus per own pawn sheltering the king (on the king's file or
@@ -214,7 +276,7 @@ STRUCTURE_CACHE_MAX = 200_000
 DELTA_MARGIN_CP = 200
 
 # ---------------------------------------------------------------------------
-# Stockfish (the Final Boss)
+# Stockfish (levels 6-11, reviews, and calibrate.py)
 # ---------------------------------------------------------------------------
 # Seconds to wait for the engine to answer a command before giving up on it.
 # Thinking time is added on top when it is asked for a move.
@@ -265,8 +327,8 @@ LEGAL_DOT = (24, 24, 28, 80)
 LEGAL_CAPTURE_RING = (24, 24, 28, 85)
 # A legal-move dot's radius as a fraction of the square.
 LEGAL_DOT_FRACTION = 0.16
-# Lesson diagrams: arrows showing a move or a line of attack, and gold rings
-# marking the squares the text talks about.
+# Arrows show a move or a line of attack in a lesson, and the better move in a
+# review. Gold rings mark the squares a lesson talks about, and a puzzle's hint.
 ARROW_COLOUR = (60, 150, 90, 175)
 MARK_RING = (232, 190, 92, 220)
 
@@ -341,6 +403,8 @@ SFX_RECIPES: dict[str, list[Note]] = {
     # A puzzle solved: a quick, bright C major run up to a high sparkle.
     "solved": [pluck(pitch, index * 0.05, 0.25, 0.16, voice="sine")
                for index, pitch in enumerate((72, 76, 79, 84, 88))],
+    # A hand held out: a draw is offered (two warm notes, asking).
+    "draw_offer": [pluck(69, 0.0, 0.35, 0.2), pluck(74, 0.16, 0.5, 0.2)],
     # A new game begins: an open A minor chord, struck low to high.
     "start": [pluck(pitch, index * 0.08, 0.5, 0.16) for index, pitch in enumerate((57, 64, 69, 72))],
 }
@@ -451,8 +515,12 @@ def music_notes() -> list[Note]:
     for bar, (chord, melody) in enumerate(MUSIC_SCORE):
         start = bar * MUSIC_BEATS_PER_BAR * beat
         root, triad = MUSIC_CHORDS[chord]
+        # The melody: each note rings a little past its written length, so
+        # neighbouring notes overlap and the tune flows.
         for at, length, pitch in melody:
             notes.append(pluck(pitch, start + at * beat, length * beat * MUSIC_MELODY_RING, MUSIC_MELODY_VOLUME))
+        # The waltz underneath: the bass on beat 1, the chord on beats 2 and 3.
+        # Beats count from 0 here, so those are 1 and 2.
         notes.append(pluck(root, start, MUSIC_BASS_RING * beat, MUSIC_BASS_VOLUME, "triangle"))
         for beat_index in (1, 2):
             for pitch in triad:

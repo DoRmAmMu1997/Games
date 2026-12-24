@@ -50,6 +50,8 @@ class EngineRegressionTests(unittest.TestCase):
     def test_rent_transfers_cash_on_owned_unmortgaged_property(self) -> None:
         """Landing on an opponent's title moves rent from payer to owner."""
         game = make_game()
+        # From space 39 a roll of 2 passes GO and lands on space 1, so the
+        # payer also collects the salary.
         game.current_player.position = 39
         game.owners[1] = 1
         rig_rolls(game, 1, 1)
@@ -67,6 +69,8 @@ class EngineRegressionTests(unittest.TestCase):
     def test_mortgage_and_unmortgage_round_trip_uses_interest(self) -> None:
         """Lifting a mortgage costs the mortgage value plus 10% interest."""
         game = make_game()
+        # Space 5 is a railroad with a $100 mortgage, so the 10% is a whole
+        # number and no rounding is involved.
         game.owners[5] = 0
         player = game.current_player
         cash_before = player.cash
@@ -89,6 +93,7 @@ class EngineRegressionTests(unittest.TestCase):
             [("P1", True), ("P2", False), ("P3", False), ("P4", False)],
             ai_profile="sharp",
         )
+        # One title with houses, and one mortgaged title of another player.
         game.owners[1] = 0
         game.houses[1] = 2
         game.owners[5] = 1

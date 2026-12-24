@@ -1,4 +1,4 @@
-"""The Monopoly board: one canonical rules dataset plus three name themes.
+"""The Monopoly board: one canonical rules dataset plus thirteen name themes.
 
 How this file is organised
 --------------------------

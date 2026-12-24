@@ -43,6 +43,8 @@ def make_game(total_players: int) -> LudoGame:
 def cell_rect(center: tuple[float, float], size: float, cell: DisplayCell | None = None) -> pygame.Rect:
     """Return the screen rectangle covered by one board cell."""
 
+    # Radial boards draw each cell as a tilted shape; its box runs from the
+    # smallest to the largest corner in both directions.
     if cell is not None:
         xs = [point[0] for point in cell.corners]
         ys = [point[1] for point in cell.corners]
@@ -62,6 +64,8 @@ def board_rects(renderer: BoardRenderer) -> list[tuple[str, pygame.Rect]]:
             rect = pygame.Rect(0, 0, 2 * YARD_SLOT_RADIUS, 2 * YARD_SLOT_RADIUS)
             rect.center = (int(point[0]), int(point[1]))
             rects.append((f"seat {seat} yard slot {slot}", rect))
+    # The square board has no cell shapes (the list is empty), so its cells are
+    # plain squares round their centres.
     for index, point in enumerate(display.track_positions):
         cell = display.track_cells[index] if display.track_cells else None
         rects.append((f"track cell {index}", cell_rect(point, display.cell_size, cell)))
@@ -135,6 +139,8 @@ class HudLayoutTests(unittest.TestCase):
                 app._handle_click(main.PLAY_ROLL_RECT.center)
                 self.assertEqual(game.total_rolls, 1, "roll button did not roll")
 
+                # A 6 brings up one button per token; the second one enters
+                # token 2.
                 game = make_game(4)
                 app.start_game(game)
                 game.record_roll(6)
@@ -201,6 +207,7 @@ class HudTextFitTests(unittest.TestCase):
         """A log line wider than the log card is shortened with an ellipsis, not overflowed."""
 
         self.game.event_log.append("Player 1 captured AI 2 (Red), AI 3 (Green) and AI 1 (Blue) on one square.")
+        # Each entry is a drawn text and where its right edge ends up.
         drawn: list[tuple[str, int]] = []
         real_draw_text = ui.draw_text
 
@@ -234,6 +241,8 @@ class HudTextFitTests(unittest.TestCase):
         self.app.screen = "setup"
         self.app.active_field = 0
         self.app.name_fields[0] = ""
+        # W is about the widest letter there is, so the field fills up long
+        # before 40 of them.
         for _ in range(40):
             self.app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_w, unicode="W", mod=0))
 

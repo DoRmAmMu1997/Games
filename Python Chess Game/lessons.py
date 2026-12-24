@@ -21,7 +21,11 @@ TIERS = ("Beginner", "Intermediate", "Advanced")
 
 @dataclass(frozen=True)
 class Page:
-    """One screen of a lesson: its text and the diagram shown beside it."""
+    """One screen of a lesson: its text and the diagram shown beside it.
+
+    ``fen`` is the position on the board. ``highlights`` are the squares to ring,
+    and ``arrows`` the (from, to) pairs to draw, all as names such as ``"e4"``.
+    """
 
     text: str
     fen: str
@@ -31,7 +35,11 @@ class Page:
 
 @dataclass(frozen=True)
 class Lesson:
-    """A titled lesson in one of the ``TIERS``, made of one or more pages."""
+    """A titled lesson in one of the ``TIERS``, made of one or more pages.
+
+    ``key`` is never shown. It names the lesson in the saved stats, so it must
+    stay the same even if the title is reworded.
+    """
 
     key: str
     title: str

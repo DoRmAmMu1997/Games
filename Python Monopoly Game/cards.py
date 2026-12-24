@@ -96,7 +96,7 @@ class Deck:
     The deck stores a list of *indices* into its master card list (not the
     cards themselves) so the whole deck state saves to JSON as plain integers.
     A drawn card normally rotates to the bottom; a Get Out of Jail Free card
-    instead leaves the deck until its holder uses or sells it.
+    instead leaves the deck until it is used, or its holder goes bankrupt.
     """
 
     def __init__(self, deck_name: str, master: list, rng=None, order=None):
@@ -118,7 +118,11 @@ class Deck:
                 rng.shuffle(self.order)
 
     def draw(self) -> dict:
-        """Take the top card, rotating non-jail cards to the bottom."""
+        """Take the top card, rotating non-jail cards to the bottom.
+
+        A Get Out of Jail Free card stays out of the deck: the player keeps it,
+        and `return_jail_card` brings it back later.
+        """
         index = self.order.pop(0)
         card = self.master[index]
         if card["kind"] != "jail_card":

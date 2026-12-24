@@ -263,6 +263,7 @@ def scale_note(degree: int) -> int:
 
 def foundation_chime(rank: int) -> list[Note]:
     """Return the chime for a card of `rank` landing on its foundation, with a soft landing tick."""
+    # Ranks count from 1 (the Ace) and ladder steps from 0, hence the - 1.
     return [*chime(scale_note(rank - 1), 0.0, 0.35, 0.16), paper(0.0, 2400.0, 0.06, 0.02)]
 
 
@@ -966,6 +967,8 @@ class KlondikeGame:
         """Check the red-black descending order required in tableau stacks."""
         if not cards or not all(card.face_up for card in cards):
             return False
+        # Compare each card with the one lying on it: the colours must differ
+        # and the rank must drop by exactly one.
         for index in range(len(cards) - 1):
             current_card = cards[index]
             next_card = cards[index + 1]
@@ -980,7 +983,12 @@ class KlondikeGame:
         return self.can_move_to_tableau_cards(cards, self.tableau[column_index])
 
     def can_move_to_tableau_cards(self, cards: list[Card], destination: list[Card]) -> bool:
-        """Check the standard tableau rule for any destination pile."""
+        """Check the standard tableau rule for any destination pile.
+
+        Only the first (highest) card of the moving run matters: it must be one
+        rank below the destination's top card and of the other colour, or a King
+        if the column is empty. The rest of the run simply comes along.
+        """
         if not cards:
             return False
         moving_card = cards[0]
@@ -1015,7 +1023,11 @@ class KlondikeGame:
         return card.rank == destination[-1].rank + 1
 
     def move_selection_to_tableau(self, selection: Selection, column_index: int) -> bool:
-        """Move a selected stack to another tableau column if legal."""
+        """Move a selected stack to another tableau column if legal.
+
+        Returns False, and changes nothing, when the move is not allowed. Taking
+        the cards away may turn over a hidden card, which scores points.
+        """
         if selection.source_type == "tableau" and selection.pile_index == column_index:
             return False
         if not self.can_move_to_tableau(selection.cards, column_index):
@@ -1026,7 +1038,11 @@ class KlondikeGame:
         return True
 
     def move_selection_to_foundation(self, selection: Selection, foundation_index: int) -> bool:
-        """Move one selected card to a foundation pile if legal."""
+        """Move one selected card to a foundation pile if legal, scoring points.
+
+        Returns False, and changes nothing, when the move is not allowed. Only a
+        single card can go: a foundation takes one card of its suit at a time.
+        """
         if len(selection.cards) != 1:
             return False
         if selection.source_type == "foundation" and selection.pile_index == foundation_index:
@@ -1108,11 +1124,15 @@ class KlondikeGame:
         A future-waste move first replays its stock clicks the same way
         `draw_from_stock` would, then plays the top waste card.
         """
+        # Copy the cards themselves, not just the lists. Turning over a card in
+        # a copied list would otherwise turn over the real one, because both
+        # lists would hold the same Card objects.
         stock = [Card(card.suit, card.rank, card.face_up) for card in self.stock]
         waste = [Card(card.suit, card.rank, card.face_up) for card in self.waste]
         foundations = [[Card(card.suit, card.rank, card.face_up) for card in pile] for pile in self.foundations]
         tableau = [[Card(card.suit, card.rank, card.face_up) for card in column] for column in self.tableau]
 
+        # 1. Replay the stock clicks, if the move needs any.
         for _ in range(move.stock_clicks):
             if stock:
                 card = stock.pop()
@@ -1124,6 +1144,8 @@ class KlondikeGame:
                     card.face_up = False
                     stock.append(card)
 
+        # 2. Lift the moving cards. A tableau column then turns over the card
+        # that is left on top, as in a real move.
         if move.source_type in ("waste", "future_waste"):
             moving = [waste.pop()]
         elif move.source_type == "foundation":
@@ -1135,6 +1157,7 @@ class KlondikeGame:
             if column and not column[-1].face_up:
                 column[-1].face_up = True
 
+        # 3. Set them down, and freeze the result into a key.
         if move.destination_type == "foundation":
             foundations[move.destination_index].extend(moving)
         else:
@@ -1447,6 +1470,7 @@ class KlondikeGame:
                     )
 
         for column_index in range(TABLEAU_COLUMNS):
+            # A card cannot move to the column it is already in.
             if source_type == "tableau" and source_index == column_index:
                 continue
             if self.can_move_to_tableau([card], column_index):
@@ -1666,7 +1690,11 @@ class KlondikeGame:
         return len(self.tableau[move.destination_index]) == 0
 
     def is_redundant_tableau_transfer(self, move: HintMove) -> bool:
-        """Wrapper for testing whether a tableau-to-tableau move is pointless."""
+        """Test on the real board whether a tableau-to-tableau move is pointless.
+
+        Moves of any other kind are never redundant. The rule itself is in
+        `is_redundant_tableau_transfer_on_board`.
+        """
         if move.source_type != "tableau" or move.destination_type != "tableau":
             return False
         return self.is_redundant_tableau_transfer_on_board(
@@ -2177,7 +2205,7 @@ class SolitaireApp:
         self.root.bind("<Control-h>", lambda event: self.show_hint())
         self.root.bind("<Control-H>", lambda event: self.show_hint())
         # Ctrl+M switches sound off and on (the Sound button does the same).
-        # It is the mute shortcut in all four games of this repository, and,
+        # It is the mute shortcut in every game of this repository, and,
         # like the other shortcuts here, it needs Ctrl, so a stray letter key
         # never changes a setting.
         self.root.bind("<Control-m>", self.toggle_sound)
@@ -2233,6 +2261,7 @@ class SolitaireApp:
         tk.Label(top_frame, textvariable=self.time_var, **label_style).pack(side="left", padx=label_gap)
         tk.Label(top_frame, textvariable=self.stats_var, **label_style).pack(side="left")
 
+        # Four near-identical buttons, packed from left to right.
         tk.Button(
             button_frame,
             text="Undo",
@@ -2658,6 +2687,8 @@ class SolitaireApp:
                 )
                 return
 
+            # It does not fit here. Clicking the pile the card came from means
+            # "put it back", not "wrong move".
             same_foundation = (
                 current_selection.source_type == "foundation"
                 and current_selection.pile_index == foundation_index
@@ -2683,11 +2714,11 @@ class SolitaireApp:
     def handle_tableau_click(self, column_index: int, card_index: int | None) -> None:
         """Handle selection, deselection, and placement inside the tableau.
 
-        `card_index` is None when the click hit the column but no card (an
-        empty column, or the space below a column's last card). With a
-        selection held, the click first tries to place it on this column;
-        failing that, clicking the same card again deselects it, and
-        clicking another valid card switches the selection to that card.
+        `card_index` is None when the column is empty, so the click hit its
+        "K" placeholder. With a selection held, the click first tries to
+        place it on this column; failing that, clicking the same card again
+        deselects it, and clicking another valid card switches the selection
+        to that card.
         With nothing held, a click on a face-up card that leads a valid run
         selects the card and everything on top of it.
         """
@@ -2705,6 +2736,7 @@ class SolitaireApp:
                 )
                 return
 
+            # The very same card again: put it back down.
             if (
                 current_selection.source_type == "tableau"
                 and current_selection.pile_index == column_index
@@ -2715,6 +2747,8 @@ class SolitaireApp:
                 self.redraw()
                 return
 
+            # Another card that can be picked up: switch to it instead of
+            # complaining.
             new_selection = None
             if card_index is not None:
                 new_selection = self.game.selection_from_tableau(column_index, card_index)
@@ -2758,6 +2792,8 @@ class SolitaireApp:
         card is still in the stock; the status text says how many stock
         clicks it needs.
         """
+        # First the four situations in which a hint makes no sense, each with a
+        # message that says why.
         if self.animation is not None:
             self.status_var.set("Please wait for the current animation to finish.")
             return
@@ -3213,6 +3249,8 @@ class SolitaireApp:
         The felt ovals are painted first so the top band and its divider
         line are drawn over them and stay one clean, even colour.
         """
+        # The plain green felt, over the whole canvas. Shapes are given by two
+        # opposite corners: left, top, right, bottom.
         self.canvas.create_rectangle(
             0,
             0,
@@ -3221,6 +3259,8 @@ class SolitaireApp:
             fill=BACKGROUND_COLOR,
             outline="",
         )
+        # Two large ovals, one darker and one lighter, partly off the edge: a
+        # hint of light and shade on the felt.
         self.canvas.create_oval(
             -120,
             220,
@@ -3237,6 +3277,8 @@ class SolitaireApp:
             fill=TABLE_ACCENT_LIGHT,
             outline="",
         )
+        # The lighter band behind the top row of piles, and the thin line that
+        # closes it.
         self.canvas.create_rectangle(
             0,
             0,
@@ -3287,7 +3329,11 @@ class SolitaireApp:
             )
 
     def draw_stock(self) -> None:
-        """Draw either the stock pile or an empty placeholder."""
+        """Draw the stock's top card back and its card count, or an empty placeholder.
+
+        The empty placeholder says "Reset", because a click there turns the waste
+        back over into the stock.
+        """
         rect = self.stock_rect()
         if self.game.stock:
             self.draw_card(rect[0], rect[1], self.game.stock[-1], face_up=False, selected=False)
@@ -3302,7 +3348,11 @@ class SolitaireApp:
             self.draw_empty_pile(rect[0], rect[1], "Reset", font_size=EMPTY_PILE_WORD_FONT_SIZE)
 
     def draw_waste(self) -> None:
-        """Draw the top waste card or the empty waste placeholder."""
+        """Draw the top waste card and the card count, or an empty placeholder.
+
+        Only the top card is drawn, since it covers all the others. It is outlined
+        in yellow while the player has it picked up.
+        """
         rect = self.waste_rect()
         if self.game.waste:
             selected = self.selection is not None and self.selection.source_type == "waste"
@@ -3406,6 +3456,8 @@ class SolitaireApp:
         corners into gentle arcs while the straight edges stay straight.
         `**options` forwards styling such as `fill`, `outline`, and `width`.
         """
+        # x and y values in turn, clockwise from the top edge. Each line is one
+        # side and the corner at its end.
         points = [
             x1 + radius, y1, x2 - radius, y1, x2, y1,
             x2, y1 + radius, x2, y2 - radius, x2, y2,
@@ -3689,7 +3741,11 @@ class SolitaireApp:
         )
 
     def is_tableau_card_selected(self, column_index: int, card_index: int) -> bool:
-        """Highlight every card in the currently selected tableau stack."""
+        """Return True for every card in the currently selected tableau stack.
+
+        Picking up a card takes along everything on top of it, so all cards from
+        the selected one onwards are highlighted.
+        """
         if self.selection is None or self.selection.source_type != "tableau":
             return False
         if self.selection.pile_index != column_index:

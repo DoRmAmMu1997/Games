@@ -163,7 +163,12 @@ def property_value(game: MonopolyGame, player: Player, position: int,
 # Entry point
 # --------------------------------------------------------------------------
 def take_action(game: MonopolyGame) -> None:
-    """Make the acting AI player perform one engine action."""
+    """Make the acting AI player perform one engine action.
+
+    `game.awaiting` says what the engine wants, and `game.actor()` from whom
+    (during an auction or a trade that need not be the player whose turn it
+    is). The caller must only call this when that player is an AI.
+    """
     if game.phase == "game_over":
         return
     player = game.players[game.actor()]
@@ -216,7 +221,12 @@ def _do_pre_roll(game: MonopolyGame, player: Player) -> None:
 
 
 def _do_post_roll(game: MonopolyGame, player: Player) -> None:
-    """After moving: build, lift a mortgage if flush, otherwise end the turn."""
+    """After moving: do the first useful thing on the list, or end the turn.
+
+    In order: build, break a housing shortage, offer a trade (one per turn),
+    lift a mortgage. Each call does one thing, so the turn takes as many
+    calls as there is something to do.
+    """
     target = _best_build(game, player)
     if target is not None:
         _trace(game, player, f"builds into {game.board[target].group} pressure.")
@@ -224,6 +234,7 @@ def _do_post_roll(game: MonopolyGame, player: Player) -> None:
         return
     if _break_housing_shortage(game, player):
         return
+    # At most one offer per turn, so the other players are not pestered.
     if game._trades_proposed == 0:
         proposal = propose_trade(game, player)
         if proposal is not None:
@@ -358,7 +369,7 @@ def _wants_to_buy(game: MonopolyGame, player: Player, position: int) -> bool:
     # Spend down to the wire to complete a monopoly -- it is that valuable.
     if completes:
         return True
-    # Railroads and utilities are flexible and always worth grabbing if afford.
+    # Railroads and utilities are flexible: worth grabbing whenever affordable.
     if space.kind in ("railroad", "utility"):
         return player.cash - space.price >= 0
     # Streets: buy freely while cash is healthy, or if it extends a group.
@@ -415,6 +426,8 @@ def propose_trade(game: MonopolyGame, player: Player) -> TradeOffer | None:
         wanted = _missing_one(game, player, group)
         if wanted is None:
             continue
+        # A mortgaged or built-up title is not worth the trouble (and land with
+        # buildings cannot be traded at all).
         if wanted in game.mortgaged or game.houses.get(wanted, 0) > 0:
             continue
         partner = game.players[game.owners[wanted]]

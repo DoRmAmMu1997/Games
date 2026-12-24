@@ -13,7 +13,7 @@ if str(GAME_DIR) not in sys.path:
 
 from chess_rules import BLACK, PAWN, START_FEN, WHITE, encode_move, move_to_uci, parse_square
 from game import SAVE_VERSION, ChessGame
-from settings import FINAL_BOSS_LEVEL
+from settings import BOT_DRAW_REST_MOVES, DRAW_REST_MOVES, FINAL_BOSS_LEVEL
 
 
 def move(game: ChessGame, san: str) -> None:
@@ -111,6 +111,8 @@ class EventTests(unittest.TestCase):
         game = ChessGame(human_colour=WHITE, level=1)
         for san in ("e4", "d5", "exd5", "Nf6", "Nc3", "c5", "dxc6", "bxc6"):
             move(game, san)
+        # Black pieces are negative numbers: white took two black pawns (the
+        # second in passing), then black took a white one.
         self.assertEqual(game.captures, [-PAWN, -PAWN, PAWN])
 
 
@@ -139,6 +141,28 @@ class ResignAndTakebackTests(unittest.TestCase):
         game.resign()
         game.resign()
         self.assertEqual(game.drain_events(), ["game_over"])
+
+    def test_the_bot_can_resign_too(self) -> None:
+        """When the bot gives up, the human wins, and without takebacks it is a clean win."""
+
+        game = ChessGame(human_colour=BLACK, level=3)
+        game.resign(WHITE)
+        assert game.outcome is not None
+        self.assertEqual((game.outcome.result, game.outcome.reason, game.outcome.winner), ("0-1", "resignation", BLACK))
+        self.assertEqual(game.result_for_human(), "win")
+        self.assertTrue(game.is_clean_win())
+        self.assertFalse(game.takeback())
+
+    def test_the_bots_scores_follow_the_moves(self) -> None:
+        """Only the bot's moves carry a score, and a takeback forgets the undone ones."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        for san, score in (("e4", None), ("e5", -10), ("Nf3", None), ("Nc6", None), ("Bb5", None), ("a6", -30)):
+            game.play(game.position.parse_san(san), score)
+        self.assertEqual(game.bot_scores, [-10, None, -30])
+        game.takeback()
+        self.assertEqual(game.bot_scores, [-10, None])
+        self.assertNotIn("bot_scores", game.to_dict())
 
     def test_takeback_undoes_the_bot_reply_and_the_human_move(self) -> None:
         """After human then bot, one takeback returns to the human's earlier turn."""
@@ -191,6 +215,7 @@ class ResignAndTakebackTests(unittest.TestCase):
         move(game, "Qg7#")
         self.assertEqual(game.result_for_human(), "win")
         self.assertTrue(game.is_clean_win())
+        # Here white first plays another move and takes it back before mating.
         game2 = ChessGame(human_colour=WHITE, level=10, start_fen="7k/8/6K1/8/8/8/8/5Q2 w - - 0 1")
         move(game2, "Qe2")
         self.assertTrue(game2.takeback())
@@ -203,11 +228,105 @@ class ResignAndTakebackTests(unittest.TestCase):
         """Results only make sense for a finished game with a human in it."""
 
         self.assertIsNone(ChessGame(human_colour=WHITE, level=1).result_for_human())
+        # Two bare kings: drawn before the first move, but there is no human.
         drawn = ChessGame(human_colour=None, level=1, start_fen="8/8/8/4k3/8/8/8/4K3 w - - 0 1")
         self.assertEqual(drawn.awaiting, "game_over")
         self.assertIsNone(drawn.result_for_human())
+        # Stalemate, with a human playing black.
         human_draw = ChessGame(human_colour=BLACK, level=1, start_fen="7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
         self.assertEqual(human_draw.result_for_human(), "draw")
+
+
+class DrawOfferTests(unittest.TestCase):
+    """Either side may offer a draw; the other accepts, or declines by refusing or simply moving."""
+
+    def test_an_accepted_offer_ends_the_game_as_a_draw(self) -> None:
+        """Agreement is its own kind of draw, whoever offered."""
+
+        for offerer in (WHITE, BLACK):
+            game = ChessGame(human_colour=WHITE, level=1)
+            game.offer_draw(offerer)
+            self.assertEqual(game.draw_offer, offerer)
+            game.accept_draw()
+            assert game.outcome is not None
+            with self.subTest(offerer=offerer):
+                self.assertEqual((game.outcome.result, game.outcome.reason, game.outcome.winner),
+                                 ("1/2-1/2", "agreement", None))
+                self.assertEqual((game.result_for_human(), game.awaiting), ("draw", "game_over"))
+                self.assertEqual(game.drain_events(), ["draw_offer", "game_over"])
+                self.assertEqual(game.legal_moves(), [])
+                self.assertFalse(game.takeback())
+
+    def test_moving_declines_a_standing_offer(self) -> None:
+        """As at a real board: play on, and the offer is gone."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        move(game, "e4")
+        move(game, "e5")
+        game.offer_draw(BLACK)
+        move(game, "Nf3")
+        self.assertIsNone(game.draw_offer)
+        game.accept_draw()  # nothing to accept any more
+        self.assertIsNone(game.outcome)
+
+    def test_a_takeback_withdraws_an_offer(self) -> None:
+        """The position the offer was about no longer exists."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        move(game, "e4")
+        move(game, "e5")
+        game.offer_draw(BLACK)
+        game.takeback()
+        self.assertIsNone(game.draw_offer)
+
+    def test_the_human_cannot_pester_the_bot(self) -> None:
+        """After a refusal the human must play ``DRAW_REST_MOVES`` moves before asking again."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        self.assertTrue(game.can_offer_draw(WHITE))
+        game.offer_draw(WHITE)
+        self.assertFalse(game.can_offer_draw(WHITE))  # one is already standing
+        game.decline_draw()
+        self.assertIsNone(game.draw_offer)
+        for turn in range(DRAW_REST_MOVES):
+            with self.subTest(turn=turn):
+                self.assertFalse(game.can_offer_draw(WHITE))
+            # One full move: the human's and the bot's.
+            for _ply in range(2):
+                game.play(game.legal_moves()[0])
+        self.assertTrue(game.can_offer_draw(WHITE))
+
+    def test_who_may_offer_when(self) -> None:
+        """The human offers on their own turn; nobody offers in a bot-only or finished game."""
+
+        game = ChessGame(human_colour=BLACK, level=1)
+        self.assertFalse(game.can_offer_draw(BLACK))  # the bot is thinking
+        move(game, "e4")
+        self.assertTrue(game.can_offer_draw(BLACK))
+        game.resign()
+        self.assertFalse(game.can_offer_draw(BLACK))
+        self.assertFalse(game.can_offer_draw(WHITE))
+        game.offer_draw(BLACK)
+        self.assertIsNone(game.draw_offer)
+        self.assertFalse(ChessGame(human_colour=None, level=1).can_offer_draw(WHITE))
+
+    def test_the_bot_waits_between_its_own_offers(self) -> None:
+        """The bot asks at most once every ``BOT_DRAW_REST_MOVES`` moves."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        move(game, "e4")
+        move(game, "e5")
+        self.assertTrue(game.can_offer_draw(BLACK))  # with its move just played
+        game.offer_draw(BLACK)
+        answers = []
+        # A long, quiet opening, so that nothing else ends the game.
+        ruy_lopez = "Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5 Bc2 c5 d4 Qc7"
+        for san in ruy_lopez.split():
+            move(game, san)
+            # The bot has just moved, which is when it could offer.
+            if game.awaiting == "human_move":
+                answers.append(game.can_offer_draw(BLACK))
+        self.assertEqual(answers, [False] * (BOT_DRAW_REST_MOVES - 1) + [True])
 
 
 class SaveTests(unittest.TestCase):
@@ -257,6 +376,8 @@ class SaveTests(unittest.TestCase):
             "moves not a list": changed(moves="e2e4"),
             "level too high": changed(level=FINAL_BOSS_LEVEL + 1),
             "level not a number": changed(level="4"),
+            # Python counts True as the number 1, so this one needs its own
+            # check.
             "level is a bool": changed(level=True),
             "bad colour": changed(human_colour="red"),
             "bad fen": changed(start_fen="nonsense"),

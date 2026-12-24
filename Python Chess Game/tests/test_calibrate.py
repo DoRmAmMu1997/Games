@@ -57,7 +57,7 @@ class GameLoopTests(unittest.TestCase):
         self.assertEqual(calibrate.play_game(white, black, random.Random(0)), 1.0)
 
     def test_a_long_game_is_adjudicated_a_draw(self) -> None:
-        """Hitting the half-move limit scores 0.5, and so does a mate exactly at the limit."""
+        """Hitting the half-move limit scores 0.5, but a mate exactly at the limit still counts."""
 
         self.assertEqual(calibrate.play_game(Scripted(), Scripted(), random.Random(0), max_plies=6), 0.5)
         self.assertEqual(calibrate.play_game(Scripted("f3", "g4"), Scripted("e5", "Qh4#"), random.Random(0),

@@ -173,6 +173,8 @@ class SpawnOverlayTests(GameTestCase):
             color = rng.choice([(175, 216, 255), (255, 112, 112)])
             points = game.world.preview_trajectory(spawn, direction * 520.0, TIERS[tier].radius, rng.random())
             with self.subTest(case=case, tier=tier, angle=round(angle, 1)):
+                # Draw the same aim twice, the old way and the new way, on two
+                # copies of one background, and compare every pixel.
                 expected = backdrop.copy()
                 _reference_trail(expected, points, camera, color)
                 _reference_guides(expected, spawn + camera, direction, color)
@@ -194,6 +196,7 @@ class DrawOrderTests(GameTestCase):
         game = self.game
         game.start_round()
         center = game.world.center
+        # Two settled bodies right where the launcher is.
         game.bodies = [
             CelestialBody(1, 4, pygame.Vector2(center.x, SPAWN_Y + 10), pygame.Vector2(), game.now - 5.0),
             CelestialBody(2, 2, pygame.Vector2(center.x + 60, SPAWN_Y + 40), pygame.Vector2(), game.now - 5.0),
@@ -231,6 +234,7 @@ class MenuDangerTests(GameTestCase):
 
         game = self.game
         game.start_round()
+        # Leave the run in the middle of a danger spell.
         game.warning_active = True
         game.fail_timer = 1.5
         game.scene = "menu"
@@ -261,6 +265,7 @@ class MenuDangerTests(GameTestCase):
             game._draw()
 
         _, danger_ratio = playfield.call_args.args
+        # 1.2 s of the 2.4 s of grace are used up.
         self.assertAlmostEqual(danger_ratio, 0.5)
         label.assert_called_once()
 
@@ -274,6 +279,8 @@ class MergeDeterminismTests(GameTestCase):
         game.start_round()
         radius = TIERS[0].radius
         center = game.world.center
+        # Their centres are one radius apart, so the two bodies overlap, and five
+        # seconds is well past the wait before a fresh body may merge.
         game.bodies = [
             CelestialBody(1, 0, pygame.Vector2(center.x, center.y), pygame.Vector2(), game.now - 5.0),
             CelestialBody(2, 0, pygame.Vector2(center.x + radius, center.y), pygame.Vector2(), game.now - 5.0),
@@ -469,6 +476,8 @@ class SpawnInsideCircleTests(GameTestCase):
             snaps.append((body.position - before).length())
             return result
 
+        # One physics step. Whatever the wall solver has to move the body by is
+        # the jump a player would see.
         with mock.patch.object(PhysicsWorld, "_solve_boundaries", recording_solve):
             game.world.step([body], 1 / 60)
         return max(snaps)
@@ -515,6 +524,8 @@ class SpawnInsideCircleTests(GameTestCase):
 
         with mock.patch.object(game.world, "preview_trajectory", capture):
             for tier in (3, 4):
+                # A body starting outside the legal circle would end its
+                # preview at the very first point.
                 for angle in (-40.0, -15.0, 15.0, 40.0):
                     with self.subTest(tier=tier, angle=angle):
                         game.current_tier = tier

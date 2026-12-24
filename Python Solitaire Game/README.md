@@ -45,7 +45,8 @@ python solitaire.py
 The rules model (`KlondikeGame`) is independent of tkinter, and the app tests
 use stand-ins for the window, so the test suite runs headless without opening
 a window. The sound tests switch SDL to its silent "dummy" audio driver
-themselves, so they need no speakers either:
+themselves, so they need no speakers either. Python's `tkinter` must still be
+installed, because the game file imports it:
 
 ```bash
 python -m unittest discover -s tests
@@ -167,11 +168,11 @@ pyinstaller "Solitaire Game.spec"
 3. The finished program is written to `dist\Solitaire Game.exe`. Copy that
    file anywhere you like and double-click it to play.
 
-The build still uses the same `Solitaire Game.spec`: PyInstaller finds
-`audio.py` and `pygame-ce` through the game's imports and bundles them, so the
-spec needs no changes. It produces a single-file, windowed executable and
-bundles the window icon. Because the save data lives in `%APPDATA%`, the high score and
-stats persist no matter where the `.exe` is moved.
+PyInstaller finds `audio.py` and `pygame-ce` through the game's imports, so
+the spec does not have to list them. It produces a single-file, windowed
+executable and bundles the window icon. Because the save data lives in
+`%APPDATA%`, the high score and stats persist no matter where the `.exe` is
+moved.
 
 ## License
 

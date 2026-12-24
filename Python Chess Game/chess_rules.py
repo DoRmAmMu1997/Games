@@ -49,6 +49,10 @@ FLAG_CASTLE = 3
 WHITE_KINGSIDE, WHITE_QUEENSIDE, BLACK_KINGSIDE, BLACK_QUEENSIDE = 1, 2, 4, 8
 CASTLE_LETTERS = (("K", WHITE_KINGSIDE), ("Q", WHITE_QUEENSIDE), ("k", BLACK_KINGSIDE), ("q", BLACK_QUEENSIDE))
 
+# How far each piece moves in mailbox indexes: +10 is one rank up and +1 one
+# file to the right, so a knight's "two up, one right" is 21. Knights and kings
+# take one such step; bishops, rooks and queens repeat a direction until they
+# meet something.
 KNIGHT_STEPS = (21, 19, 12, 8, -8, -12, -19, -21)
 KING_STEPS = (10, -10, 1, -1, 11, 9, -9, -11)
 BISHOP_DIRECTIONS = (11, 9, -9, -11)
@@ -168,6 +172,10 @@ class Outcome:
     ``reason`` names the rule (``checkmate``, ``stalemate``,
     ``insufficient_material``, ``fifty_move`` or ``threefold_repetition``) and
     ``winner`` is ``WHITE``, ``BLACK`` or ``None`` for a draw.
+
+    ``Position.outcome`` only finds results the board shows. The two that the
+    players choose themselves, ``resignation`` and ``agreement``, are created
+    by ``game.ChessGame``.
     """
 
     result: str
@@ -303,10 +311,17 @@ class Position:
             raise ValueError("each side needs exactly one king")
 
     def _read_castling(self, text: str) -> None:
-        """Read the castling field, refusing rights whose king or rook has moved."""
+        """Read the castling field: ``-``, or any of ``K``, ``Q``, ``k`` and ``q``.
+
+        A right only makes sense while its king and rook stand on their home
+        squares, so ValueError is raised when either is missing, and also for an
+        unknown or repeated letter.
+        """
 
         if text == "-":
             return
+        # What must stand where for each right: (square, piece) for the king
+        # and for the rook. Black's pieces are negative.
         needs = {
             WHITE_KINGSIDE: ((E1, KING), (square(7, 0), ROOK)),
             WHITE_QUEENSIDE: ((E1, KING), (square(0, 0), ROOK)),
@@ -379,8 +394,15 @@ class Position:
         return False
 
     def copy(self) -> Position:
-        """Return an independent copy, including the move history needed for ``pop`` and repetitions."""
+        """Return an independent copy, including the history ``pop`` and repetitions need.
 
+        The bot thinks on a copy, so the game on screen never sees its trial moves.
+        """
+
+        # ``__new__`` makes the object without running ``__init__``, whose
+        # empty board would only be thrown away. Every list is copied with
+        # ``[:]``; sharing one would let a change in the copy reach the
+        # original.
         clone = Position.__new__(Position)
         clone.board = self.board[:]
         clone.side = self.side
@@ -397,9 +419,15 @@ class Position:
 
     # ---------------------------------------------------------------- reading
     def fen(self) -> str:
-        """Return the position as FEN text."""
+        """Return the position as FEN text (see ``from_fen`` for the format).
+
+        ``from_fen`` reads it back to the same position, but not the moves that led
+        here, so saved games store the start position plus the moves instead.
+        """
 
         rows = []
+        # FEN starts at rank 8. Runs of empty squares are written as one digit,
+        # so count them until a piece (or the end of the rank) comes along.
         for rank in range(7, -1, -1):
             row = ""
             empty = 0
@@ -869,6 +897,8 @@ class Position:
     def parse_uci(self, text: str) -> int:
         """Return the legal move written in UCI text (``"e2e4"``), raising ValueError if there is none."""
 
+        # Compare with the legal moves rather than decoding the text: a move
+        # that is not in the list cannot slip through.
         for move in self.legal_moves():
             if move_to_uci(move) == text:
                 return move

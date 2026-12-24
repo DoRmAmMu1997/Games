@@ -24,6 +24,7 @@ import ai
 from game import EVENT_KINDS, MonopolyGame
 from settings import JAIL_FINE, JAIL_POSITION, MAX_JAIL_TURNS
 
+# Where each card sits in its deck's list in cards.py, for `stack_card`.
 CHANCE_ADVANCE_TO_GO = 0
 CHANCE_GO_TO_JAIL = 8
 CHANCE_COLLECT_50 = 10
@@ -77,6 +78,8 @@ class EventQueueTests(unittest.TestCase):
                 break
             ai.take_action(game)
             seen.update(game.drain_events())
+        # Beginner note: for sets, `<=` means "is contained in", which is what
+        # assertLessEqual checks here.
         self.assertLessEqual(seen, set(EVENT_KINDS))
         self.assertLessEqual({"roll", "buy", "rent", "go_salary", "card_chance", "card_chest"}, seen)
 
@@ -160,6 +163,7 @@ class LandingEventTests(unittest.TestCase):
     def test_card_moves_queue_their_own_events(self) -> None:
         """Advance to GO pays the salary; Go to Jail sends the player there."""
         to_go = make_game()
+        # From space 4, a roll of 1 + 2 lands on the Chance space at 7.
         to_go.players[0].position = 4
         stack_card(to_go, "chance", CHANCE_ADVANCE_TO_GO)
         self.assertEqual(rolled(to_go, 1, 2), ["roll", "card_chance", "go_salary"])

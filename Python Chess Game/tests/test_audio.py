@@ -52,6 +52,7 @@ class RenderTests(unittest.TestCase):
         """Mono, stereo, 4, 6 and 8 channels each get one sample per channel per frame."""
 
         notes = [Note(440.0, 0.0, 0.04, "sine", 0.3, release=0.01)]
+        # The note lasts 0.05 s: held for 0.04 s, then a release of 0.01 s.
         for channels in (1, 2, 4, 6, 8):
             with self.subTest(channels=channels):
                 self.assertEqual(len(render(notes, RATE, channels)), round(0.05 * RATE) * channels)
@@ -207,6 +208,8 @@ class SoundBankTests(unittest.TestCase):
                 mock.patch.object(pygame.mixer, "Sound") as fake_sound,
             ):
                 SoundBank({"beep": self.RECIPES["beep"]})
+                # 0.07 s is the beep's 0.02 s plus the default release of 0.05
+                # s, and a 16-bit sample takes 2 bytes.
                 buffer = fake_sound.call_args.kwargs["buffer"]
                 self.assertEqual(len(buffer), round(0.07 * RATE) * channels * 2)
 
@@ -222,6 +225,7 @@ class SoundBankTests(unittest.TestCase):
         """A repeat inside the cooldown is dropped; one after it plays."""
 
         self.bank.play("beep")
+        # The beep's cooldown is 0.05 s: 0.02 s is too soon, 0.08 s is not.
         self.clock.now = 0.02
         self.bank.play("beep")
         self.clock.now = 0.08
@@ -309,6 +313,8 @@ class EffectChannelTests(unittest.TestCase):
         pygame.mixer.init()
         self.addCleanup(pygame.mixer.quit)
         audio.reserve_channels(1)
+        # Ten seconds of silence in stereo (two samples per instant), long
+        # enough to keep a channel busy for the whole test.
         self.long = pygame.mixer.Sound(buffer=array.array("h", [0] * RATE * 2 * 10).tobytes())
         self.music = pygame.mixer.Channel(0)
         self.music.play(self.long, loops=-1)
@@ -486,6 +492,7 @@ class MusicPlayerTests(unittest.TestCase):
         player.start()
         self.assertFalse(player.is_ready)
         self.channel.play.assert_not_called()
+        # Do the thread's work here by hand, so that the test never waits.
         kwargs["target"](*kwargs["args"])
         self.assertTrue(player.is_ready)
         player.update()

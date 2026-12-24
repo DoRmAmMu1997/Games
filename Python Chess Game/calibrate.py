@@ -43,7 +43,13 @@ from stockfish import UciEngine, find_stockfish
 
 
 class Player(Protocol):
-    """Anything that can choose a move for the side to move."""
+    """Anything that can choose a move for the side to move.
+
+    Beginner note: a ``Protocol`` describes what an object must be able to do.
+    ``BotPlayer`` and ``StockfishPlayer`` never mention this class, yet both fit
+    it because both have a matching ``move`` method. ("Duck typing", with the
+    type checker watching.)
+    """
 
     def move(self, position: Position, rng: random.Random) -> int:
         """Return a legal move for ``position``."""
@@ -104,7 +110,12 @@ def play_game(white: Player, black: Player, rng: random.Random, max_plies: int =
 
 
 def elo_difference(score: float) -> float:
-    """Return the rating difference implied by scoring ``score`` (0 to 1) of the points."""
+    """Return the rating difference implied by scoring ``score`` (0 to 1) of the points.
+
+    Positive means stronger than the opponent. The formula is in the module
+    docstring. A perfect score would give infinity, so the score is held between
+    1% and 99% (about 800 points either way).
+    """
 
     score = min(max(score, 0.01), 0.99)
     return -400.0 * math.log10(1.0 / score - 1.0)
@@ -115,21 +126,30 @@ def run_match(make_a: Callable[[], Player], make_b: Callable[[], Player], games:
 
     total = 0.0
     for game in range(games):
+        # A seed of its own for every game. The large multiplier keeps two runs
+        # with neighbouring seeds from playing the same games.
         rng = random.Random(seed * 10_007 + game)
         a, b = make_a(), make_b()
         if game % 2 == 0:
             total += play_game(a, b, rng)
         else:
+            # A has black here, and ``play_game`` reports white's score.
             total += 1.0 - play_game(b, a, rng)
     return total / games
 
 
 # ---------------------------------------------------------------- parallel jobs
+# Beginner note: a process pool hands each job to a separate Python process, so
+# several games run at once on different processor cores. A job has to be sent
+# to that process, which is why it is a plain tuple and why the two worker
+# functions live at the top level of the module.
 def _level_vs_level(job: tuple[int, int, int]) -> float:
     """Worker: play one game between two levels; returns the first level's score."""
 
     first, second, seed = job
     a, b = BotPlayer(LEVELS[first - 1]), BotPlayer(LEVELS[second - 1])
+    # Even seeds give the first level white and odd ones black, so consecutive
+    # seeds alternate the colours.
     rng = random.Random(seed)
     return play_game(a, b, rng) if seed % 2 == 0 else 1.0 - play_game(b, a, rng)
 
@@ -153,7 +173,12 @@ def _report(label: str, scores: list[float]) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Parse the command line and run the requested matches."""
+    """Parse the command line and run the requested matches.
+
+    ``argv`` is the list of arguments (the real command line when None), so the
+    tests can call this directly. ``--ladder`` and the Stockfish match can be
+    asked for together.
+    """
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--level", type=int, help="level to test against Stockfish")
@@ -165,8 +190,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         if args.ladder:
+            # Levels without a Stockfish rating are the ones our engine plays.
             own = [level.number for level in LEVELS if level.stockfish_elo is None]
             for level in own[:-1]:
+                # One job per game. ``--seed 2`` starts at 2000, so runs with
+                # different seeds never repeat a game (up to 1000 games per
+                # match).
                 jobs = [(level, level + 1, args.seed * 1_000 + game) for game in range(args.games)]
                 _report(f"Level {level} vs Level {level + 1}", list(pool.map(_level_vs_level, jobs)))
         if args.level and args.stockfish_elo:

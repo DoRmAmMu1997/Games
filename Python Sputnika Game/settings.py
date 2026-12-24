@@ -47,6 +47,13 @@ SIDEBAR_WIDTH = 232
 
 # Physics tuning.
 # These values control how heavy, floaty, bouncy, and stable the game feels.
+# Distances are canvas pixels and times are seconds, so speeds are pixels per
+# second, and `GRAVITY`, `CENTER_PULL` and `ORBITAL_PULL` are how much speed a
+# body gains per second (pixels per second, per second).
+# - `CENTER_PULL` draws bodies gently toward the middle of the bubble.
+# - `ORBITAL_PULL` is the strongest sideways drift around that middle.
+# - `AIR_DRAG` is the share of its speed a body loses per second, roughly.
+# - `PHYSICS_MAX_SUBSTEP` is the longest slice of time simulated in one go.
 GRAVITY = 1380.0
 CENTER_PULL = 92.0
 ORBITAL_PULL = 48.0
@@ -81,6 +88,8 @@ BROAD_PHASE_SLOP = 4.0
 # - Wheel step gives quick precise angle nudges.
 # - Max angle prevents impossible backwards launches.
 # - Launch speed sets the body's starting push before gravity takes over.
+# The cooldown is in seconds, movement and launch speed in pixels per second,
+# and every angle in degrees (keyboard turning in degrees per second).
 DROP_COOLDOWN = 0.45
 KEYBOARD_AIM_SPEED = 460.0
 ANGLE_AIM_SPEED = 115.0
@@ -121,9 +130,10 @@ COMBO_MAX_MULTIPLIER = 3.0
 # The player does not lose the instant something crosses the danger line.
 # Instead:
 # - a warning starts,
-# - `FAIL_GRACE` counts upward while danger continues,
-# - `FAIL_DECAY` drains that timer when the player recovers,
-# - `FAIL_AGE_GATE` ignores very new bodies for fairness.
+# - a timer counts up while the danger continues, and the run ends when it
+#   reaches `FAIL_GRACE` seconds,
+# - when the player recovers it drains `FAIL_DECAY` times as fast as it filled,
+# - `FAIL_AGE_GATE` ignores bodies younger than this many seconds, for fairness.
 # `STRESS_PREVIEW_RANGE` controls how far below the fail line the HUD stress
 # meter starts reacting to the stack height in real time.
 FAIL_GRACE = 2.4
@@ -151,6 +161,7 @@ WARNING_BEEP_MIN_INTERVAL = 0.2
 # particles or other feedback.
 # `MAX_BODIES` is a safety limit for performance/readability.
 # `SPAWN_WEIGHTS` control how often the first few tiers appear in the queue.
+# They add up to 100, so each one reads as a percentage.
 IMPACT_EVENT_SPEED = 140.0
 MAX_BODIES = 80
 SPAWN_WEIGHTS = [38, 28, 18, 11, 5]
@@ -229,7 +240,11 @@ def clamp(value: float, low: float, high: float) -> float:
 
 
 def hsv_rgb(hue: float, saturation: float, value: float) -> tuple[int, int, int]:
-    """Convert a color from HSV percentages into 0-255 RGB integers."""
+    """Convert an HSV color into 0-255 RGB integers.
+
+    `hue` is an angle on the color wheel in degrees (0 red, 120 green,
+    240 blue); `saturation` and `value` (brightness) are percentages.
+    """
     # HSV is often easier than RGB when you want to pick colorful palettes by hand.
     red, green, blue = colorsys.hsv_to_rgb(hue / 360.0, saturation / 100.0, value / 100.0)
     return int(red * 255), int(green * 255), int(blue * 255)
@@ -386,8 +401,9 @@ TIERS = build_tiers()
 # Every sound is a recipe: a list of `Note`s that audio.py renders into
 # samples when the game starts (no audio files ship with the game). Pitches
 # are written as MIDI note numbers through `midi()`: 69 is A4 (440 Hz), +12 is
-# one octave up. The palette lives in A minor pentatonic (A C D E G), which
-# has no clashing notes, so overlapping effects always sound consonant.
+# one octave up. Most of the palette lives in A minor pentatonic (A C D E G),
+# which has no clashing notes, so effects that overlap still sound good
+# together. The celebrations step outside it on purpose, into bright A major.
 #
 # Beginner note:
 # - A "pluck" note below has no sustain: it rises over a few milliseconds and
@@ -418,7 +434,11 @@ def pluck(pitch: float, start: float, ring: float, volume: float, voice: str = "
 
 
 def ladder_note(step: int) -> int:
-    """Return the MIDI note `step` places up the A minor pentatonic ladder."""
+    """Return the MIDI note `step` places up the A minor pentatonic ladder.
+
+    The scale has five notes, so `divmod` splits the step into whole octaves
+    and a place inside one: step 0 is A3 (57) and step 5 is A4 (69).
+    """
     octave, degree = divmod(step, len(PENTATONIC_STEPS))
     return MERGE_ROOT_NOTE + 12 * octave + PENTATONIC_STEPS[degree]
 
@@ -513,7 +533,9 @@ IMPACT_LOUDEST_SPEED = 1100.0
 # Combo chimes climb with the chain: a chain of n plays variant "combo@n",
 # up to this many (longer chains keep the top chime).
 COMBO_CHIME_TOP = 6
-# How loud each newer event sound plays (0 to 1).
+# How loud each sound plays (0 to 1). "jingle" is the volume of whichever tune
+# ends the run. The warning beep and the impact thuds are not listed, because
+# their loudness depends on the danger and on the speed of the hit.
 SFX_VOLUMES: dict[str, float] = {
     "button": 0.4,
     # Starting a run is the one button that gets a slightly fuller click.
@@ -551,7 +573,11 @@ def impact_notes(weight: int) -> list[Note]:
 
 
 def combo_notes(chain: int) -> list[Note]:
-    """Return the combo chime for a chain of `chain`: a bright third, higher each link."""
+    """Return the combo chime for a chain of `chain`: a bright third, higher each link.
+
+    It starts 8 steps up the ladder, so it rings out above most of the merge
+    sounds that play at the same moment.
+    """
     root = ladder_note(8 + chain)
     return [pluck(root, 0.0, 0.3, 0.26, voice="sine"), pluck(root + 4, 0.07, 0.4, 0.22, voice="sine")]
 
@@ -661,6 +687,7 @@ def music_notes(tense: bool) -> list[Note]:
         start = index * span
         last = index == len(MUSIC_CHORDS) - 1
         hold = span - MUSIC_PAD_RELEASE if last else span
+        # The pad: four soft voices that swell in together and hold the chord.
         for pitch in pad:
             notes.append(
                 Note(
@@ -675,6 +702,7 @@ def music_notes(tense: bool) -> list[Note]:
                     release=MUSIC_PAD_RELEASE,
                 )
             )
+        # The bass: one long low note under the whole chord.
         notes.append(
             Note(
                 midi(bass),
@@ -687,6 +715,8 @@ def music_notes(tense: bool) -> list[Note]:
                 release=MUSIC_BASS_RELEASE,
             )
         )
+        # The arpeggio: the chord's notes one after another, evenly spaced. The
+        # pattern picks which of the pad's four notes comes next.
         steps = MUSIC_ARP_STEPS[tense]
         for step in range(steps):
             pitch = pad[MUSIC_ARP_PATTERN[step % len(MUSIC_ARP_PATTERN)]] + 12
@@ -694,6 +724,8 @@ def music_notes(tense: bool) -> list[Note]:
             at = start + step * span / steps
             notes.append(pluck(pitch, at, MUSIC_ARP_RING[tense], MUSIC_ARP_VOLUME[tense], voice))
         if tense:
+            # The heartbeat: a short thump an octave below the bass, on every
+            # beat.
             for beat in range(MUSIC_BEATS_PER_CHORD):
                 at = start + beat * span / MUSIC_BEATS_PER_CHORD
                 notes.append(pluck(bass - 12, at, MUSIC_HEARTBEAT_RING, MUSIC_HEARTBEAT_VOLUME, "sine"))

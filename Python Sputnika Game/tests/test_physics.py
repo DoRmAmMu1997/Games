@@ -174,6 +174,8 @@ def _colliding_scene(rng: random.Random, count: int, world: PhysicsWorld) -> lis
     """
 
     bodies: list[CelestialBody] = []
+    # Keep trying random places until enough bodies fit; a crowded bubble may
+    # run out of room first, hence the limit.
     for _ in range(count * 20):
         if len(bodies) == count:
             break
@@ -225,6 +227,8 @@ class BroadPhaseTests(unittest.TestCase):
         for scene in range(40):
             bodies = _random_scene(rng, rng.randrange(2, 81), world)
             margin = rng.uniform(0.0, 60.0)
+            # The slow way: look at every pair and keep the ones that are
+            # close.
             expected = []
             for i in range(len(bodies)):
                 for j in range(i + 1, len(bodies)):
@@ -241,6 +245,8 @@ class BroadPhaseTests(unittest.TestCase):
         for scene in range(8):
             count = rng.randrange(10, 81)
             seed = rng.random()
+            # The same scene twice, from the same seed, so the only difference
+            # is how the pairs are found.
             grid_world, reference_world = PhysicsWorld(), AllPairsWorld()
             grid_bodies = _colliding_scene(random.Random(seed), count, grid_world)
             reference_bodies = _colliding_scene(random.Random(seed), count, reference_world)

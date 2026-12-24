@@ -345,6 +345,9 @@ def _draw_player_card(surface, fonts, game, player, rect, is_current) -> None:
     owned = sorted(game.properties_of(player))
     swatch_x = rect.x + 12
     swatch_y = rect.y + 70
+    # The swatches run left to right and start a second row when the first one
+    # is full. The owned list is sorted by board position, which also groups
+    # the colours.
     for pos in owned:
         space = game.board[pos]
         if space.kind == "street":
@@ -444,7 +447,11 @@ def draw_dice(surface, fonts, dice) -> None:
 
 
 def _draw_pips(surface, rect, value) -> None:
-    """Draw the 1-6 pip pattern of one die face."""
+    """Draw the 1-6 pip pattern of one die face.
+
+    Each pip is a (column, row) step from the middle of the die: -1, 0 or 1
+    quarter widths. Any other value draws no pips at all.
+    """
     cx, cy = rect.center
     ox, oy = rect.width // 4, rect.height // 4
     spots = {
@@ -525,6 +532,8 @@ def property_detail_lines(game, position: int) -> list[str]:
     else:
         lines.append(f"Mortgage: ${space.mortgage}")
 
+    # `rent` holds six numbers: the bare street, one to four houses, then a
+    # hotel.
     if space.kind == "street":
         lines.append(f"Rent: ${space.rent[0]} | 1H ${space.rent[1]} | 2H ${space.rent[2]}")
         lines.append(f"3H ${space.rent[3]} | 4H ${space.rent[4]} | Hotel ${space.rent[5]}")
@@ -570,8 +579,16 @@ ASSET_ROWS_PER_COL = 14
 
 
 def asset_layout(game, player) -> dict:
-    """Compute the asset-manager panel and clickable owned-title rows."""
+    """Compute the asset-manager panel and clickable owned-title rows.
+
+    Returns the `panel` rect, the `title_rows` as (rect, board position)
+    pairs, and the `detail` box beside them. The titles fill a column of
+    ASSET_ROWS_PER_COL rows, then start the next.
+    """
     panel = pygame.Rect(0, 0, 840, 620)
+    # Centred on the board, not on the window. The board is a square as tall as
+    # the window, so half the window's height is the middle of it both across
+    # and down.
     panel.center = (SCREEN_HEIGHT // 2, SCREEN_HEIGHT // 2)
     rows = []
     owned = sorted(game.properties_of(player))
@@ -637,6 +654,7 @@ def draw_assets(surface, fonts, game, selected_position, buttons, mouse) -> None
     pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
     _blit_plan(surface, fonts, assets_header_plan(fonts, game, player))
 
+    # Frame the selected row first, so its button is drawn on top of the frame.
     for row, position in layout["title_rows"]:
         if selected_position == position:
             pygame.draw.rect(surface, (60, 84, 62), row.inflate(4, 4), border_radius=6)
@@ -655,6 +673,8 @@ def draw_assets(surface, fonts, game, selected_position, buttons, mouse) -> None
           (panel.x + 28, panel.bottom - 38), SOFT)
     for button in buttons:
         button.draw(surface, fonts, mouse)
+    # Last of all, the small markers at the right end of the rows, over the
+    # buttons.
     for row, position in layout["title_rows"]:
         if position in game.mortgaged:
             _text(surface, fonts, "tiny", "M", (row.right - 16, row.y + 5), DANGER_TEXT)
@@ -814,11 +834,9 @@ def draw_action_bar(surface, fonts, buttons, prompt, mouse) -> None:
     """Draw the bottom action bar: a prompt strip and the button bar.
 
     The prompt and the buttons sit in two SEPARATE rects so a button can
-    never cover the prompt text: a slim prompt strip lives in the gap above
-    the bar (between the event log and the button rows), and the button bar
-    sits at its original position so every button -- including the final
-    "Save & Quit" -- stays inside the visible 880-pixel window even on
-    displays that show slightly less than the full screen.
+    never cover the prompt text: a slim prompt strip lives between the game
+    log and the buttons, and the bar below it holds all eight button slots
+    (see `bar_slot_rect`) inside the window.
     """
     # Slim prompt strip, just above the bar: one line, fitted by measured
     # width (see prompt_line) and centred vertically in the strip.
@@ -847,6 +865,7 @@ def auction_layout() -> dict:
     drawn dialog and the clickable buttons always agree.
     """
     panel = pygame.Rect(0, 0, 460, 280)
+    # Centred on the square board (see `asset_layout`), not on the window.
     panel.center = (SCREEN_HEIGHT // 2, SCREEN_HEIGHT // 2)
     return {
         "panel": panel,
@@ -856,7 +875,12 @@ def auction_layout() -> dict:
 
 
 def auction_plan(fonts: dict, game) -> list:
-    """Stack the auction dialog's lines, centred, from the title down."""
+    """Stack the auction dialog's lines, centred, from the title down.
+
+    They name the title and its list price, the highest bid and who made it,
+    and whose bid it is now. A Bank auction after a bankruptcy also says why
+    the title is for sale.
+    """
     panel = auction_layout()["panel"]
     auction = game.auction
     space = game.board[auction["position"]]
@@ -909,6 +933,7 @@ def trade_layout(game, trade) -> dict:
     beside each, and `notes` is the box for consequence and error text.
     """
     panel = pygame.Rect(0, 0, 800, 700)
+    # Centred on the square board (see `asset_layout`), not on the window.
     panel.center = (SCREEN_HEIGHT // 2, SCREEN_HEIGHT // 2)
     human = game.players[trade["from"]]
     partner = game.players[trade["to"]]
@@ -1073,6 +1098,7 @@ def trade_response_layout() -> dict:
     must stay above `limit`, clear of the button row.
     """
     panel = pygame.Rect(0, 0, 600, 400)
+    # Centred on the square board (see `asset_layout`), not on the window.
     panel.center = (SCREEN_HEIGHT // 2, SCREEN_HEIGHT // 2)
     column_w = (panel.width - 80) // 2
     column_h = 26 + TRADE_RESPONSE_ROWS * _RESPONSE_PITCH
@@ -1151,7 +1177,11 @@ def trade_response_plan(game, offer, fonts) -> list:
 
 
 def draw_trade_response(surface, fonts, game, buttons, mouse) -> None:
-    """Draw the dialog asking a human to accept or reject an offer."""
+    """Draw the dialog asking a human to accept or reject an offer.
+
+    `trade_response_plan` decides every line and its place; this only paints
+    the panel, the heading, those lines and the two buttons.
+    """
     _dim(surface)
     panel = trade_response_layout()["panel"]
     pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
@@ -1179,7 +1209,10 @@ def winner_colors(player) -> tuple:
 
 
 def draw_game_over(surface, fonts, game, buttons, mouse) -> None:
-    """Draw the end screen announcing the winner."""
+    """Draw the end screen: the winner, then every player by net worth.
+
+    Bankrupt players are listed too, greyed out.
+    """
     surface.fill(BG)
     _text(surface, fonts, "huge", "GAME OVER", (SCREEN_WIDTH // 2, 150),
           GOLD, center=True)

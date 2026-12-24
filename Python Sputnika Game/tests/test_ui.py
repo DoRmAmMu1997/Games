@@ -286,6 +286,9 @@ class DangerLabelPlacementTests(UiTestCase):
             for step in range(9):
                 spawn = world.spawn_point(low + (high - low) * step / 8, radius)
                 for angle in range(-60, 61, 10):
+                    # Straight down, turned by the aim angle: the same aim line
+                    # the game draws, 64 px behind the launcher and 166 px
+                    # ahead.
                     direction = pygame.Vector2(0, 1).rotate(-angle)
                     back, front = spawn - direction * 64.0, spawn + direction * 166.0
                     rect = ui.danger_label_rect(size, spawn, radius, back, front)
@@ -295,6 +298,8 @@ class DangerLabelPlacementTests(UiTestCase):
                         clear = rect.inflate(8, 8)
                         self.assertFalse(clear.colliderect(orb), (rect, orb))
                         self.assertFalse(clear.clipline(back, front), (rect, back, front))
+                        # The bubble is round, so a box is inside it when all
+                        # four corners are.
                         for corner in (rect.topleft, rect.topright, rect.bottomleft, rect.bottomright):
                             self.assertLess((pygame.Vector2(corner) - center).length(), CONTAINER_RADIUS - 8)
 
@@ -325,6 +330,8 @@ class MenuBackdropTests(UiTestCase):
         for name in ("title_font", "ui_font", "small_font", "tiny_font"):
             font = getattr(assets, name)
 
+            # `_font=font` stores this font now. Without it, every copy of the
+            # function would use the last font of the loop.
             def render(text: str, *args: object, _font: pygame.font.Font = font) -> pygame.Surface:
                 """Record each menu line's text, then render it with the real font."""
 
@@ -336,6 +343,7 @@ class MenuBackdropTests(UiTestCase):
         tips = [text for text in rendered if "danger line" in text]
         self.assertEqual(len(tips), 1, rendered)
         self.assertNotIn("red", tips[0].lower())
+        # And the calm end of the line's colours really is not red.
         start = ui.danger_gradient(0.0)
         self.assertFalse(start[0] > 200 and start[1] < 120 and start[2] < 120, start)
 

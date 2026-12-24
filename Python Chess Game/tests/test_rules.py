@@ -65,6 +65,7 @@ class FenTests(unittest.TestCase):
     def test_damaged_fens_are_rejected(self) -> None:
         """Every kind of impossible or malformed FEN raises ValueError."""
 
+        # Each FEN has one thing wrong with it, named by its label.
         bad = {
             "empty": "",
             "too few ranks": "8/8/8/8/8/8/4K2k w - - 0 1",
@@ -152,6 +153,8 @@ class SpecialMoveTests(unittest.TestCase):
         self.assertEqual(position.en_passant, 0)
         self.assertEqual(position.fen().split()[3], "-")
         self.assertEqual(position.zobrist, position.compute_hash())
+        # Two laps of knight moves bring the position back twice more: three
+        # times in all, but only if the first time counts as equal.
         for _lap in range(2):
             play(position, "Nf3", "Nc6", "Ng1", "Nb8")
         self.assertEqual(position.repetition_count(), 3)
@@ -199,6 +202,8 @@ class OutcomeTests(unittest.TestCase):
     def test_insufficient_material(self) -> None:
         """Bare kings, a lone minor piece, or same-coloured bishops cannot mate."""
 
+        # Bare kings, king and knight, king and bishop, and one bishop each on
+        # squares of the same colour.
         drawn = [
             "8/8/8/4k3/8/8/8/4K3 w - - 0 1",
             "8/8/8/4k3/8/8/8/4KN2 w - - 0 1",
@@ -210,6 +215,8 @@ class OutcomeTests(unittest.TestCase):
                 outcome = Position.from_fen(fen).outcome()
                 assert outcome is not None
                 self.assertEqual(outcome.reason, "insufficient_material")
+        # Bishops on opposite colours, two knights, and a pawn: mate is still
+        # possible, however unlikely, so the game goes on.
         playable = ("8/8/3b4/4k3/8/8/8/4KB2 w - - 0 1", "8/8/8/4k3/8/8/8/3NKN2 w - - 0 1",
                     "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1")
         for fen in playable:
@@ -311,7 +318,12 @@ class StateIntegrityTests(unittest.TestCase):
                     break
                 position.push(rng.choice(moves))
                 fens.append(position.fen())
+                # Beginner note: the hash is one number that stands for the
+                # whole position. It is updated a little with every move, which
+                # is fast but easy to get wrong, so it is compared with a hash
+                # worked out from nothing.
                 self.assertEqual(position.zobrist, Position.from_fen(position.fen()).zobrist)
+            # Now undo the whole game, one move at a time.
             while len(fens) > 1:
                 fens.pop()
                 position.pop()

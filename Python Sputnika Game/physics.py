@@ -208,8 +208,10 @@ class PhysicsWorld:
         The launcher sits on the fixed `SPAWN_Y` line, but near the top of a
         circular bubble that line can poke outside the legal circle for larger
         bodies. The point is therefore pulled back inside `R - r - 3`, the same
-        legal circle that `keep_inside`, the wall solver, and the trajectory
-        preview all use, so a fresh body never "snaps" on its first frame.
+        circle that `keep_inside` and the trajectory preview use. It is 1 px
+        tighter than the wall solver's own limit (`R - r - 2`), so the solver
+        has nothing to correct and a fresh body never "snaps" on its first
+        frame.
         """
         point = pygame.Vector2(x, SPAWN_Y)
         offset = point - self.center
@@ -233,6 +235,10 @@ class PhysicsWorld:
         # From the circle equation x^2 + y^2 = r^2, if we know `y` we can solve
         # for the maximum `x` still inside the circle.
         chord_half = math.sqrt(max(0.0, self.radius * self.radius - spawn_offset * spawn_offset))
+        # Inside that chord, leave room for the body itself plus 18 px to
+        # spare. The wall curves inward toward the top, so this alone does not
+        # keep the whole body inside; `spawn_point` pulls it in the rest of the
+        # way.
         horizontal = max(0.0, chord_half - radius - 18.0)
         return self.center.x - horizontal, self.center.x + horizontal
 
@@ -256,6 +262,8 @@ class PhysicsWorld:
         - the initial launch direction,
         - how gravity bends the shot,
         - roughly where the orb will enter the pile.
+
+        With the default 20 steps of 0.055 s it looks about 1.1 seconds ahead.
         """
         # Work on copies so the preview never mutates real gameplay state.
         preview_position = pygame.Vector2(position)
@@ -404,11 +412,16 @@ class PhysicsWorld:
         cell_size = 2.0 * largest_radius + margin
         cells: dict[tuple[int, int], list[int]] = {}
         keys: list[tuple[int, int]] = []
+        # Step 1: drop every body's index into the cell its centre lies in.
+        # Dividing by the cell size and rounding down gives the cell's column
+        # and row.
         for index, body in enumerate(bodies):
             key = (math.floor(body.position.x / cell_size), math.floor(body.position.y / cell_size))
             keys.append(key)
             cells.setdefault(key, []).append(index)
 
+        # Step 2: for each body, look through its own cell and the eight around
+        # it, and keep the bodies that really are close enough.
         pairs: list[tuple[int, int]] = []
         for index, body in enumerate(bodies):
             cell_x, cell_y = keys[index]

@@ -99,7 +99,7 @@ class DrawingTestCase(unittest.TestCase):
 
 
 class HeaderTests(DrawingTestCase):
-    """P1: the header row keeps every button visible."""
+    """The header row keeps every button visible."""
 
     def test_buttons_pack_first_and_labels_match_their_font(self) -> None:
         """The button group claims its space before the labels, in the same font."""
@@ -120,12 +120,16 @@ class HeaderTests(DrawingTestCase):
 
             return build
 
+        # Build the real interface out of fake widgets, so that no window is
+        # needed.
         with mock.patch("solitaire.tk.Frame", side_effect=factory("Frame")), \
                 mock.patch("solitaire.tk.Label", side_effect=factory("Label")), \
                 mock.patch("solitaire.tk.Button", side_effect=factory("Button")), \
                 mock.patch("solitaire.tk.Canvas", side_effect=factory("Canvas")):
             self.app.build_ui()
 
+        # The second frame made is the button group. It must sit in the header
+        # frame and be packed before the first label.
         frames = [entry for entry in created if entry[0] == "Frame"]
         top_frame_widget = next(widget for kind, widget in packs if kind == "Frame")
         button_frame_parent = frames[1][1]
@@ -163,6 +167,8 @@ class HeaderTests(DrawingTestCase):
                 mock.patch("solitaire.tk.Canvas", side_effect=factory("Canvas")):
             self.app.build_ui()
 
+        # The frames are made in this order: the header, the button group, the
+        # status row.
         frames = [widget for kind, _, _, widget in created if kind == "Frame"]
         button_frame, status_frame = frames[1], frames[2]
         header = [
@@ -181,7 +187,7 @@ class HeaderTests(DrawingTestCase):
 
 
 class TableLayoutTests(DrawingTestCase):
-    """P2: the board is centred and the foundations line up with the columns."""
+    """The board is centred and the foundations line up with the columns."""
 
     def test_board_is_centred_in_the_window(self) -> None:
         """The gap left of column 1 equals the gap right of column 7."""
@@ -216,7 +222,7 @@ def calls_named(canvas: mock.Mock, name: str) -> list:
 
 
 class TopBandTests(DrawingTestCase):
-    """P3: the top band leaves room for pile names and card counts."""
+    """The top band leaves room for pile names and card counts."""
 
     def test_felt_ovals_are_painted_before_the_top_band(self) -> None:
         """The decorative ovals sit underneath the band, never over it."""
@@ -273,12 +279,14 @@ class TopBandTests(DrawingTestCase):
 
 
 class CardBackTests(DrawingTestCase):
-    """P4: card-back stripes stay inside the inner frame and are evenly spaced."""
+    """Card-back stripes stay inside the inner frame and are evenly spaced."""
 
     def stripes(self) -> list[tuple[float, float, float, float]]:
         """Draw the pattern at (100, 200) and return each stripe's end points."""
 
         self.app.draw_card_back_pattern(100, 200)
+        # `call[1]` holds a call's plain arguments: the two end points of the
+        # line.
         return [tuple(call[1][:4]) for call in calls_named(self.canvas, "create_line")]
 
     def test_stripes_stay_inside_the_inner_frame(self) -> None:
@@ -302,7 +310,7 @@ class CardBackTests(DrawingTestCase):
 
 
 class CardFaceTests(DrawingTestCase):
-    """P5/P6: the corner index of a face-up card."""
+    """The corner index of a face-up card."""
 
     def corner_texts(self, anchor: str) -> list:
         """Draw Q♥ face up at (100, 200) and return its corner texts with ``anchor``."""
@@ -323,7 +331,7 @@ class CardFaceTests(DrawingTestCase):
         self.assertEqual(label[1][1], 200 + CARD_HEIGHT - 4)
 
     def test_each_corner_prints_the_suit_once(self) -> None:
-        """A corner shows "Q♥" and no second, separate suit pip (P6)."""
+        """A corner shows "Q♥" and no second, separate suit pip."""
 
         for anchor in ("nw", "se"):
             with self.subTest(corner=anchor):
@@ -348,7 +356,7 @@ def contrast_ratio(first: str, second: str) -> float:
 
 
 class EmptyPileTests(DrawingTestCase):
-    """P7: empty-pile placeholders are readable and hint like cards do."""
+    """Empty-pile placeholders are readable and hint like cards do."""
 
     def setUp(self) -> None:
         """Start from an empty board so every pile draws its placeholder."""
@@ -403,7 +411,7 @@ class EmptyPileTests(DrawingTestCase):
 
 
 class WinBannerTests(DrawingTestCase):
-    """P8: the "YOU WIN!" banner sits on a dark rounded plate with a yellow rim."""
+    """The "YOU WIN!" banner sits on a dark rounded plate with a yellow rim."""
 
     def test_banner_text_sits_on_a_plate(self) -> None:
         """A yellow-rimmed plate is drawn first and surrounds the banner text."""
@@ -423,6 +431,7 @@ class WinBannerTests(DrawingTestCase):
         self.assertLess(contrast_ratio(plate[2]["fill"], "#000000"), 2.0)
         self.assertLess(self.canvas.method_calls.index(plate), names.index("create_text"))
 
+        # The plate is a list of x, y, x, y, ...: every other number is an x.
         points = plate[1][0]
         xs, ys = points[0::2], points[1::2]
         text_x, text_y = banner[1][0], banner[1][1]

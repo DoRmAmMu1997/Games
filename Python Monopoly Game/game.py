@@ -380,6 +380,8 @@ class MonopolyGame:
         """
         if amount <= 0 or payer.bankrupt or (payee is not None and payee.bankrupt):
             return
+        # A human chooses for themselves what to sell. The chained comparison
+        # reads: too little cash now, but enough if everything were sold.
         if payer.is_human and (
                 any(debt["payer"] == payer.index for debt in self.debts)
                 or payer.cash < amount <= self._liquidation_value(payer)):
@@ -833,6 +835,9 @@ class MonopolyGame:
             payer = self.players[debt["payer"]]
             if payer.cash < debt["amount"]:
                 break
+            # Money to the Bank simply leaves the game; money to a player
+            # arrives there, and may be exactly what they need for the next
+            # debt.
             payer.cash -= debt["amount"]
             payee = None if debt["payee"] is None else self.players[debt["payee"]]
             if payee is not None:
@@ -841,6 +846,7 @@ class MonopolyGame:
             self._note(f"{payer.name} pays ${debt['amount']} to "
                        f"{'the Bank' if payee is None else payee.name}.")
             self._drop_void_debts()
+        # Something is still unpaid: stay in raise_funds.
         if self.debts:
             return False
         self._continue_after_landing()
@@ -869,6 +875,7 @@ class MonopolyGame:
     # ----------------------------------------------------------------------
     def _step_forward(self, player: Player, steps: int) -> None:
         """Move a player `steps` spaces clockwise, paying $200 for passing GO."""
+        # The 40 spaces form a ring, numbered 0 (GO) to 39.
         new_position = (player.position + steps) % 40
         # `% 40` wraps the position back to the start of the board, so a
         # smaller new position means the token went past GO (position 0).
@@ -1018,7 +1025,11 @@ class MonopolyGame:
     # Buying and auctions
     # ----------------------------------------------------------------------
     def buy_property(self) -> None:
-        """Current player buys the space they just landed on, at list price."""
+        """Current player buys the space they just landed on, at list price.
+
+        Without enough cash the title goes to auction instead, as if the player
+        had declined it.
+        """
         if self.awaiting != "buy_or_auction" or self.pending_purchase is None:
             return
         player = self.current_player
@@ -1043,7 +1054,13 @@ class MonopolyGame:
         self._start_auction(position)
 
     def _start_auction(self, position: int, context: str = "landing") -> None:
-        """Open an ascending-bid auction for a property among all players."""
+        """Open an ascending-bid auction for a property among all players.
+
+        The `auction` dict holds the board `position` for sale, the `active`
+        seats still bidding, the `high_bid` and its `high_bidder` (None before
+        the first bid), the seat whose bid it is (`current`), and the `context`:
+        "landing" for a declined title, "bankruptcy" for one the Bank sells off.
+        """
         bidders = [p.index for p in self.active_players()]
         self.auction = {
             "position": position,
@@ -1097,6 +1114,8 @@ class MonopolyGame:
         if self.awaiting != "auction" or self.auction is None:
             return
         auction = self.auction
+        # Remember where the passer sat, because removing them shifts everyone
+        # behind them one place forward.
         seat = auction["active"].index(auction["current"])
         auction["active"].pop(seat)
         if auction["active"]:
@@ -1128,7 +1147,12 @@ class MonopolyGame:
         self._finish_auction()
 
     def _finish_auction(self) -> None:
-        """Award the auctioned property and return play to the current player."""
+        """Award the auctioned property and return play to the current player.
+
+        With no bids at all the title stays with the Bank. After a bankruptcy
+        there may be more titles waiting: then the next auction starts at once,
+        and the turn only goes on after the last of them.
+        """
         auction = self.auction
         assert auction is not None, "only called while an auction is running"
         position = auction["position"]
@@ -1151,7 +1175,13 @@ class MonopolyGame:
     # Building, mortgaging
     # ----------------------------------------------------------------------
     def asset_actions_for(self, player: Player, position: int) -> dict[str, dict]:
-        """Describe legal management actions and reasons for one owned title."""
+        """Describe what `player` may do with one title, and why not where they may not.
+
+        Returns one entry per action ("build", "sell", "mortgage" and
+        "unmortgage"), each `{"allowed": bool, "reason": str}`. The asset
+        manager greys out its buttons and explains itself from this, so the
+        rules live here only.
+        """
         return {
             "build": self._asset_action(
                 self.can_build(player, position),
@@ -1221,9 +1251,12 @@ class MonopolyGame:
             return "Own the complete color group before building."
         if any(pos in self.mortgaged for pos in board_data.COLOR_GROUPS[space.group]):
             return "Lift group mortgages before building."
+        # Levels 0 to 4 count houses, and 5 means a hotel.
         level = self.houses.get(position, 0)
         if level >= 5:
             return "This street already has a hotel."
+        # Even building: only the least developed streets of the group may go
+        # up.
         group_levels = [self.houses.get(pos, 0)
                         for pos in board_data.COLOR_GROUPS[space.group]]
         if level != min(group_levels):
@@ -1312,7 +1345,11 @@ class MonopolyGame:
         return self._build_blocker(player, position) is None
 
     def build_house(self, position: int) -> bool:
-        """Build one house (or a hotel) on a street the current player owns."""
+        """Build one house (or a hotel) on a street the current player owns.
+
+        Returns True when it was built. `_build_blocker` holds the rules and can
+        say why a building is refused.
+        """
         player = self.current_player
         if self.awaiting not in ("pre_roll", "post_roll") or not self.can_build(player, position):
             return False
@@ -1449,6 +1486,9 @@ class MonopolyGame:
     # ----------------------------------------------------------------------
     def trade_consequence_lines(self, offer: TradeOffer) -> list[str]:
         """Summarise immediate mortgage costs before a trade is accepted."""
+        # Who receives what: the taker gets the `give` side and the proposer
+        # the `get` side. A half-built offer may lack a field; then there is
+        # nothing to say yet.
         try:
             incoming = (
                 (self.players[offer["to"]], offer["give"]["props"]),
@@ -1513,7 +1553,12 @@ class MonopolyGame:
         return self.trade_error(offer) is None
 
     def propose_trade(self, offer: TradeOffer) -> bool:
-        """The current player offers a trade; the target must then respond."""
+        """The current player offers a trade; the target must then respond.
+
+        Returns False for an illegal offer or outside the player's own turn.
+        Otherwise the turn pauses in "trade_response", and `respond_trade` puts
+        it back to where it was.
+        """
         if self.awaiting not in ("pre_roll", "post_roll"):
             return False
         if not self.trade_is_legal(offer):
@@ -1528,7 +1573,12 @@ class MonopolyGame:
         return True
 
     def respond_trade(self, accept: bool) -> None:
-        """The trade target accepts or rejects the pending trade offer."""
+        """The trade target accepts or rejects the pending trade offer.
+
+        The offer is checked again on accepting, so one that is no longer legal
+        counts as rejected. A rejection is remembered per wanted title, so the
+        AI does not ask for the same thing again every turn.
+        """
         if self.awaiting != "trade_response" or self.pending_trade is None:
             return
         offer = self.pending_trade

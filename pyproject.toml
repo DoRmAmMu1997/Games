@@ -43,6 +43,7 @@ known-first-party = [
     "board_render",
     "bot",
     "calibrate",
+    "canvas",
     "cards",
     "chess_rules",
     "effects",
@@ -56,6 +57,8 @@ known-first-party = [
     "physics",
     "pieces",
     "player",
+    "review",
+    "review_screen",
     "rules",
     "settings",
     "simulation",
@@ -63,6 +66,7 @@ known-first-party = [
     "stockfish",
     "ui",
     "visual_theme",
+    "wording",
 ]
 
 [tool.mypy]

@@ -66,6 +66,7 @@ class OfficialRuleFoundationTests(unittest.TestCase):
         give_group(game, player.index, (1, 3))
         player.cash = 0
 
+        # A charge is owed to the Bank, not to another player.
         game.charge(player, 100)
 
         self.assertTrue(player.bankrupt)
@@ -99,6 +100,7 @@ class OfficialRuleFoundationTests(unittest.TestCase):
         game.mortgaged.add(39)
         receiver = game.players[1]
         before = receiver.cash
+        # A gift: the only money that moves is the interest.
         offer: TradeOffer = {
             "from": 0,
             "to": 1,
@@ -118,6 +120,7 @@ class OfficialRuleFoundationTests(unittest.TestCase):
         game = make_game()
         game.owners[39] = 0
         game.mortgaged.add(39)
+        # The same gift of a mortgaged Boardwalk, but nobody has accepted yet.
         offer: TradeOffer = {
             "from": 0,
             "to": 1,

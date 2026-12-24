@@ -74,6 +74,8 @@ class PromptStripTests(ShellTestCase):
         bank_auction._start_auction(39, context="bankruptcy")
         ai_turn = long_name_game(current=1)
         long_theme, long_position = longest_title()
+        # Each entry is a state's name, a game in that state, and the mode the
+        # window is in.
         states: dict[str, tuple[MonopolyGame, str]] = {
             "pre roll": (long_name_game(), "normal"),
             "jail": (jailed, "normal"),
@@ -140,6 +142,8 @@ class BoardLabelTests(ShellTestCase):
         self.assertGreaterEqual(board_render.TILE_LABEL_INSET, 6)
         for theme in board_data.THEME_ORDER:
             with self.subTest(theme=theme):
+                # Collect every problem on the board first, so that one failure
+                # shows them all at once.
                 problems: list[tuple] = []
                 for space in board_data.build_board(theme):
                     font, lines = board_render.tile_label(fonts, space)
@@ -151,6 +155,7 @@ class BoardLabelTests(ShellTestCase):
                         problems.append((space.name, lines, "too wide"))
                     if len(lines) * board_render.label_pitch(font) > depth:
                         problems.append((space.name, lines, "too deep"))
+                    # Something you can buy has its price on the last line.
                     name_lines = lines[:-1] if space.is_ownable else lines
                     if letters("".join(name_lines)) != letters(space.name):
                         problems.append((space.name, lines, "letters lost"))
@@ -265,6 +270,9 @@ class BoardMiddleTests(ShellTestCase):
 
     def clearance(self, rect: pygame.Rect) -> float:
         """Smallest distance from a rect's corners to the title's diagonal centre line."""
+        # The title runs along the diagonal where x + y stays the same. A
+        # point's distance to that line is how much its x + y differs, divided
+        # by the square root of 2.
         cx = cy = board_render.BOARD_CENTER
         return min(abs((x - cx) + (y - cy)) / 2 ** 0.5
                    for x in (rect.left, rect.right) for y in (rect.top, rect.bottom))
@@ -272,6 +280,7 @@ class BoardMiddleTests(ShellTestCase):
     def test_card_and_dice_clear_the_title_inside_the_board_middle(self) -> None:
         """With the longest card text, card and dice stay inside the middle, off the title."""
         fonts = ui.make_fonts()
+        # The title reaches this far to each side of its centre line.
         half_title = fonts["title"].get_height() / 2
         middle = board_render.inner_rect()
         game = long_name_game()
@@ -348,6 +357,8 @@ class DialogSpacingTests(ShellTestCase):
 
         plan = ui.trade_header_plan(fonts, game, app.trade)
 
+        # The centred lines sit one above the other. The two column headers sit
+        # side by side, so they are only checked against the first row.
         centred = [item for item in plan if item[3].centerx == layout["panel"].centerx]
         self.assert_stacked(centred, layout["panel"], first_row - 4)
         for _key, _text, _color, rect in plan:
@@ -429,6 +440,7 @@ class SmoothEdgeTests(ShellTestCase):
         game = long_name_game()
         player = game.players[0]
 
+        # A token on the board, away from other tokens and lines.
         board = pygame.Surface((880, 880))
         board.fill(BOARD_FACE)
         board_render.BoardRenderer(game.board)._draw_tokens(
@@ -437,11 +449,13 @@ class SmoothEdgeTests(ShellTestCase):
             rim_blend(board, (300, 300), board_render.TOKEN_RADIUS,
                       {BOARD_FACE, INK, WHITE, player.token_color}), 0)
 
+        # The single pip in the middle of a die showing 1.
         die = pygame.Surface((60, 60))
         die.fill(WHITE)
         ui._draw_pips(die, die.get_rect(), 1)
         self.assertGreater(rim_blend(die, (30, 30), ui.PIP_RADIUS, {WHITE, INK}), 0)
 
+        # The coloured disc on a player's card in the side panel.
         card = pygame.Surface((400, 130))
         card.fill(PANEL_CARD)
         rect = pygame.Rect(4, 4, 388, 118)
