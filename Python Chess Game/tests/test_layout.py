@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -25,16 +26,19 @@ import pygame
 
 import main
 import ui
+from canvas import ScaledFont
 from chess_rules import WHITE
 from game import ChessGame
 from lessons import LESSONS, TIERS
 from settings import FINAL_BOSS_BLURB, FINAL_BOSS_LEVEL, LEVEL_BLURBS
 
 FONTS = ("dejavusans", "liberationsans", "freesans", "arial")
+# Page scales to check: a small laptop window, normal size, and 1080p, 1440p and 4K fullscreen.
+SCALES = (0.8, 1.0, 1.2, 1.6, 2.4)
 MARGIN = 12  # pixels a label must leave inside its button
 
 
-def lines_needed(font: pygame.font.Font, text: str, width: int) -> int:
+def lines_needed(font: ScaledFont, text: str, width: int) -> int:
     """Return how many wrapped lines ``text`` takes at ``width`` pixels."""
 
     return len(ui.wrap_lines(font, text, width))
@@ -67,12 +71,15 @@ class LayoutTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def fonts_for(self, name: str) -> dict[str, pygame.font.Font]:
-        """Return the app's font set built from the system font ``name``."""
+    def font_sets(self) -> Iterator[tuple[str, dict[str, ScaledFont]]]:
+        """Yield the app's font set for every system font in ``FONTS`` at every page scale."""
 
         real = pygame.font.SysFont
-        with mock.patch.object(pygame.font, "SysFont", lambda _n, size, bold=False: real(name, size, bold=bold)):
-            return ui.make_fonts()
+        for name in FONTS:
+            for scale in SCALES:
+                with mock.patch.object(pygame.font, "SysFont",
+                                       lambda _n, size, bold=False, name=name: real(name, size, bold=bold)):
+                    yield f"{name} x{scale}", ui.make_fonts(scale)
 
     def every_button(self, app: main.ChessApp) -> list[ui.Button]:
         """Return the buttons of every screen, in their widest states."""
@@ -97,8 +104,7 @@ class LayoutTests(unittest.TestCase):
 
         app = main.ChessApp(persist=False, threaded_bot=False, seed=1)
         buttons = self.every_button(app)
-        for name in FONTS:
-            fonts = self.fonts_for(name)
+        for name, fonts in self.font_sets():
             for button in buttons:
                 font = main.tab_font(fonts, button.text, button.rect.width) if button.key.startswith("tier_") \
                     else fonts["button"]
@@ -110,8 +116,8 @@ class LayoutTests(unittest.TestCase):
 
         note = "Stockfish was not found, so our own engine plays this level at full strength."
         width = main.SETUP_CARD_RECT.width - 36
-        for name in FONTS:
-            small = self.fonts_for(name)["small"]
+        for name, fonts in self.font_sets():
+            small = fonts["small"]
             line = small.get_height() + 4
             for blurb in (*LEVEL_BLURBS, FINAL_BOSS_BLURB):
                 with self.subTest(font=name, blurb=blurb[:20]):
@@ -121,8 +127,7 @@ class LayoutTests(unittest.TestCase):
     def test_every_lesson_page_fits(self) -> None:
         """Each page fits the lesson text box, and each title fits in two lines."""
 
-        for name in FONTS:
-            fonts = self.fonts_for(name)
+        for name, fonts in self.font_sets():
             body, header = fonts["body"], fonts["header"]
             for lesson in LESSONS:
                 with self.subTest(font=name, lesson=lesson.key):
@@ -137,12 +142,20 @@ class LayoutTests(unittest.TestCase):
         messages = ("Not quite. Look again: is there something stronger?",
                     "The highlighted piece is the one to move.", "Black to move. Win material.",
                     f"{main.level_title(FINAL_BOSS_LEVEL)} is thinking...", "You lost - insufficient material.")
-        for name in FONTS:
-            body = self.fonts_for(name)["body"]
+        for name, fonts in self.font_sets():
+            body = fonts["body"]
             for message in messages:
                 with self.subTest(font=name, message=message):
                     lines = lines_needed(body, message, main.PANEL_WIDTH)
                     self.assertLessEqual(lines * (body.get_height() + 4), main.PLAY_STATUS_RECT.height + 4)
+
+    def test_the_shortcut_hint_fits_in_two_lines(self) -> None:
+        """Every shortcut, F11 included, is readable under the play buttons."""
+
+        self.assertIn("F11 fullscreen", main.PLAY_HINT)
+        for name, fonts in self.font_sets():
+            with self.subTest(font=name):
+                self.assertLessEqual(lines_needed(fonts["tiny"], main.PLAY_HINT, main.PANEL_WIDTH), 2)
 
 
 if __name__ == "__main__":

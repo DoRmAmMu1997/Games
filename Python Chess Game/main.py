@@ -10,9 +10,10 @@ The app has seven screens, held in ``ChessApp.screen``: ``"menu"``,
 result, drawn over the final position), ``"learn"`` (the lesson list),
 ``"lesson"`` (one lesson's pages and diagrams) and ``"puzzle"``.
 
-Beginner note: everything is drawn onto a fixed 1280x900 "logical" canvas and
-then scaled to the real window. Layout constants below are therefore in
-logical pixels, and mouse positions are converted back into logical pixels
+Beginner note: everything is laid out on a fixed 1280x900 "logical" page.
+``canvas.Canvas`` draws that page at the window's (or, in fullscreen, the
+screen's) real size, so it stays sharp. Layout constants below are therefore
+in logical pixels, and mouse positions are converted back into logical pixels
 before they are compared with buttons or squares.
 
 Sound: ``audio.py`` synthesises every effect and the music; this shell plays
@@ -45,6 +46,7 @@ import openings
 import ui
 from board_render import BoardView
 from bot import BotWorker, StockfishSession, level_settings
+from canvas import Canvas, ScaledFont
 from chess_rules import (
     BISHOP,
     BLACK,
@@ -110,6 +112,7 @@ from settings import (
     SQUARE_SIZE,
     STATS_PATH,
     SUCCESS,
+    TRAY_BG,
     WINDOW_FIT_PADDING,
     WINDOW_TITLE,
     music_notes,
@@ -146,13 +149,15 @@ SETUP_BACK_RECT = pygame.Rect(PANEL_X, 790, PANEL_WIDTH, 46)
 PLAY_OPPONENT_RECT = pygame.Rect(PANEL_X, 36, PANEL_WIDTH, 92)
 PLAY_TRAY_Y = (146, 180)
 PLAY_TRAY_ICON = 28
+PLAY_TRAY_RECT = pygame.Rect(PANEL_X, 142, PANEL_WIDTH, 70)
 PLAY_OPENING_Y = 222
 PLAY_MOVES_RECT = pygame.Rect(PANEL_X, 252, PANEL_WIDTH, 372)
 PLAY_MOVE_ROW = 28
 PLAY_STATUS_RECT = pygame.Rect(PANEL_X, 636, PANEL_WIDTH, 60)
 PLAY_BUTTON_ROWS = (708, 766)
 PLAY_BUTTON_HEIGHT = 48
-PLAY_HINT_Y = 836
+PLAY_HINT_RECT = pygame.Rect(PANEL_X, 832, PANEL_WIDTH, 44)
+PLAY_HINT = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound - F11 fullscreen"
 # Learn: tier tabs, then the tier's lessons as a column of buttons.
 LEARN_TAB_Y = 112
 LEARN_LIST_TOP = 178
@@ -290,6 +295,54 @@ def _window_chrome_size() -> tuple[int, int]:
     return 0, 0
 
 
+def _display_scale() -> float:
+    """Return how much Windows enlarges this display (1.5 for "150%"), or 1.0 elsewhere.
+
+    Beginner note: on a high-resolution screen Windows shows everything
+    larger. A program that does not say it can cope is drawn small and then
+    blown up, which blurs it. ``main`` asks SDL to declare this game
+    "DPI aware", so it gets the real pixels and must do the enlarging itself.
+    96 dots per inch is what Windows calls 100%.
+    """
+
+    if sys.platform == "win32":
+        try:
+            return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+        except (AttributeError, OSError):
+            pass  # older than Windows 10: carry on unscaled
+    return 1.0
+
+
+def _window_size(
+    available_size: tuple[int, int],
+    chrome_size: tuple[int, int],
+    display_scale: float,
+) -> tuple[int, int]:
+    """Return the window size in real pixels: what ``_fit_window_size`` picks, times the display's scale.
+
+    The fit is worked out in Windows' enlarged units, so the window covers the
+    same part of the screen at any display scale and only gains detail.
+    """
+
+    def enlarged_units(size: tuple[int, int]) -> tuple[int, int]:
+        """Convert real pixels into the display's enlarged units."""
+
+        return int(size[0] / display_scale), int(size[1] / display_scale)
+
+    width, height = _fit_window_size(enlarged_units(available_size), enlarged_units(chrome_size))
+    return round(width * display_scale), round(height * display_scale)
+
+
+def _page_rect(surface_size: tuple[int, int]) -> pygame.Rect:
+    """Return where the page goes on a surface: as large as fits in its proportions, and centred."""
+
+    width, height = surface_size
+    scale = min(width / SCREEN_WIDTH, height / SCREEN_HEIGHT)
+    page = pygame.Rect(0, 0, round(SCREEN_WIDTH * scale), round(SCREEN_HEIGHT * scale))
+    page.center = (width // 2, height // 2)
+    return page
+
+
 def _log_error(error: Exception) -> None:
     """Write save/load failures to a small per-user error log.
 
@@ -344,7 +397,7 @@ def load_stats() -> dict:
     Returns a dict with ``results`` (wins, losses and draws per level, keyed
     by the level number as a string, because JSON object keys are always
     strings), ``final_boss_unlocked``, the last ``level`` and ``colour``
-    chosen on the setup screen, and ``sound`` (the sound on/off choice).
+    chosen on the setup screen, and the ``sound`` and ``fullscreen`` choices.
 
     A missing or unreadable file simply gives the defaults. ``sound`` stays on
     unless the file holds a real JSON ``false``, and the Final Boss stays
@@ -358,6 +411,7 @@ def load_stats() -> dict:
         "level": 1,
         "colour": "white",
         "sound": True,
+        "fullscreen": False,
         "lessons_read": [],
         "puzzles_solved": [],
     }
@@ -381,6 +435,7 @@ def load_stats() -> dict:
     if data.get("colour") in COLOUR_CHOICES:
         stats["colour"] = data["colour"]
     stats["sound"] = data.get("sound") is not False
+    stats["fullscreen"] = data.get("fullscreen") is True
     # Keep only names of lessons and puzzles that exist, each once.
     for field, known in (("lessons_read", {lesson.key for lesson in LESSONS}),
                          ("puzzles_solved", {puzzle.key for puzzle in PUZZLES})):
@@ -499,14 +554,12 @@ class ChessApp:
         self.threaded_bot = threaded_bot
         self.instant_bot = False
         self.rng = random.Random(seed)
-        self.window_size = _fit_window_size(_desktop_work_area_size(), _window_chrome_size())
-        self.screen_surface = pygame.display.set_mode(self.window_size)
+        self.stats = load_stats()
+        # The autotest (``persist=False``) must never take over the screen.
+        self._open_display(fullscreen=persist and self.stats["fullscreen"])
         pygame.display.set_caption(WINDOW_TITLE)
         pygame.display.set_icon(_load_icon())
-        # The logical canvas, stored in the window's pixel format (faster to copy).
-        self.window = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
         self.clock = pygame.time.Clock()
-        self.fonts = ui.make_fonts()
         self.running = True
         self.sounds = audio.SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
         self.music = audio.MusicPlayer(music_notes, MUSIC_LOOP_SECONDS, MUSIC_VOLUME)
@@ -545,13 +598,47 @@ class ChessApp:
         self.reply_wait_ms = 0
         self.hint_square: int | None = None
 
-        self.stats = load_stats()
         self.setup_level = int(self.stats["level"])
         if self.setup_level == FINAL_BOSS_LEVEL and not self.stats["final_boss_unlocked"]:
             self.setup_level = LEVEL_COUNT
         self.setup_colour = str(self.stats["colour"])
         # A saved "sound": false silences the bank and the music from the first frame.
         self._apply_sound_setting()
+
+    # ----------------------------------------------------------- display
+    def _open_display(self, fullscreen: bool) -> None:
+        """Open the window, or the whole screen, and fit the page and the fonts to it.
+
+        If the display refuses fullscreen, the game stays in its window: a
+        failed switch must never cost the player their game.
+        """
+
+        surface = None
+        if fullscreen:
+            try:
+                # (0, 0) means "the size the desktop already has", so the
+                # monitor never changes resolution and Alt+Tab stays instant.
+                surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            except pygame.error as error:
+                if self.persist:
+                    _log_error(error)
+        self.fullscreen = surface is not None
+        if surface is None:
+            surface = pygame.display.set_mode(
+                _window_size(_desktop_work_area_size(), _window_chrome_size(), _display_scale()))
+        self.viewport = _page_rect(surface.get_size())
+        scale = self.viewport.width / SCREEN_WIDTH
+        self.window = Canvas(surface, scale, self.viewport.topleft)
+        self.fonts = ui.make_fonts(scale)
+        self.backdrop: pygame.Surface | None = None  # see _draw_backdrop
+
+    def _toggle_fullscreen(self) -> None:
+        """Switch between the window and the whole screen, and remember the choice in stats.json."""
+
+        self._open_display(not self.fullscreen)
+        self.stats["fullscreen"] = self.fullscreen
+        if self.persist:
+            save_stats(self.stats)
 
     # ------------------------------------------------------------- sound
     @property
@@ -606,19 +693,24 @@ class ChessApp:
         return []
 
     def _menu_buttons(self) -> list[ui.Button]:
-        """Play, Resume, Learn, Puzzles, Sound and Quit, stacked down the panel."""
+        """Play, Resume, Learn, Puzzles, Sound beside Fullscreen, and Quit, stacked down the panel."""
 
         def rect(row: int) -> pygame.Rect:
             """Return the rectangle of menu button ``row``."""
 
             return pygame.Rect(PANEL_X, MENU_BUTTON_TOP + row * MENU_BUTTON_STEP, PANEL_WIDTH, MENU_BUTTON_HEIGHT)
 
+        half = (PANEL_WIDTH - 10) // 2
+        sound_rect, fullscreen_rect = rect(4), rect(4)
+        sound_rect.width = fullscreen_rect.width = half
+        fullscreen_rect.right = PANEL_X + PANEL_WIDTH
         return [
             ui.Button(rect(0), "Play", "play"),
             ui.Button(rect(1), "Resume Game", "resume", enabled=has_saved_game()),
             ui.Button(rect(2), "Learn", "learn"),
             ui.Button(rect(3), "Puzzles", "puzzles", enabled=bool(PUZZLES)),
-            ui.Button(rect(4), _toggle_label("Sound", self.sound_on), "toggle_sound"),
+            ui.Button(sound_rect, _toggle_label("Sound", self.sound_on), "toggle_sound"),
+            ui.Button(fullscreen_rect, _toggle_label("Fullscreen", self.fullscreen), "toggle_fullscreen"),
             ui.Button(rect(5), "Quit", "quit"),
         ]
 
@@ -758,7 +850,6 @@ class ChessApp:
                 self._handle_event(event)
             self._update(elapsed)
             self._draw()
-            self._present()
             pygame.display.flip()
             frames += 1
             if max_frames is not None and frames >= max_frames:
@@ -781,23 +872,20 @@ class ChessApp:
         elif event.type == pygame.KEYDOWN:
             self._handle_key(event)
 
-    def _present(self) -> None:
-        """Scale the logical canvas onto the actual OS window."""
-
-        if self.window_size == (SCREEN_WIDTH, SCREEN_HEIGHT):
-            self.screen_surface.blit(self.window, (0, 0))
-        else:
-            pygame.transform.smoothscale(self.window, self.window_size, self.screen_surface)
-
     def _logical_mouse_pos(self) -> tuple[int, int]:
         """Return the mouse position in the same coordinates used by buttons."""
 
         return self._window_to_logical(pygame.mouse.get_pos())
 
     def _window_to_logical(self, pos: tuple[int, int]) -> tuple[int, int]:
-        """Convert a real-window coordinate into the fixed logical layout."""
+        """Convert a real-window coordinate into the fixed logical layout.
 
-        return _window_to_logical_point(pos, self.window_size)
+        In fullscreen the page is centred, so its corner is not the screen's:
+        measure from the page's corner first, then undo the scale.
+        """
+
+        corner = self.viewport.topleft
+        return _window_to_logical_point((pos[0] - corner[0], pos[1] - corner[1]), self.viewport.size)
 
     # ------------------------------------------------------------- input
     def _handle_press(self, pos: tuple[int, int]) -> None:
@@ -828,10 +916,13 @@ class ChessApp:
             self._choose_target(square)
 
     def _handle_key(self, event: pygame.event.Event) -> None:
-        """Keyboard shortcuts: Ctrl+M sound, Esc back, Ctrl+Z takeback, F flip, arrows, promotion letters."""
+        """Shortcuts: F11 fullscreen, Ctrl+M sound, Esc back, Ctrl+Z takeback, F flip, arrows, promotion letters."""
 
         ctrl = bool(event.mod & pygame.KMOD_CTRL)
-        if event.key == pygame.K_m and ctrl:
+        # Alt+Enter comes before plain Enter, which starts a game on the setup screen.
+        if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
+            self._toggle_fullscreen()
+        elif event.key == pygame.K_m and ctrl:
             self._toggle_sound()
         elif event.key == pygame.K_ESCAPE:
             self._escape()
@@ -865,6 +956,8 @@ class ChessApp:
 
         if key == "toggle_sound":
             self._toggle_sound()
+        elif key == "toggle_fullscreen":
+            self._toggle_fullscreen()
         elif key == "quit":
             self.running = False
         elif key in ("play", "new_game"):
@@ -1269,11 +1362,7 @@ class ChessApp:
     def _draw(self) -> None:
         """Draw the current screen onto the logical canvas."""
 
-        surface = self.window
-        surface.fill(BACKGROUND)
-        pygame.draw.circle(surface, BACKGROUND_GLOW, (self.view.rect.centerx, self.view.rect.centery), 520)
-        pygame.draw.rect(surface, PANEL_BG, PANEL_RECT, border_radius=18)
-        pygame.draw.rect(surface, PANEL_EDGE, PANEL_RECT, 2, border_radius=18)
+        self._draw_backdrop()
         if self.screen in ("menu", "setup", "learn"):
             self._draw_board(decorative=True)
             if self.screen == "menu":
@@ -1304,11 +1393,30 @@ class ChessApp:
         if self.screen == "learn":
             self._draw_learn_marks(mouse)
 
+    def _draw_backdrop(self) -> None:
+        """Draw what every screen shares: the background, the panel and the empty board.
+
+        Beginner note: these never change, yet they are most of the picture, so
+        they are drawn once and kept; every later frame just copies that
+        picture, which is much faster on a large screen. ``_open_display``
+        forgets it, because a new display needs it at a new size.
+        """
+
+        window = self.window
+        if self.backdrop is None:
+            window.fill(BACKGROUND)
+            window.circle(BACKGROUND_GLOW, self.view.rect.center, 520)
+            window.rect(PANEL_BG, PANEL_RECT, border_radius=18)
+            window.rect(PANEL_EDGE, PANEL_RECT, 2, border_radius=18)
+            self.view.draw_squares(window)
+            self.backdrop = window.surface.copy()
+        window.surface.blit(self.backdrop, (0, 0))
+
     def _draw_button(self, button: ui.Button, mouse: tuple[int, int]) -> None:
         """Draw one button, highlighting the chosen colour on the setup screen."""
 
         if button.key == f"colour_{self.setup_colour}" and self.screen == "setup":
-            pygame.draw.rect(self.window, GOLD, button.rect, border_radius=8)
+            self.window.rect(GOLD, button.rect, border_radius=8)
             ui.draw_text(self.window, self.fonts["button"], button.text, button.rect.center, INK, center=True)
             return
         button.draw(self.window, self.fonts, mouse)
@@ -1350,10 +1458,10 @@ class ChessApp:
             t = 1 - (1 - t) ** 3  # ease out: fast at first, settling gently
             x = start[0] + (end[0] - start[0]) * t
             y = start[1] + (end[1] - start[1]) * t
-            self.window.blit(piece_surface(self.anim["piece"], size), (x, y))
+            self.window.piece(self.anim["piece"], (x, y), size)
         if self.dragging and self.selected is not None:
             piece = position.piece_at(self.selected)
-            self.window.blit(piece_surface(piece, size), (self.drag_pos[0] - size // 2, self.drag_pos[1] - size // 2))
+            self.window.piece(piece, (self.drag_pos[0] - size // 2, self.drag_pos[1] - size // 2), size)
 
     def _draw_menu(self) -> None:
         """Title, tagline and the player's record."""
@@ -1366,7 +1474,7 @@ class ChessApp:
         losses = sum(record["losses"] for record in self.stats["results"].values())
         draws = sum(record["draws"] for record in self.stats["results"].values())
         card = pygame.Rect(PANEL_X, MENU_RECORD_Y, PANEL_WIDTH, 100)
-        pygame.draw.rect(self.window, PANEL_CARD, card, border_radius=12)
+        self.window.rect(PANEL_CARD, card, border_radius=12)
         ui.draw_text(self.window, self.fonts["small"], f"Record: {wins} won, {losses} lost, {draws} drawn",
                      (card.x + 16, card.y + 16), WHITE_TEXT)
         boss = ("The Final Boss is awake." if self.stats["final_boss_unlocked"]
@@ -1389,15 +1497,15 @@ class ChessApp:
             rect = _notch_rect(number, shown)
             boss = number == FINAL_BOSS_LEVEL
             fill = (BOSS_PURPLE if boss else GOLD) if number <= self.setup_level else PANEL_CARD
-            pygame.draw.rect(window, fill, rect, border_radius=6)
+            window.rect(fill, rect, border_radius=6)
             edge = WHITE_TEXT if rect.collidepoint(mouse) or number == self.setup_level else PANEL_EDGE
-            pygame.draw.rect(window, edge, rect, 2, border_radius=6)
+            window.rect(edge, rect, 2, border_radius=6)
         title = level_title(self.setup_level)
         ui.draw_text(window, fonts["header"], title,
                      (PANEL_X + PANEL_WIDTH // 2, SETUP_STEPPER_Y + SETUP_STEPPER_SIZE // 2),
                      BOSS_PURPLE if self.setup_level == FINAL_BOSS_LEVEL else WHITE_TEXT, center=True)
         card = SETUP_CARD_RECT
-        pygame.draw.rect(window, PANEL_CARD, card, border_radius=12)
+        window.rect(PANEL_CARD, card, border_radius=12)
         ui.draw_text(window, fonts["body"], self._strength_text(self.setup_level), (card.x + 18, card.y + 16), GOLD)
         ui.draw_wrapped(window, fonts["small"], level_blurb(self.setup_level),
                         pygame.Rect(card.x + 18, card.y + 56, card.width - 36, 100), WHITE_TEXT)
@@ -1417,7 +1525,7 @@ class ChessApp:
         assert game is not None
         window, fonts = self.window, self.fonts
         card = PLAY_OPPONENT_RECT
-        pygame.draw.rect(window, PANEL_CARD, card, border_radius=12)
+        window.rect(PANEL_CARD, card, border_radius=12)
         boss = game.level == FINAL_BOSS_LEVEL
         ui.draw_text(window, fonts["header"], level_title(game.level), (card.x + 16, card.y + 12),
                      BOSS_PURPLE if boss else WHITE_TEXT)
@@ -1435,11 +1543,9 @@ class ChessApp:
         ui.draw_wrapped(window, fonts["body"], self._status_text(), PLAY_STATUS_RECT, WHITE_TEXT)
         note = self._stockfish_note(game.level)
         if note:
-            ui.draw_wrapped(window, fonts["tiny"], note, pygame.Rect(PANEL_X, PLAY_HINT_Y, PANEL_WIDTH, 44), DANGER)
+            ui.draw_wrapped(window, fonts["tiny"], note, PLAY_HINT_RECT, DANGER)
         else:
-            hint = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound"
-            ui.draw_text(window, fonts["tiny"], ui.ellipsize(fonts["tiny"], hint, PANEL_WIDTH), (PANEL_X, PLAY_HINT_Y),
-                         DISABLED)
+            ui.draw_wrapped(window, fonts["tiny"], PLAY_HINT, PLAY_HINT_RECT, DISABLED)
 
     def _draw_learn(self) -> None:
         """The Learn screen: a title, the chosen tier's tab lit, read lessons ticked, overall progress."""
@@ -1462,13 +1568,13 @@ class ChessApp:
             if button.key.startswith("tier_"):
                 chosen = button.key == f"tier_{self.learn_tier}"
                 hovered = button.rect.collidepoint(mouse)
-                pygame.draw.rect(self.window, GOLD if chosen else PANEL_CARD, button.rect, border_radius=8)
-                pygame.draw.rect(self.window, WHITE_TEXT if hovered else PANEL_EDGE, button.rect, 2, border_radius=8)
+                self.window.rect(GOLD if chosen else PANEL_CARD, button.rect, border_radius=8)
+                self.window.rect(WHITE_TEXT if hovered else PANEL_EDGE, button.rect, 2, border_radius=8)
                 font = tab_font(self.fonts, button.text, button.rect.width)
                 label = ui.ellipsize(font, button.text, button.rect.width - 8)
                 ui.draw_text(self.window, font, label, button.rect.center, INK if chosen else WHITE_TEXT, center=True)
             elif button.key.removeprefix("lesson_") in read:
-                pygame.draw.circle(self.window, SUCCESS, (button.rect.right - 18, button.rect.centery), 7)
+                self.window.circle(SUCCESS, (button.rect.right - 18, button.rect.centery), 7)
 
     def _draw_lesson(self) -> None:
         """The open lesson: its diagram on the board, its text and page number in the panel."""
@@ -1500,11 +1606,11 @@ class ChessApp:
         for star in range(3):
             centre = (PANEL_X + PANEL_WIDTH - 80 + star * 26, 108)
             if star < puzzle.difficulty:
-                pygame.draw.circle(window, GOLD, centre, 9)
+                window.circle(GOLD, centre, 9)
             else:
-                pygame.draw.circle(window, PANEL_EDGE, centre, 9, 2)
+                window.circle(PANEL_EDGE, centre, 9, 2)
         if run.solved:
-            pygame.draw.circle(window, SUCCESS, (PANEL_X + 10, 160), 10)
+            window.circle(SUCCESS, (PANEL_X + 10, 160), 10)
         ui.draw_wrapped(window, fonts["body"], self.message, PUZZLE_TEXT_RECT, SUCCESS if run.solved else WHITE_TEXT)
         solved = len(self.stats["puzzles_solved"])
         ui.draw_text(window, fonts["small"], f"Solved: {solved} of {len(PUZZLES)}",
@@ -1537,17 +1643,19 @@ class ChessApp:
         assert game is not None
         top_colour = -(game.human_colour or WHITE)
         values = {PAWN: 1, KNIGHT: 3, BISHOP: 3, ROOK: 5, QUEEN: 9}
+        if game.captures:
+            self.window.rect(TRAY_BG, PLAY_TRAY_RECT, border_radius=8)
         for row, colour in enumerate((top_colour, -top_colour)):
             taken = sorted((piece for piece in game.captures if piece * colour < 0), key=lambda p: -values[abs(p)])
-            x = PANEL_X
+            x = PANEL_X + 6
             for piece in taken:
-                self.window.blit(piece_surface(piece, PLAY_TRAY_ICON), (x, PLAY_TRAY_Y[row]))
+                self.window.piece(piece, (x, PLAY_TRAY_Y[row]), PLAY_TRAY_ICON)
                 x += PLAY_TRAY_ICON * 2 // 3
             gained = sum(values[abs(piece)] for piece in taken)
             lost = sum(values[abs(piece)] for piece in game.captures if piece * colour > 0)
             if gained > lost:
-                ui.draw_text(self.window, self.fonts["small"], f"+{gained - lost}", (x + 10, PLAY_TRAY_Y[row] + 4),
-                             SUCCESS)
+                ui.draw_text(self.window, self.fonts["small"], f"+{gained - lost}", (x + 14, PLAY_TRAY_Y[row] + 4),
+                             WHITE_TEXT)
 
     def _draw_move_list(self) -> None:
         """Draw the moves in numbered pairs, scrolled so the latest are visible."""
@@ -1555,7 +1663,7 @@ class ChessApp:
         game = self.game
         assert game is not None
         rect = PLAY_MOVES_RECT
-        pygame.draw.rect(self.window, PANEL_CARD, rect, border_radius=12)
+        self.window.rect(PANEL_CARD, rect, border_radius=12)
         sans = list(game.sans)
         fields = game.start_fen.split()
         if fields[1] == "b":
@@ -1593,14 +1701,13 @@ class ChessApp:
 
         game = self.game
         assert game is not None
-        dim = pygame.Surface(self.view.rect.size, pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 140))
-        self.window.blit(dim, self.view.rect)
+        with self.window.layer(self.view.rect) as dim:
+            dim.fill((0, 0, 0, 140))
         colour = game.position.side
         for kind, rect in _promotion_rects(self.view):
-            pygame.draw.rect(self.window, PANEL_CARD, rect, border_radius=12)
-            pygame.draw.rect(self.window, GOLD, rect, 3, border_radius=12)
-            self.window.blit(piece_surface(kind * colour, rect.width - 16), (rect.x + 8, rect.y + 8))
+            self.window.rect(PANEL_CARD, rect, border_radius=12)
+            self.window.rect(GOLD, rect, 3, border_radius=12)
+            self.window.piece(kind * colour, (rect.x + 8, rect.y + 8), rect.width - 16)
         ui.draw_text(self.window, self.fonts["header"], "Promote to:",
                      (self.view.rect.centerx, self.view.rect.centery - PROMOTION_TILE), WHITE_TEXT, center=True)
 
@@ -1610,11 +1717,10 @@ class ChessApp:
         game = self.game
         assert game is not None
         plaque = _over_plaque_rect(self.view)
-        shade = pygame.Surface(self.view.rect.size, pygame.SRCALPHA)
-        shade.fill((0, 0, 0, 110))
-        self.window.blit(shade, self.view.rect)
-        pygame.draw.rect(self.window, PANEL_BG, plaque, border_radius=18)
-        pygame.draw.rect(self.window, GOLD, plaque, 3, border_radius=18)
+        with self.window.layer(self.view.rect) as shade:
+            shade.fill((0, 0, 0, 110))
+        self.window.rect(PANEL_BG, plaque, border_radius=18)
+        self.window.rect(GOLD, plaque, 3, border_radius=18)
         assert game.outcome is not None
         result = game.result_for_human()
         headline = {"win": "You win!", "loss": "You lost", "draw": "Draw"}.get(result or "draw", "Game over")
@@ -1638,7 +1744,7 @@ class ChessApp:
 PROMOTION_KEYS = {pygame.K_q: QUEEN, pygame.K_r: ROOK, pygame.K_b: BISHOP, pygame.K_n: KNIGHT}
 
 
-def tab_font(fonts: dict[str, pygame.font.Font], text: str, width: int) -> pygame.font.Font:
+def tab_font(fonts: dict[str, ScaledFont], text: str, width: int) -> ScaledFont:
     """Return the small font if ``text`` fits a tab ``width`` wide (with margin), else the tiny one."""
 
     return fonts["small"] if fonts["small"].size(text)[0] <= width - 12 else fonts["tiny"]
@@ -1716,6 +1822,11 @@ def main() -> None:
     is always closed cleanly.
     """
 
+    # Ask for real pixels on a scaled Windows display (see ``_display_scale``).
+    # SDL reads this when pygame starts, and other systems ignore it. "system"
+    # rather than "permonitor": with the latter SDL resizes the window by
+    # itself whenever it is dragged to a screen with a different scale.
+    os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "system")
     audio.init_mixer()
     pygame.init()
     audio.reserve_channels()

@@ -52,6 +52,8 @@ BACKGROUND_GLOW = (44, 48, 64)
 PANEL_BG = (34, 37, 48)
 PANEL_CARD = (46, 50, 64)
 PANEL_EDGE = (84, 90, 112)
+# Behind the captured pieces: light enough for the black ones, dark enough for the white ones.
+TRAY_BG = (114, 120, 142)
 INK = (22, 22, 26)
 WHITE = (238, 240, 245)
 SOFT = (176, 182, 198)

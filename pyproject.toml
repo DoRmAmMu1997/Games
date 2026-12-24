@@ -43,6 +43,7 @@ known-first-party = [
     "board_render",
     "bot",
     "calibrate",
+    "canvas",
     "cards",
     "chess_rules",
     "effects",

@@ -17,7 +17,9 @@ if str(GAME_DIR) not in sys.path:
 import pygame
 
 import pieces
+import settings
 from board_render import BoardView
+from canvas import Canvas, ScaledFont
 from chess_rules import KING, PAWN, SQUARES, Position, parse_square, square_name
 
 
@@ -61,6 +63,32 @@ class PieceArtTests(unittest.TestCase):
                 pieces.piece_surface(piece, size)
 
 
+def contrast(first: tuple[int, ...], second: tuple[int, ...]) -> float:
+    """Return the WCAG contrast ratio of two colours (1 = the same, 21 = black on white)."""
+
+    def luminance(colour: tuple[int, ...]) -> float:
+        """Return how bright a colour looks, from 0 to 1."""
+
+        parts = [value / 255 for value in colour[:3]]
+        red, green, blue = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+class TrayColourTests(unittest.TestCase):
+    """Captured pieces of both colours can be told from the tray they lie in."""
+
+    def test_both_colours_stand_out(self) -> None:
+        """Black pieces used to vanish on the dark panel; 3 to 1 is the usual minimum for graphics."""
+
+        for name, colour in (("black pieces", settings.PIECE_BLACK_FILL), ("white pieces", settings.PIECE_WHITE_FILL),
+                             ("the material count", settings.WHITE)):
+            with self.subTest(name):
+                self.assertGreaterEqual(contrast(settings.TRAY_BG, colour), 3)
+
+
 class BoardGeometryTests(unittest.TestCase):
     """Squares map to screen rectangles and back, the right way up or flipped."""
 
@@ -93,9 +121,9 @@ class BoardGeometryTests(unittest.TestCase):
 
         pygame.init()
         surface = pygame.Surface((420, 420))
-        font = pygame.font.SysFont("arial", 12)
+        font = ScaledFont("arial", 12)
         view = BoardView((10, 10), 50)
-        view.draw(surface, Position.start(), font, selected=parse_square("e2"),
+        view.draw(Canvas(surface), Position.start(), font, selected=parse_square("e2"),
                   targets={parse_square("e3"): False, parse_square("e4"): True},
                   last_move=(parse_square("d7"), parse_square("d5")), check_square=parse_square("e1"),
                   hidden=frozenset({parse_square("g1")}))
@@ -118,7 +146,7 @@ class DiagramTests(unittest.TestCase):
 
         surface = pygame.Surface((420, 420))
         view = BoardView((10, 10), 50)
-        view.draw(surface, Position.from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), pygame.font.SysFont("arial", 12),
+        view.draw(Canvas(surface), Position.from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), ScaledFont("arial", 12),
                   **extras)  # type: ignore[arg-type]
         return surface
 

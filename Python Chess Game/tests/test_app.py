@@ -32,6 +32,7 @@ from game import ChessGame
 from settings import (
     BOT_MAX_THINK_MS,
     BOT_MIN_DELAY_MS,
+    DARK_SQUARE,
     FINAL_BOSS_LEVEL,
     LEVEL_COUNT,
     PUZZLE_REPLY_DELAY_MS,
@@ -141,7 +142,7 @@ class MenuAndSetupTests(AppTestCase):
 
         app = self.make_app()
         self.assertEqual([button.key for button in app.buttons()],
-                         ["play", "resume", "learn", "puzzles", "toggle_sound", "quit"])
+                         ["play", "resume", "learn", "puzzles", "toggle_sound", "toggle_fullscreen", "quit"])
         self.assertFalse(self.button(app, "resume").enabled)
         self.press_button(app, "quit")
         self.assertFalse(app.running)
@@ -811,7 +812,6 @@ class DrawingAndWindowTests(AppTestCase):
         app._draw()
         app._update(1)
         app._draw()
-        app._present()
 
     def test_window_fits_and_points_map_both_ways(self) -> None:
         """The window shrinks to a small desktop, and clicks map back to the canvas."""
@@ -851,6 +851,174 @@ class DrawingAndWindowTests(AppTestCase):
         """Game over has its own jingle, so it is not mapped to an effect."""
 
         self.assertEqual(main.event_sounds(["capture", "check", "game_over"]), ["capture", "check"])
+
+
+class FullscreenTests(AppTestCase):
+    """F11, Alt+Enter and the menu button switch between the window and the whole screen."""
+
+    SCREEN = (1920, 1080)
+
+    def setUp(self) -> None:
+        """Pretend the monitor is 1920x1080 (the dummy video driver has no real screen)."""
+
+        super().setUp()
+        real_set_mode = pygame.display.set_mode
+        self.modes: list[tuple[tuple[int, int], int]] = []
+
+        def set_mode(size: tuple[int, int] = (0, 0), flags: int = 0) -> pygame.Surface:
+            """Record the request; a (0, 0) fullscreen request opens the whole pretend monitor."""
+
+            self.modes.append((size, flags))
+            return real_set_mode(self.SCREEN if flags & pygame.FULLSCREEN else size)
+
+        patcher = mock.patch.object(pygame.display, "set_mode", set_mode)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def key(self, app: main.ChessApp, key: int, mod: int = 0) -> None:
+        """Press a key."""
+
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod))
+
+    def test_every_way_in_and_out(self) -> None:
+        """F11, Alt+Enter and the menu button each toggle, and the label follows."""
+
+        app = self.make_app()
+        self.assertFalse(app.fullscreen)
+        self.assertEqual(self.button(app, "toggle_fullscreen").text, "Fullscreen: Off")
+        self.key(app, pygame.K_F11)
+        self.assertTrue(app.fullscreen)
+        self.assertEqual(self.modes[-1], ((0, 0), pygame.FULLSCREEN))
+        self.assertEqual(self.button(app, "toggle_fullscreen").text, "Fullscreen: On")
+        self.key(app, pygame.K_RETURN, pygame.KMOD_ALT)
+        self.assertFalse(app.fullscreen)
+        self.assertEqual(self.modes[-1][1], 0)
+        self.press_button(app, "toggle_fullscreen")
+        self.assertTrue(app.fullscreen)
+
+    def test_alt_enter_on_the_setup_screen_does_not_start_a_game(self) -> None:
+        """Enter alone starts the game there; with Alt it only switches the display."""
+
+        app = self.make_app()
+        app._on_button("play")
+        self.key(app, pygame.K_RETURN, pygame.KMOD_ALT)
+        self.assertEqual((app.screen, app.fullscreen), ("setup", True))
+
+    def test_the_page_is_centred_and_as_large_as_fits(self) -> None:
+        """On 1920x1080 the 1280x900 page becomes 1536x1080, with equal space left and right."""
+
+        app = self.make_app()
+        self.key(app, pygame.K_F11)
+        self.assertEqual(app.viewport, pygame.Rect(192, 0, 1536, 1080))
+        self.assertEqual(main._page_rect((1280, 1600)), pygame.Rect(0, 350, 1280, 900))
+        app._draw()
+        surface = app.window.surface
+        self.assertEqual(surface.get_at((2, 2))[:3], main.BACKGROUND)  # the side is background, not black
+
+    def test_the_kept_background_follows_the_display(self) -> None:
+        """The empty board is drawn once and kept; after a switch it is redrawn at the new size."""
+
+        app = self.make_app()
+        app._draw()
+        kept = app.backdrop
+        app._draw()
+        self.assertIs(app.backdrop, kept)
+        self.key(app, pygame.K_F11)
+        app._draw()
+        assert app.backdrop is not None
+        self.assertEqual(app.backdrop.get_size(), self.SCREEN)
+        d4 = app.view.square_rect(parse_square("d4")).center  # an empty dark square
+        real = (192 + round(d4[0] * 1.2), round(d4[1] * 1.2))
+        self.assertEqual(app.window.surface.get_at(real)[:3], DARK_SQUARE)
+
+    def test_clicks_land_on_the_right_square_in_fullscreen(self) -> None:
+        """A real-pixel click on e2 picks up the e2 pawn."""
+
+        app = self.make_app()
+        self.start(app)
+        self.key(app, pygame.K_F11)
+        page_x, page_y = self.centre(app, "e2")
+        real = (192 + round(page_x * 1.2), round(page_y * 1.2))
+        app._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=real))
+        self.assertEqual(app.selected, parse_square("e2"))
+
+    def test_the_choice_is_remembered(self) -> None:
+        """Quitting in fullscreen starts the next session in fullscreen."""
+
+        app = self.make_app()
+        self.key(app, pygame.K_F11)
+        self.assertTrue(self.make_app().fullscreen)
+        self.key(app, pygame.K_F11)
+        self.assertFalse(self.make_app().fullscreen)
+
+    def test_a_non_persisting_app_starts_in_a_window_and_never_writes(self) -> None:
+        """The autotest ignores a saved fullscreen choice, and toggling there is not saved."""
+
+        self.key(self.make_app(), pygame.K_F11)
+        before = self.files()
+        app = self.make_app(persist=False)
+        self.assertFalse(app.fullscreen)
+        self.key(app, pygame.K_F11)
+        self.key(app, pygame.K_F11)
+        self.assertEqual(self.files(), before)
+
+    def test_a_refused_fullscreen_stays_in_the_window(self) -> None:
+        """If the display cannot switch, the game carries on in its window and logs why."""
+
+        app = self.make_app()
+        works = pygame.display.set_mode
+
+        def refuse(size: tuple[int, int] = (0, 0), flags: int = 0) -> pygame.Surface:
+            """Fail for fullscreen only."""
+
+            if flags & pygame.FULLSCREEN:
+                raise pygame.error("no fullscreen here")
+            return works(size, flags)
+
+        with mock.patch.object(pygame.display, "set_mode", refuse):
+            self.key(app, pygame.K_F11)
+        self.assertFalse(app.fullscreen)
+        self.assertIn("no fullscreen here", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        app._draw()
+
+    def test_a_scaled_windows_display_gets_real_pixels(self) -> None:
+        """At 150% the window covers the same area as before but has 1.5 times the pixels."""
+
+        plain = main._window_size((1280, 760), (16, 40), 1.0)
+        sharp = main._window_size((1920, 1140), (24, 60), 1.5)
+        self.assertEqual(plain, main._fit_window_size((1280, 760), (16, 40)))
+        self.assertEqual(sharp, (round(plain[0] * 1.5), round(plain[1] * 1.5)))
+        self.assertEqual(main._window_size((3840, 2100), (32, 80), 2.0), (2 * SCREEN_WIDTH, 2 * SCREEN_HEIGHT))
+        self.assertEqual(main._display_scale(), 1.0)  # not Windows: nothing to correct
+
+    def test_the_display_scale_is_read_from_windows(self) -> None:
+        """144 dots per inch is 150%; a Windows too old for the call counts as 100%."""
+
+        user32 = mock.Mock()
+        user32.GetDpiForSystem.return_value = 144
+        with mock.patch.object(main.sys, "platform", "win32"):
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=user32))):
+                self.assertEqual(main._display_scale(), 1.5)
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=object()))):
+                self.assertEqual(main._display_scale(), 1.0)
+
+    def test_dpi_awareness_is_requested_before_pygame_starts(self) -> None:
+        """SDL only reads the request while starting, so it must be in place by then."""
+
+        seen: list[str | None] = []
+
+        def start_pygame() -> None:
+            """Note what SDL would read at this moment."""
+
+            seen.append(os.environ.get("SDL_WINDOWS_DPI_AWARENESS"))
+
+        with mock.patch.dict(os.environ, {"CHESS_AUTOTEST": "1"}), \
+                mock.patch.object(main.pygame, "init", start_pygame), \
+                mock.patch.object(main.audio, "init_mixer"), mock.patch.object(main.audio, "reserve_channels"), \
+                mock.patch.object(main, "ChessApp"), mock.patch.object(main.pygame, "quit"):
+            os.environ.pop("SDL_WINDOWS_DPI_AWARENESS", None)
+            main.main()
+        self.assertEqual(seen, ["system"])
 
 
 if __name__ == "__main__":
