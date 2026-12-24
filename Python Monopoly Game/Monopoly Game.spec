@@ -1,10 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+# PyInstaller reads this file to build a single windowed executable. The game
+# draws its art and makes its sounds in code, so the window icon is the only
+# file to bundle.
+
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
+    # The window icon PNG is read at runtime through main._resource_path; the
+    # .ico below is consumed by PyInstaller itself for the .exe file icon.
     datas=[('monopoly_icon.png', '.')],
     hiddenimports=[],
     hookspath=[],
@@ -29,7 +35,7 @@ exe = EXE(
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,
+    console=False,  # open as a normal desktop app without a terminal window
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

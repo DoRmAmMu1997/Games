@@ -1,6 +1,7 @@
 # Development / CI toolchain, exact-pinned so local runs match CI.
-# Runtime deps live in each game's own requirements.txt (pygame-ce);
-# Solitaire needs only the standard library.
+# The games' own needs live in each game's requirements.txt: pygame-ce for
+# all five (Solitaire uses it only for sound and draws with tkinter, which
+# comes with Python).
 ruff==0.17.7
 mypy==2.4.1
 bandit==1.9.4

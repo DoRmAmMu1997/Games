@@ -46,8 +46,9 @@ python -m unittest discover -s tests
 The pygame games read `SDL_VIDEODRIVER=dummy` for fully headless runs, and
 each has an autotest mode (`LUDO_AUTOTEST=1`, `MONOPOLY_AUTOTEST=1`,
 `ORBITAL_ORCHARD_AUTOTEST=1`, `CHESS_AUTOTEST=1`) that plays a short
-hidden-window session as a smoke test. Solitaire's rules model never touches tkinter, so its suite needs
-no display at all.
+hidden-window session as a smoke test. Solitaire's suite never opens a
+window, so it needs no display at all, but Python's `tkinter` module must be
+installed, because the game file imports it.
 
 ## Build a standalone .exe
 
@@ -75,22 +76,35 @@ See each game's README for the exact filename and per-game notes.
 Every game stores progress in its own per-user folder so nothing is lost
 when the `.exe` is moved or rebuilt:
 
-- `%APPDATA%\Orbital Orchard\save_data.json` — high score, games played, best tier.
-- `%APPDATA%\Klondike Solitaire\solitaire_high_score.json` — high score, lifetime wins / losses.
+- `%APPDATA%\Orbital Orchard\save_data.json` — high score, games played, best tier, sound setting.
+- `%APPDATA%\Klondike Solitaire\solitaire_high_score.json` — high score, lifetime wins / losses, sound setting.
 - `%APPDATA%\Monopoly\stats.json` — lifetime games / wins.
 - `%APPDATA%\Monopoly\savegame.json` — one in-progress saved Monopoly game.
-- `%APPDATA%\Ludo\stats.json` — lifetime games, wins, player-count mix, average turns.
+- `%APPDATA%\Monopoly\options.json` — sound setting.
+- `%APPDATA%\Ludo\stats.json` — lifetime games, wins, player-count mix, average turns, sound setting.
 - `%APPDATA%\Ludo\savegame.json` — one in-progress saved Ludo game.
-- `%APPDATA%\Chess\stats.json` — results per level, the Final Boss unlock, your last choices.
+- `%APPDATA%\Chess\stats.json` — results per level, the Final Boss unlock, lessons read, puzzles solved,
+  your last choices, sound and fullscreen settings.
 - `%APPDATA%\Chess\savegame.json` — the in-progress Chess game.
 - `%APPDATA%\Chess\history.json` — your last five finished games and their analysis.
+
+If saving ever fails (a full disk, say), the game carries on and notes the
+reason in `error.log` in the same folder. A Ludo, Monopoly or Chess save that
+turns out to be damaged is renamed to `savegame.bad.json` rather than deleted.
+Linux and macOS have no `%APPDATA%`; there the same folders are made in your
+home folder.
 
 ## Repository layout
 
 ```
 Games/
 ├── README.md                    -- this file
+├── AGENTS.md / CLAUDE.md        -- how to work on the code: conventions and checks
 ├── LICENSE                      -- MIT license
+├── pyproject.toml               -- settings of the code checkers (ruff, mypy, bandit)
+├── requirements-dev.txt         -- the tools that run the tests and checks
+├── .pre-commit-config.yaml      -- optional checks before each commit
+├── .github/                     -- automatic checks and dependency updates on GitHub
 ├── .gitignore
 ├── Python Sputnika Game/        -- Orbital Orchard (pygame)
 ├── Python Solitaire Game/       -- Klondike Solitaire (tkinter)
@@ -99,16 +113,18 @@ Games/
 └── Python Chess Game/           -- Chess (pygame)
 ```
 
-Generated `.exe` files, save-data JSON, `build/`, `dist/` and `__pycache__/`
-directories are kept out of the repository by `.gitignore` — only the
-source ships here.
+Generated `.exe` files and the `build/`, `dist/` and `__pycache__/` folders
+are kept out of the repository by `.gitignore` — only the source ships here.
+Your saves are never part of it either: they live under `%APPDATA%` (see
+above).
 
 ## Notes
 
-All visuals are drawn procedurally (no external image files required).
-Comments throughout the code are deliberately beginner-friendly: docstrings
-on every method, inline explanations on non-obvious logic, and tuning knobs
-grouped together at the top of each `settings.py`-style file.
+All visuals are drawn by code; the only image files are the window and `.exe`
+icons. Comments throughout the code are deliberately beginner-friendly:
+docstrings on every method, inline explanations on non-obvious logic, and
+tuning knobs grouped together in each game's `settings.py` (for Solitaire, at
+the top of `solitaire.py`).
 
 The games were written collaboratively with Claude Code (Anthropic) and
 Codex (OpenAI); the original Codex output supplied the playable base, and

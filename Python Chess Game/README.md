@@ -183,7 +183,10 @@ short of Level 10), and the game says so on screen.
     history.json     your last five finished games and their analysis
 ```
 
-The path is the same from source and from a packaged `.exe`.
+The path is the same from source and from a packaged `.exe`. A save or
+history file that turns out to be damaged is renamed (to `savegame.bad.json`
+or `history.bad.json`), and the reason is noted in `error.log` in the same
+folder.
 
 ## Test
 

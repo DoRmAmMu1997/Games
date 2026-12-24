@@ -127,7 +127,9 @@ The game stores data in:
     savegame.json    one in-progress autosave / saved game
 ```
 
-The path is the same from source and from a packaged `.exe`.
+The path is the same from source and from a packaged `.exe`. A save that
+turns out to be damaged is renamed to `savegame.bad.json`, and the reason is
+noted in `error.log` in the same folder.
 
 Saves written before the 51-square lap still load. They counted one extra
 shared square (the corner just behind each start), so loading shifts them
@@ -175,11 +177,12 @@ The finished executable is written to `dist\Ludo Game.exe`.
 
 ## Notes
 
-All visuals, sound effects, and music are procedural. Every board keeps the same engine numbers -- 13
-track cells per player segment and 6 home-lane cells per player -- so the
-rules are identical whichever board shape is on screen. The geometry test
-suite locks the visual layout to those rules: track continuity, clockwise
-movement, and start/yard/home alignment are all asserted per player count.
+All visuals, sound effects, and music are procedural. Every board keeps the
+same engine numbers -- 13 track cells per player segment and 6 home-lane cells
+per player -- so the rules are identical whichever board shape is on screen.
+The geometry test suite locks the visual layout to those rules: track
+continuity, clockwise movement, and start/yard/home alignment are all asserted
+per player count.
 
 ## License
 

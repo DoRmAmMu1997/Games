@@ -24,7 +24,10 @@ soundtrack that is synthesised in code.
   looper (its core is shared word for word with the other games in this
   repository).
 - `simulation.py` -- seeded all-AI games and summary metrics for AI tuning.
+- `tests/` -- engine, AI, save/load, window, layout and sound coverage.
 - `requirements.txt`, `Monopoly Game.spec` -- runtime dependency and build recipe.
+- `monopoly_icon.ico`, `monopoly_icon.png` -- the `.exe` icon, and the window
+  icon (the 256px image from inside the `.ico`, which pygame cannot decode).
 
 ## Requirements
 
@@ -197,7 +200,9 @@ Lifetime stats, the in-progress save and your options live in:
 ```
 
 This per-user location is used whether you run the script or a compiled
-`.exe`, so progress survives across sessions and moving the `.exe`.
+`.exe`, so progress survives across sessions and moving the `.exe`. A save
+that turns out to be damaged is renamed to `savegame.bad.json`, and the
+reason is noted in `error.log` in the same folder.
 
 ## Test and Tune
 
@@ -250,8 +255,8 @@ pyinstaller "Monopoly Game.spec"
    file anywhere you like and double-click it to play.
 
 The spec produces a single-file, windowed executable. Because the save data
-lives in `%APPDATA%`, the high score and stats persist no matter where the
-`.exe` is moved.
+lives in `%APPDATA%`, your stats, saved game and options persist no matter
+where the `.exe` is moved.
 
 ## Notes on the AI
 
