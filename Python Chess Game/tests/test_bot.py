@@ -349,7 +349,7 @@ class StockfishWorkerTests(FakeEngineCase):
         session = mock.Mock()
         worker = bot.BotWorker(Position.start(), LEVELS[0], seed=1, threaded=False, stockfish=session)
         worker.start()
-        session.best_move.assert_not_called()
+        self.assertEqual(session.method_calls, [])
 
 
 if __name__ == "__main__":
