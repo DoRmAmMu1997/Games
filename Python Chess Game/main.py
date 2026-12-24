@@ -102,6 +102,7 @@ from settings import (
     PANEL_WIDTH,
     PANEL_X,
     PUZZLE_REPLY_DELAY_MS,
+    RESIGN_CP,
     SAVE_DIR,
     SAVEGAME_PATH,
     SCREEN_HEIGHT,
@@ -111,6 +112,7 @@ from settings import (
     SOFT,
     SQUARE_SIZE,
     STATS_PATH,
+    STOCKFISH_RESIGN_CP,
     SUCCESS,
     TRAY_BG,
     WINDOW_FIT_PADDING,
@@ -1393,7 +1395,8 @@ class ChessApp:
             _log_error(worker.error)
         # A bot that has known for several turns that it is lost gives up, as a
         # polite player would, rather than making the human play it out to mate.
-        if game.human_colour is not None and should_resign([*game.bot_scores, worker.score]):
+        if game.human_colour is not None and should_resign(
+                [*game.bot_scores, worker.score], self._resign_limit(game.level)):
             game.resign(-game.human_colour)
             self._after_move()
             return
@@ -1779,6 +1782,12 @@ class ChessApp:
         if game.outcome.reason == "resignation" and game.result_for_human() == "win":
             return f"{level_title(game.level)} resigned"
         return OUTCOME_TEXT[game.outcome.reason]
+
+    def _resign_limit(self, number: int) -> int:
+        """Return how far behind the bot must be to resign, for the engine that really plays this level."""
+
+        by_stockfish = level_settings(number).stockfish_elo is not None and self._stockfish_note(number) is None
+        return STOCKFISH_RESIGN_CP if by_stockfish else RESIGN_CP
 
     def _draw_promotion(self) -> None:
         """Draw the four promotion choices over a dimmed board."""

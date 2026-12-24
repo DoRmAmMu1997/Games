@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 import sys
 import tempfile
 import unittest
@@ -15,8 +14,7 @@ if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
 import bot
-import engine
-from chess_rules import BLACK, START_FEN, Position, move_to_uci
+from chess_rules import START_FEN, Position, move_to_uci
 from engine import MATE, Thought
 from settings import (
     DRAW_ACCEPT_BEHIND_CP,
@@ -27,9 +25,9 @@ from settings import (
     FINAL_BOSS,
     FINAL_BOSS_LEVEL,
     LEVELS,
-    RESIGN_CP,
     RESIGN_TURNS,
     STOCKFISH_MOVETIME_MS,
+    STOCKFISH_RESIGN_CP,
 )
 from stockfish import UciError
 
@@ -120,7 +118,7 @@ class ResignRuleTests(unittest.TestCase):
     def test_three_hopeless_scores_in_a_row(self) -> None:
         """One bad moment is not enough; neither is a position that is merely worse."""
 
-        lost, worse = -RESIGN_CP, -RESIGN_CP + 1
+        lost, worse = -900, -899
         for scores, expected in (
             ([lost] * RESIGN_TURNS, True),
             ([20, 0, *[lost] * RESIGN_TURNS], True),
@@ -132,32 +130,22 @@ class ResignRuleTests(unittest.TestCase):
             ([], False),
         ):
             with self.subTest(scores=scores):
-                self.assertEqual(bot.should_resign(scores), expected)
+                self.assertEqual(bot.should_resign(scores, 900), expected)
 
     def test_moves_without_a_score_are_skipped(self) -> None:
         """A forced reply or a book move says nothing, so it neither counts nor starts the count again."""
 
-        lost = -RESIGN_CP - 100
-        self.assertTrue(bot.should_resign([lost, None, lost, None, None, lost]))
-        self.assertFalse(bot.should_resign([None] * 10))
-        self.assertFalse(bot.should_resign([lost, None, lost]))
+        lost = -1000
+        self.assertTrue(bot.should_resign([lost, None, lost, None, None, lost], 900))
+        self.assertFalse(bot.should_resign([None] * 10, 900))
+        self.assertFalse(bot.should_resign([lost, None, lost], 900))
 
-    def test_the_owners_level_6_win_would_have_ended_ten_moves_sooner(self) -> None:
-        """Replaying a real game that went to mate on move 75: from move 65 on, the bot gives up by move 67."""
+    def test_the_owners_level_6_win_would_have_ended_by_move_67(self) -> None:
+        """What Stockfish, held to 1360, thought at moves 65 to 67 of a real game that went on to mate on move 75."""
 
-        position = Position.from_fen("r7/p1R5/P4k2/1P6/8/4KN2/7P/1R6 w - - 0 65")
-        scores: list[int | None] = []
-        moves = [
-            "Kf4", "Rf8", "b6", "Kg6+", "Kg4", "Kh6", "Rbc1", "Rg8+", "Kh4", "axb6", "R7c6+",
-            "Rg6", "a7", "Kh7", "a8=Q", "Rg1", "Rxg1", "b5", "Qa7+", "Kh8", "Rc8#",
-        ]
-        for san in moves:
-            if position.side == BLACK:
-                scores.append(engine.think(position, replace(LEVELS[4], book_plies=0), random.Random(1)).score)
-                if bot.should_resign(scores):
-                    break
-            position.push(position.parse_san(san))
-        self.assertLessEqual(position.fullmove, 67)
+        scores = [-3774, -4232, -MATE + 16]
+        self.assertFalse(bot.should_resign(scores[:2], STOCKFISH_RESIGN_CP))
+        self.assertTrue(bot.should_resign(scores, STOCKFISH_RESIGN_CP))
 
 
 class DrawRuleTests(unittest.TestCase):

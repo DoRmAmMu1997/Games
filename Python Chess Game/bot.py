@@ -38,7 +38,6 @@ from settings import (
     JUDGE_NODES,
     LEVEL_COUNT,
     LEVELS,
-    RESIGN_CP,
     RESIGN_TURNS,
     Level,
 )
@@ -61,8 +60,8 @@ def own_engine_version(level: Level) -> Level:
     return level if level.stockfish_elo is None else replace(level, stockfish_elo=None)
 
 
-def should_resign(scores: Sequence[int | None]) -> bool:
-    """Return True when the bot has judged itself lost for its last ``RESIGN_TURNS`` scored turns.
+def should_resign(scores: Sequence[int | None], limit: int) -> bool:
+    """Return True when the bot has been ``limit`` centipawns behind for its last ``RESIGN_TURNS`` scored turns.
 
     ``scores`` are the bot's own opinions of its position, oldest first. A
     turn without a score (a book or forced move) is skipped. One bad score is
@@ -71,7 +70,7 @@ def should_resign(scores: Sequence[int | None]) -> bool:
     """
 
     recent = _latest(scores, RESIGN_TURNS)
-    return len(recent) == RESIGN_TURNS and all(score <= -RESIGN_CP for score in recent)
+    return len(recent) == RESIGN_TURNS and all(score <= -limit for score in recent)
 
 
 def accepts_draw(score: int | None, fullmove: int) -> bool:

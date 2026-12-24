@@ -38,8 +38,10 @@ from settings import (
     LEVEL_COUNT,
     LEVELS,
     PUZZLE_REPLY_DELAY_MS,
+    RESIGN_CP,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
+    STOCKFISH_RESIGN_CP,
 )
 
 MATE_IN_ONE = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"  # Qg7#
@@ -419,6 +421,18 @@ class BotResignsTests(AppTestCase):
             app._update(1)
             app._update(BOT_MIN_DELAY_MS)
         self.assertTrue(app.stats["final_boss_unlocked"])
+
+    def test_stockfish_is_trusted_sooner_than_our_engine(self) -> None:
+        """The limit follows whichever engine really plays the level, not the level's number."""
+
+        app = self.make_app()
+        self.assertEqual(app._resign_limit(1), RESIGN_CP)
+        self.assertEqual(app._resign_limit(6), RESIGN_CP)  # no Stockfish here, so our engine plays Level 6
+        app.stockfish = mock.Mock(broken=False)
+        self.assertEqual(app._resign_limit(1), RESIGN_CP)
+        self.assertEqual(app._resign_limit(6), STOCKFISH_RESIGN_CP)
+        app.stockfish.broken = True
+        self.assertEqual(app._resign_limit(6), RESIGN_CP)
 
     def test_bots_playing_each_other_never_resign(self) -> None:
         """With no human to spare, the autotest's game runs its course."""

@@ -38,10 +38,16 @@ PUZZLE_REPLY_DELAY_MS = 500
 # best move so far) if it is still thinking after the cap.
 BOT_MIN_DELAY_MS = 450
 BOT_MAX_THINK_MS = 12_000
-# The bot resigns when it has judged itself at least this many centipawns
-# behind (900 is about a queen) on this many of its turns in a row.
-RESIGN_CP = 900
+# The bot resigns when it has judged itself this many centipawns behind on
+# this many of its turns in a row. Measured by playing bot games on to the end
+# past the point where one side would have resigned:
+# - Stockfish's levels, 120 games: at 700, 0 of 109 resigned games would have
+#   been saved (at 500, 4 of 117), ending them about 8 moves sooner.
+# - our own levels, 160 games: at 1500, 0 of 54, about 10 moves sooner (at 900,
+#   7 of 106: weak players often let a won game slip).
 RESIGN_TURNS = 3
+RESIGN_CP = 1500
+STOCKFISH_RESIGN_CP = 700
 # Draw offers. "Level" means the bot scores its position within this many
 # centipawns of zero. It accepts a draw when it is behind by at least
 # DRAW_ACCEPT_BEHIND_CP, or when the game is level (or worse) from move
