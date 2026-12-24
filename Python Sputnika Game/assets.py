@@ -265,7 +265,12 @@ class AssetLibrary:
         return surface
 
     def _build_stars(self) -> list[tuple[float, float, int, float, float, float]]:
-        """Create random-but-repeatable star positions and animation seeds."""
+        """Create random-but-repeatable star positions and animation seeds.
+
+        Each star is (x, y, size, twinkle speed, twinkle phase, depth), in the
+        order `draw_background` unpacks them. `depth` sets how far the star
+        shifts with the mouse, from 0.3 (far away) to 1.0 (near).
+        """
         # A fixed random seed means the background looks consistent between runs.
         rng = random.Random(37)
         stars: list[tuple[float, float, int, float, float, float]] = []
@@ -274,6 +279,8 @@ class AssetLibrary:
                 (
                     rng.uniform(0, SCREEN_WIDTH),
                     rng.uniform(0, SCREEN_HEIGHT),
+                    # Repeating a size makes it more likely: half the stars are
+                    # 1 px, and only one in six is 3 px.
                     rng.choice((1, 1, 1, 2, 2, 3)),
                     rng.uniform(0.8, 2.2),
                     rng.uniform(0.0, math.tau),
@@ -283,7 +290,12 @@ class AssetLibrary:
         return stars
 
     def _build_sparkles(self) -> list[tuple[float, float, int, float, float, int]]:
-        """Create a small set of larger shimmer points for extra atmosphere."""
+        """Create a small set of larger shimmer points for extra atmosphere.
+
+        Each sparkle is (x, y, radius, shimmer speed, shimmer phase, hue shift),
+        in the order `draw_background` unpacks them. A bigger hue shift makes it
+        whiter. The fixed seed keeps them in the same places on every run.
+        """
         rng = random.Random(113)
         sparkles: list[tuple[float, float, int, float, float, int]] = []
         for _ in range(22):
@@ -310,6 +322,9 @@ class AssetLibrary:
                 # That keeps startup cost reasonable while still looking smooth.
                 distance = (pygame.Vector2(x, y) - center).length()
                 amount = max(0.0, min(1.0, distance / max_distance))
+                # `amount` runs from 0 in the middle to 1 in the corners.
+                # Raising it to a power above 1 keeps the middle clear and
+                # gathers the darkness near the edges.
                 alpha = int((amount ** 2.4) * 74)
                 if alpha <= 0:
                     continue
@@ -329,7 +344,7 @@ class AssetLibrary:
         4. lighter shading bands toward the upper-left (the light source);
         5. a darker lower band so the orb reads as round;
         6. highlight, soft shine and a small specular dot, then the outline;
-        7. a thin rim-light arc on the upper-left edge;
+        7. a thin rim-light arc on the lower-left edge;
         8. the tier's own decoration from `_decorate_body()`.
 
         Translucent layers go through `_blend_onto()` so they blend on top
@@ -416,8 +431,10 @@ class AssetLibrary:
         )
         pygame.draw.circle(surface, shade(info.accent, 0.82), center, radius, width=3)
 
-        # A thin rim light around the upper-left edge helps separate the body
-        # from dark backgrounds and neighboring planets.
+        # A thin rim light around the lower-left edge helps separate the body
+        # from dark backgrounds and neighboring planets. (`draw.arc` angles run
+        # counter-clockwise from the right, so pi is the left side and 1.5 pi
+        # the bottom.)
         rim_rect = pygame.Rect(0, 0, radius * 2 + 2, radius * 2 + 2)
         rim_rect.center = (center.x, center.y)
         _blend_onto(

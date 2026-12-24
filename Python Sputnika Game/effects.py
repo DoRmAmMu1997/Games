@@ -172,7 +172,15 @@ class EffectsManager:
         self.trauma = min(1.0, self.trauma + amount)
 
     def impact(self, position: pygame.Vector2, color: tuple[int, int, int], strength: float) -> None:
-        """Create a small impact burst when a collision is strong enough."""
+        """Create a small impact burst when a collision is strong enough.
+
+        Args:
+            position: The contact point, where the sparks start.
+            color: Colour of the body that was hit.
+            strength: Impact speed in pixels per second. Below 180 nothing is
+                drawn here (the body still squashes and a soft thud still
+                plays); above it, a harder hit gives more and faster sparks.
+        """
         if strength < 180.0:
             # Quiet collisions are ignored so the screen is not noisy all the time.
             return
@@ -213,6 +221,9 @@ class EffectsManager:
         # Bigger tiers produce bigger bursts.
         burst_count = 16 + target_tier * 2
         for _ in range(burst_count):
+            # A random direction all the way round the circle: `tau` is a full
+            # turn in radians, and (cos, sin) of an angle is the arrow of
+            # length 1 that points that way.
             angle = random.uniform(0.0, math.tau)
             speed = random.uniform(90.0, 260.0) + target_tier * 12.0
             velocity = pygame.Vector2(math.cos(angle), math.sin(angle)) * speed
@@ -279,11 +290,11 @@ class EffectsManager:
         )
 
     def reward_burst(self, position: pygame.Vector2, color: tuple[int, int, int]) -> None:
-        """Create an extra-celebratory burst for reaching a new best tier.
+        """Create an extra-celebratory burst for a milestone.
 
-        This is deliberately bigger than a normal merge burst: more particles,
-        two expanding rings, and a strong screen shake make a personal record
-        feel like a genuine milestone.
+        The game uses it for reaching the top tier and for a new lifetime-best
+        tier. This is deliberately bigger than a normal merge burst: more
+        particles, two expanding rings, and a strong screen shake.
         """
         for _ in range(40):
             angle = random.uniform(0.0, math.tau)
@@ -368,6 +379,8 @@ class EffectsManager:
 
         for ring in self.rings:
             # As `life` shrinks, alpha also shrinks so the ring fades out.
+            # 0.34 s is an ordinary merge ring's whole life. A reward ring
+            # lives longer, so it stays at full strength until then.
             alpha = int(max(0.0, min(1.0, ring.life / 0.34)) * 170)
             pygame.draw.circle(
                 self.overlay,
@@ -379,6 +392,7 @@ class EffectsManager:
 
         for particle in self.particles:
             # Particles fade with their remaining life as well.
+            # 0.42 s is the longest an ordinary merge spark lives.
             alpha = int(max(0.0, min(1.0, particle.life / 0.42)) * 255)
             pygame.draw.circle(
                 self.overlay,

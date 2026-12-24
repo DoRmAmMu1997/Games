@@ -599,7 +599,11 @@ def draw_hud(surface: pygame.Surface, game, assets) -> None:
 
 
 def place_menu_buttons(buttons: list[Button]) -> None:
-    """Centre the menu buttons along the bottom of the menu modal."""
+    """Centre the menu buttons along the bottom of the menu modal.
+
+    The list reads top to bottom, so it is walked backwards: the last button
+    sits lowest, and each one before it goes 78 px higher.
+    """
     for index, button in enumerate(reversed(buttons)):
         button.rect.size = (260, 64)
         button.rect.centerx = MENU_MODAL.centerx
@@ -611,6 +615,8 @@ def menu_texts(
 ) -> list[tuple[pygame.Surface, pygame.Rect]]:
     """Render and place every text line of the main menu modal."""
     modal = MENU_MODAL
+    # One line per entry: its font, its text, its colour, and how far below the
+    # modal's top edge the middle of the line sits.
     lines = [
         (assets.title_font, "Orbital", WHITE, 84),
         (assets.title_font, "Orchard", WHITE, 168),
@@ -729,6 +735,8 @@ def game_over_texts(
     """Render and place every text line of the game-over modal."""
     modal = GAME_OVER_MODAL
     status = "New high score!" if new_record else f"Best: {high_score:,}"
+    # Font, text, colour, and the distance from the modal's top edge to the
+    # middle of the line, as in `menu_texts`.
     lines = [
         (assets.header_font, "Orbit Lost", WHITE, 70),
         (assets.score_font, f"{score:,}", WHITE, 148),
