@@ -346,7 +346,9 @@ class StockfishWorkerTests(FakeEngineCase):
     def test_our_levels_never_ask_stockfish(self) -> None:
         """Levels 1-5 ignore the session entirely."""
 
-        session = mock.Mock()
+        # A session that works. A plain Mock would look broken (its ``broken`` is a
+        # Mock, which counts as true) and be skipped for that reason instead.
+        session = mock.Mock(broken=False)
         worker = bot.BotWorker(Position.start(), LEVELS[0], seed=1, threaded=False, stockfish=session)
         worker.start()
         self.assertEqual(session.method_calls, [])
