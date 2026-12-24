@@ -465,9 +465,9 @@ class SoundBank:
         - `pygame.mixer.get_init()` returns the format the mixer really
           opened with, as (sample rate, sample format, channels), or None.
           It can differ from what `init_mixer()` asked for, so the buffers
-          are rendered at its rate and channel count; `Sound(buffer=...)` copies raw bytes
-          as-is and would play a mismatched buffer too fast, too slow, or
-          garbled.
+          are rendered at its rate and channel count. `Sound(buffer=...)`
+          copies raw bytes as they are, and would play a mismatched buffer
+          too fast, too slow, or garbled.
         """
         import pygame
 
@@ -669,13 +669,22 @@ class MusicPlayer:
         return self._sound is not None or self._samples is not None
 
     def start(self, fade_ms: int = 0) -> None:
-        """Ask for the music to play (fading in over `fade_ms`) as soon as it is ready."""
+        """Ask for the music to play (fading in over `fade_ms`) as soon as it is ready.
+
+        It is safe to call at any time. If the track is still rendering, or the
+        sound is off, the wish is remembered and `update()` or `set_muted(False)`
+        carries it out later. If the track is already playing, it simply plays on.
+        """
         self._wanted = True
         self._fade_ms = fade_ms
         self.update()
 
     def stop(self, fade_ms: int = 0) -> None:
-        """Stop the music, fading out over `fade_ms` milliseconds (0 stops at once)."""
+        """Stop the music, fading out over `fade_ms` milliseconds (0 stops at once).
+
+        This also takes back a `start()` that has not been carried out yet, so a
+        track that finishes rendering later stays silent.
+        """
         self._wanted = False
         self._halt(fade_ms)
 
@@ -705,7 +714,11 @@ class MusicPlayer:
             channel.stop()
 
     def update(self) -> None:
-        """Turn finished samples into a Sound, and start it if it should play."""
+        """Turn finished samples into a Sound, and start it if it should play.
+
+        Call this once per frame from the main thread. Almost every call finds
+        nothing to do and returns at once.
+        """
         if not self.enabled:
             return
         import pygame
