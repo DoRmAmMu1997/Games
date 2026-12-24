@@ -36,7 +36,7 @@ class Button:
     actually does.
 
     Attributes:
-        rect: Where the button sits, in window pixels.
+        rect: Where the button sits, in logical canvas pixels.
         text: The label; "-", "+", "<" and ">" are drawn as shapes instead.
         key: The action name ``main.py`` receives on a click.
         enabled: Disabled buttons are drawn muted and ignore clicks.

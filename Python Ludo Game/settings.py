@@ -174,7 +174,7 @@ def _user_save_dir() -> Path:
 
 
 SAVE_DIR = _user_save_dir()
-STATS_PATH = SAVE_DIR / "stats.json"          # lifetime games and wins
+STATS_PATH = SAVE_DIR / "stats.json"          # lifetime games, wins and the sound setting
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable in-progress game
 
 

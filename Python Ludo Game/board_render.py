@@ -514,7 +514,12 @@ class BoardRenderer:
             pygame.draw.aacircle(surface, theme.BOARD_EDGE, center, YARD_SLOT_INNER_RADIUS, YARD_SLOT_EDGE_WIDTH)
 
     def _draw_track(self, surface: pygame.Surface) -> None:
-        """Draw the shared white track and colored start squares."""
+        """Draw the shared track: white cells, coloured start squares, stars and arrows.
+
+        A cell is a rotated polygon on the radial boards and a plain square on the
+        four-player board. Start squares take their owner's colour and carry an arrow
+        in the direction of travel; the other safe squares carry a star.
+        """
 
         for index, point in enumerate(self.display.track_positions):
             owner = _owner_for_start(index, self.layout.start_indices)
@@ -553,7 +558,11 @@ class BoardRenderer:
         theme.draw_arrow(surface, point, angle, theme.readable_on(cell_fill), length=22)
 
     def _draw_home_lanes(self, surface: pygame.Surface) -> None:
-        """Draw each player's private colored path into the center."""
+        """Draw each player's private path into the centre, in a light tint of their colour.
+
+        As on the track, radial boards have rotated cells and the four-player board
+        plain squares.
+        """
 
         for player_index, lane in enumerate(self.display.home_lanes):
             color = self.display.seat_colors[player_index]
@@ -719,6 +728,8 @@ def _square_display_layout(layout) -> DisplayLayout:
     board centre is grid cell (7, 7).
     """
 
+    # The loop is written once, for seat 0, and turned for the others. The
+    # outer ``for`` is the seat, so the quarters follow each other clockwise.
     track_cells = [
         _rotate_cell_cw(cell, seat)
         for seat in range(layout.total_players)
@@ -784,6 +795,9 @@ def _radial_display_layout(layout) -> DisplayLayout:
     banner_anchors: list[Point] = []
 
     for seat in range(total):
+        # Two unit vectors describe the arm: ``outward`` points along it, away
+        # from the hub, and ``tangent`` points sideways across it. Every cell
+        # is then just a distance out and a distance to the side.
         arm_angle = _seat_arm_angle(seat, total)
         outward = _unit(arm_angle)
         tangent = (-outward[1], outward[0])
@@ -836,10 +850,14 @@ def _radial_display_layout(layout) -> DisplayLayout:
     entry_offset = home_length + 2
     track_cells = path_cells[entry_offset:] + path_cells[:entry_offset]
 
+    # The hub's corners point at the yards, so each of its edges faces an arm.
+    # It stops just short of the innermost cells.
     hub_polygon = tuple(
         _polar(center, _seat_yard_angle(seat, total), spec.inner_radius - 0.55 * spec.cell_step)
         for seat in range(total)
     )
+    # The cream slab is the tightest outline around every cell and yard, pushed
+    # out a little so nothing touches its edge.
     hull_points: list[Point] = []
     for cell in track_cells:
         hull_points.extend(cell.corners)
@@ -905,7 +923,11 @@ def _radial_yard_frame(center: Point, yard_angle: float, spec: RadialSpec) -> tu
 
 
 def _radial_yard_slots(center: Point, yard_angle: float, spec: RadialSpec) -> tuple[Point, ...]:
-    """Return four token parking spots in a 2x2 grid inside one yard."""
+    """Return four token parking spots in a 2x2 grid inside one yard.
+
+    The grid is turned to follow the yard: "sideways" runs along ``tangent`` and
+    "deeper" along ``outward``, away from the hub.
+    """
 
     base = _polar(center, yard_angle, spec.token_radius)
     outward = _unit(yard_angle)
@@ -975,16 +997,22 @@ def _convex_hull(points: list[Point]) -> list[Point]:
         """
         return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
+    # Walk left to right along the bottom. Whenever the newest point makes the
+    # outline bend inwards (or run straight), the point before it was not a
+    # corner after all, so drop it.
     lower: list[Point] = []
     for point in unique:
         while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
             lower.pop()
         lower.append(point)
+    # The same walk back, right to left, gives the other edge.
     upper: list[Point] = []
     for point in reversed(unique):
         while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
             upper.pop()
         upper.append(point)
+    # Each edge ends where the other begins; leave those two shared points out
+    # once.
     return lower[:-1] + upper[:-1]
 
 
@@ -1017,6 +1045,8 @@ def _square_home_rects() -> tuple[pygame.Rect, ...]:
     clockwise: top-left, top-right, bottom-right.
     """
 
+    # The 15 columns are 6 for a yard, 3 for the arm between, and 6 for the
+    # next yard, so the second yard starts at column 9. Rows work the same way.
     cell = SQUARE_CELL
     return (
         pygame.Rect(SQUARE_LEFT, SQUARE_TOP + cell * 9, cell * 6, cell * 6),
@@ -1040,7 +1070,12 @@ def _radial_cell(
     lane_offset: float,
     size: float,
 ) -> DisplayCell:
-    """Build one rotated square cell from radial distance and lane offset."""
+    """Build one square cell of a radial board, turned to follow its arm.
+
+    ``distance`` is how far its centre lies from the hub, and ``lane_offset`` how
+    far to the side of the arm's middle line (0 for the home column, plus or
+    minus for the two track lanes). ``size`` is the side of the square.
+    """
 
     cell_center = (
         center[0] + outward[0] * distance + tangent[0] * lane_offset,

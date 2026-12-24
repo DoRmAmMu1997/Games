@@ -276,6 +276,7 @@ class LudoGame:
             if to_steps > self.layout.finish_steps:
                 # Ludo requires an exact roll to finish.
                 continue
+            # None when the move ends in the private home lane.
             landing_index = self.layout.track_index(index, to_steps)
             if self._blocked_by_blockade(index, token.steps, to_steps):
                 continue
@@ -570,6 +571,7 @@ class LudoGame:
         for index in range(len(self.players)):
             if index == player_index:
                 continue
+            # How many of this opponent's tokens stand on each shared square.
             counts: dict[int, int] = {}
             for token in self.players[index].tokens:
                 track_index = self.layout.track_index(index, token.steps)

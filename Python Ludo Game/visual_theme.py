@@ -373,6 +373,8 @@ def draw_dice_tray(
     """Draw the current die in a bright tray like a board-game control."""
 
     draw_shadowed_rect(surface, rect, HUD_DARK, border=accent, radius=14, shadow_offset=(0, 5))
+    # The die fills the tray's height, less a 9-pixel margin above and below,
+    # but never more than a third of its width.
     die_size = min(rect.height - 18, rect.width // 3)
     die_rect = pygame.Rect(rect.x + 14, rect.centery - die_size // 2, die_size, die_size)
     draw_die_face(surface, die_rect, value, fonts)
@@ -385,7 +387,7 @@ def draw_round_icon_button(
     text: str,
     fonts: dict[str, pygame.font.Font],
 ) -> None:
-    """Draw a compact pill button for the Save and New table controls.
+    """Draw a compact pill button: Save, New and Sound on the play screen.
 
     The label takes ``readable_on`` of the actual fill, so a light pill (the
     gold Save button, or a yellow seat's New button) gets dark lettering.
@@ -402,8 +404,8 @@ def _build_wallpaper(size: tuple[int, int]) -> pygame.Surface:
 
     The wallpaper is built in three layers: a vertical blue gradient, a
     checkerboard of faint mini-board stamps, and a soft glow on top. It is
-    expensive to draw, so callers cache the result per window size and only
-    rebuild it when the window is resized.
+    expensive to draw, so ``draw_ludo_wallpaper`` keeps the result for each
+    surface size and copies it from then on.
     """
 
     width, height = size

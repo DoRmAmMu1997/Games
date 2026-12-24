@@ -74,6 +74,8 @@ class PlayerState:
     )
     captures: int = 0
     sixes_rolled: int = 0
+    # Never set by the current rules (a game ends with its first winner). It
+    # stays so that saves which contain it still load and save unchanged.
     finished_turn: int | None = None
 
     def finished_count(self, finish_steps: int) -> int:
@@ -105,7 +107,11 @@ class PlayerState:
 
     @classmethod
     def from_dict(cls, data: dict) -> PlayerState:
-        """Rebuild a player and all four tokens from saved JSON data."""
+        """Rebuild a player and all four tokens from saved JSON data.
+
+        JSON has no tuples, so the colour comes back as a list and is turned into a
+        tuple again. Missing counters (from older saves) start at 0.
+        """
 
         return cls(
             name=str(data["name"]),
