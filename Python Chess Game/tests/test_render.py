@@ -89,6 +89,19 @@ class TrayColourTests(unittest.TestCase):
                 self.assertGreaterEqual(contrast(settings.TRAY_BG, colour), 3)
 
 
+class MoveListColourTests(unittest.TestCase):
+    """A reviewed move can be read whether or not it is the current one."""
+
+    def test_every_mark_is_readable(self) -> None:
+        """4.5 to 1 is the usual minimum for text of this size."""
+
+        for name, colour in (("a fine move", settings.WHITE), ("an inaccuracy", settings.GOLD),
+                             ("a mistake", settings.MISTAKE), ("a blunder", settings.BLUNDER)):
+            for place, background in (("in the list", settings.PANEL_CARD), ("lit", settings.SELECTED_ROW)):
+                with self.subTest(name, place=place):
+                    self.assertGreaterEqual(contrast(background, colour), 4.5)
+
+
 class BoardGeometryTests(unittest.TestCase):
     """Squares map to screen rectangles and back, the right way up or flipped."""
 

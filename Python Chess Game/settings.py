@@ -81,9 +81,12 @@ PANEL_EDGE = (84, 90, 112)
 # Behind the captured pieces: light enough for the black ones, dark enough for the white ones.
 TRAY_BG = (114, 120, 142)
 # Behind the current move in a reviewed game's move list.
-SELECTED_ROW = (84, 92, 128)
-# A mistake's colour, between an inaccuracy (GOLD) and a blunder (DANGER).
+# Darker than the list, so that the marks' colours stay readable on it.
+SELECTED_ROW = (20, 22, 30)
+# The colours of a mistake and a blunder (an inaccuracy is GOLD). BLUNDER is a
+# lighter DANGER, readable in the move list's small text.
 MISTAKE = (240, 150, 80)
+BLUNDER = (244, 124, 118)
 # The evaluation bar beside a reviewed game's board: white's share and black's.
 BAR_WHITE = (236, 232, 222)
 BAR_BLACK = (58, 56, 64)

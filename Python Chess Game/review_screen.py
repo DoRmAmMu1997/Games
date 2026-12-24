@@ -24,6 +24,7 @@ from review import AnalysisWorker, GameRecord, Review, win_chance
 from settings import (
     BAR_BLACK,
     BAR_WHITE,
+    BLUNDER,
     BOARD_ORIGIN,
     DANGER,
     GOLD,
@@ -64,7 +65,7 @@ BUTTON_HEIGHT = 48
 # The evaluation bar, in the margin left of the board.
 BAR = pygame.Rect(24, BOARD_ORIGIN[1], 20, SQUARE_SIZE * 8)
 # How each slip is written after a move (as chess books do), its colour, and in words.
-SLIP_MARKS = {"inaccuracy": ("?!", GOLD), "mistake": ("?", MISTAKE), "blunder": ("??", DANGER)}
+SLIP_MARKS = {"inaccuracy": ("?!", GOLD), "mistake": ("?", MISTAKE), "blunder": ("??", BLUNDER)}
 SLIP_WORDS = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder"}
 RESULT_TEXT = {"win": ("You won", SUCCESS), "loss": ("You lost", DANGER), "draw": ("Draw", GOLD)}
 
@@ -311,6 +312,7 @@ class ReviewScreen:
                 ui.draw_text(canvas, font, f"{first_number + row}.", (MOVES.x + 14, rect.y), SOFT)
             if ply == review.ply:
                 canvas.rect(SELECTED_ROW, rect.move(-8, -3), border_radius=6)
+                canvas.rect(GOLD, rect.move(-8, -3), 1, border_radius=6)
             mark, tint = SLIP_MARKS.get(review.verdict(ply) or "", ("", WHITE_TEXT))
             ui.draw_text(canvas, font, review.record.game.sans[ply - 1] + mark, rect.topleft, tint)
 
