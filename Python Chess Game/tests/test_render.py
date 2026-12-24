@@ -74,6 +74,7 @@ def contrast(first: tuple[int, ...], second: tuple[int, ...]) -> float:
         return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
     light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    # The 0.05 stands for the light a screen reflects even where it is black.
     return (light + 0.05) / (dark + 0.05)
 
 
@@ -140,6 +141,8 @@ class BoardGeometryTests(unittest.TestCase):
                   targets={parse_square("e3"): False, parse_square("e4"): True},
                   last_move=(parse_square("d7"), parse_square("d5")), check_square=parse_square("e1"),
                   hidden=frozenset({parse_square("g1")}))
+        # The knight on g1 was hidden, so the middle of its square has the same
+        # colour as its bare edge.
         g1 = view.square_rect(parse_square("g1"))
         self.assertEqual(surface.get_at(g1.center)[:3], surface.get_at((g1.x + 2, g1.centery))[:3])
         pygame.quit()

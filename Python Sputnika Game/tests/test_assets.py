@@ -59,6 +59,8 @@ class OrbArtTests(unittest.TestCase):
             holes = 0
             for y in range(orb.get_height()):
                 for x in range(orb.get_width()):
+                    # The + 0.5 measures from the middle of the pixel instead
+                    # of its corner.
                     if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= limit and orb.get_at((x, y)).a < 255:
                         holes += 1
             with self.subTest(tier=tier):

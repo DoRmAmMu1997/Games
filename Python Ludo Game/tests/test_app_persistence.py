@@ -93,6 +93,8 @@ class CorruptSaveResumeTests(TempSaveDirTestCase):
             data["players"][0]["tokens"][0] = [3]
             return data
 
+        # Two files of the wrong shape, and two that look right but hold one
+        # impossible value.
         cases = {
             "top-level list": [make_game().to_dict()],
             "top-level null": None,
@@ -249,6 +251,7 @@ class StatsRepairTests(TempSaveDirTestCase):
         tokens = game.players[0].tokens
         for token in tokens:
             token.steps = game.layout.finish_steps
+        # One token is a single step from home, so the next roll of 1 wins.
         tokens[3].steps = game.layout.finish_steps - 1
         app.start_game(game)
         game.record_roll(1)
@@ -292,12 +295,15 @@ class PersistFlagTests(TempSaveDirTestCase):
         before = self.seed_files()
         app = main.LudoApp(persist=False)
 
+        # Leave a game both ways: with the Save button, then with Esc.
         app._on_setup_button("start")
         app._roll_for_human()
         app._on_play_button("save_quit")
         app._on_setup_button("start")
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, unicode="", mod=0))
 
+        # Then finish a game, which would normally update the stats and delete
+        # the save.
         game = make_game()
         for token in game.players[0].tokens:
             token.steps = game.layout.finish_steps

@@ -100,6 +100,8 @@ class BotBookTests(unittest.TestCase):
     def test_the_bot_leaves_the_book_after_its_plies_or_off_book(self) -> None:
         """Past ``book_plies``, off-book, or from a custom start, the bot searches."""
 
+        # In turn: too many half-moves played, moves no book line contains, and
+        # a start position without all its castling rights.
         cases = [
             (after("e4", "e5", "Nf3"), replace(LEVELS[-1], book_plies=2)),
             (after("a3", "h6", "h3", "a6"), LEVELS[-1]),

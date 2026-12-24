@@ -139,6 +139,7 @@ class RaiseFundsDebtTests(unittest.TestCase):
             self.assertTrue(game.mortgage(1))
             self.assertTrue(game.mortgage(3))
             self.assertTrue(game.pay_debts())
+            # $40 in cash plus two $30 mortgages, minus the $100 rent.
             self.assertEqual(game.players[0].cash, 0)
             self.assertEqual(game.players[1].cash, STARTING_CASH + 100)
             self.assertEqual(game.awaiting, "post_roll")
@@ -161,6 +162,7 @@ class RaiseFundsDebtTests(unittest.TestCase):
             game.mortgage(11)
             game.mortgage(13)
             self.assertTrue(game.pay_debts())
+            # $100 plus two $70 mortgages, minus the $200 tax.
             self.assertEqual(game.players[0].cash, 40)
             self.assertEqual(game.awaiting, "post_roll")
         with self.subTest("declared"):
@@ -180,6 +182,7 @@ class RaiseFundsDebtTests(unittest.TestCase):
             game.mortgage(1)
             game.mortgage(3)
             self.assertTrue(game.pay_debts())
+            # $50 plus two $30 mortgages, minus the $100 fee.
             self.assertEqual(game.players[0].cash, 10)
             self.assertEqual(game.awaiting, "post_roll")
         with self.subTest("declared"):
@@ -197,6 +200,8 @@ class RaiseFundsDebtTests(unittest.TestCase):
             game.mortgage(11)
             game.mortgage(13)
             self.assertTrue(game.pay_debts())
+            # The $10 left after the first payment, plus two $70 mortgages,
+            # minus two payments of $50.
             self.assertEqual(game.players[0].cash, 50)
             self.assertEqual(game.players[2].cash, STARTING_CASH + 50)
             self.assertEqual(game.players[3].cash, STARTING_CASH + 50)
@@ -205,6 +210,8 @@ class RaiseFundsDebtTests(unittest.TestCase):
             game = pay_each_debt()
             game.declare_bankruptcy()
             self.assertTrue(game.players[0].bankrupt)
+            # Everything goes to the first player still waiting: the last $10
+            # and both titles. The next one in the queue gets nothing.
             self.assertEqual(game.players[2].cash, STARTING_CASH + 10)
             self.assertEqual((game.owners[11], game.owners[13]), (2, 2))
             self.assertEqual(game.players[3].cash, STARTING_CASH)
@@ -219,6 +226,8 @@ class RaiseFundsDebtTests(unittest.TestCase):
             self.assertEqual(game.current, 2)
             self.assertTrue(game.mortgage(1))
             self.assertTrue(game.pay_debts())
+            # $5 plus a $30 mortgage, minus the $10 gift. Knox gets $10 from
+            # each of the three others.
             self.assertEqual(game.players[0].cash, 25)
             self.assertEqual(game.players[2].cash, STARTING_CASH + 30)
             self.assertEqual(game.awaiting, "post_roll")
@@ -228,6 +237,7 @@ class RaiseFundsDebtTests(unittest.TestCase):
             game.declare_bankruptcy()
             self.assertTrue(game.players[0].bankrupt)
             self.assertEqual(game.owners[1], 2)
+            # $10 from each of the two AIs, and the human's last $5.
             self.assertEqual(game.players[2].cash, STARTING_CASH + 20 + 5)
             self.assertEqual(game.awaiting, "post_roll")
             self.assertEqual(game.actor(), 2)
@@ -242,6 +252,8 @@ class RaiseFundsDebtTests(unittest.TestCase):
             self.assertFalse(human.in_jail)
             game.mortgage(1)
             self.assertTrue(game.pay_debts())
+            # The roll of 1 + 2 was waiting for the fine; now it moves the
+            # player.
             self.assertEqual(human.position, JAIL_POSITION + 3)
             self.assertEqual(game.awaiting, "buy_or_auction")
         with self.subTest("declared"):
@@ -250,6 +262,7 @@ class RaiseFundsDebtTests(unittest.TestCase):
             self.assertTrue(game.players[0].bankrupt)
             self.assertEqual(game.players[0].position, JAIL_POSITION)
             self.assertEqual(game.awaiting, "auction")
+            # The Bank auctions the brown title; the three others all pass.
             for _ in range(3):
                 game.auction_pass()
             self.assertEqual(game.awaiting, "post_roll")
@@ -352,6 +365,7 @@ class RaiseFundsRuleTests(unittest.TestCase):
         game = MonopolyGame([("Ann", True), ("Bob", True), ("Iris", False)], seed=2)
         ann, bob = game.players[0], game.players[1]
         ann.cash, bob.cash = 100, 0
+        # Ann owes Bob $100, and Bob, who has nothing, owes the Bank $20.
         game.debts = [{"payer": 0, "payee": 1, "amount": 100},
                       {"payer": 1, "payee": None, "amount": 20}]
         game.awaiting = "raise_funds"

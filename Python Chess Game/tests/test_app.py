@@ -181,12 +181,16 @@ class MenuAndSetupTests(AppTestCase):
         self.press_button(app, "play")
         self.press_button(app, "colour_random")
         app.setup_level = 1
+        # At Level 1 there is nothing below, so the left arrow is grey.
         self.assertFalse(self.button(app, "level_prev").enabled)
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
         self.press_button(app, "level_next")
         self.assertEqual(app.setup_level, 3)
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0))
         self.assertEqual(app.setup_level, 2)
+        # Two steps down from Level 2: the second one must stop at Level 1. The
+        # button is grey by then and would refuse a real click, so its action
+        # is called directly.
         app._on_button("level_prev")
         app._on_button("level_prev")
         self.assertEqual(app.setup_level, 1)
@@ -287,6 +291,7 @@ class MoveInputTests(AppTestCase):
     def test_promotion_picker_by_click_key_and_escape(self) -> None:
         """A pawn reaching the last rank opens the picker; a click, a key or Esc resolves it."""
 
+        # By mouse: a click on the knight tile promotes to a knight.
         app = self.make_app()
         game = self.start(app, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app, "b7")
@@ -297,6 +302,8 @@ class MoveInputTests(AppTestCase):
         knight_tile = dict(main._promotion_rects(app.view))[KNIGHT]
         self.click(app, knight_tile.center)
         self.assertEqual(game.sans[-1], "b8=N")
+        # By keyboard: Esc closes the picker without moving, and Q picks the
+        # queen.
         app2 = self.make_app()
         game2 = self.start(app2, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app2, "b7")
@@ -307,6 +314,8 @@ class MoveInputTests(AppTestCase):
         self.click_square(app2, "b8")
         app2._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q, mod=0))
         self.assertEqual(game2.sans[-1], "b8=Q+")
+        # By clicking away: the picker closes, and a stray promotion does
+        # nothing.
         app3 = self.make_app()
         self.start(app3, fen="4k3/1P6/8/8/8/8/8/4K3 w - - 0 1")
         self.click_square(app3, "b7")
@@ -402,6 +411,8 @@ class BotResignsTests(AppTestCase):
 
         app = self.make_app()
         game = self.start(app, fen="7k/8/8/8/8/8/PPP5/KQR5 w - - 0 1")
+        # Quiet pawn moves are enough: they give the bot time to see a hopeless
+        # score several turns in a row, which is what makes it resign.
         for san in ("a3", "b3", "c3", "a4", "b4", "c4"):
             if game.outcome is not None:
                 break
@@ -422,6 +433,8 @@ class BotResignsTests(AppTestCase):
 
         app = self.make_app()
         self.start(app, level=10, colour=BLACK)
+        # The bot thinks with Level 1's settings here, only to keep the test
+        # fast; the game itself is still a Level 10 game.
         with mock.patch.object(main, "level_settings", return_value=LEVELS[0]), \
                 mock.patch.object(main, "should_resign", return_value=True):
             app._update(1)
@@ -538,6 +551,8 @@ class DrawOfferTests(AppTestCase):
 
         app = self.make_app()
         game = self.start(app, fen=self.LEVEL)
+        # Real offers need a long run of level scores, so the rule is made to
+        # say yes at once.
         with mock.patch.object(main, "should_offer_draw", return_value=True):
             app._play_move(game.position.parse_san("e4"))
             app._update(main.MOVE_ANIM_MS)
@@ -547,6 +562,8 @@ class DrawOfferTests(AppTestCase):
         accept = self.button(app, "accept_draw")
         self.assertEqual(accept.text, "Accept")
         app._draw()
+        # A point just inside the button's corner is clear of its label, so the
+        # pixel there shows the button's own colour.
         corner = app.window._point((accept.rect.x + 12, accept.rect.y + 12))
         self.assertEqual(app.window.surface.get_at(corner)[:3], GOLD)
         self.press_button(app, "accept_draw")
@@ -767,12 +784,15 @@ class LearnTests(AppTestCase):
         self.assertEqual((app.screen, app.page_index), ("lesson", 0))
         self.assertFalse(self.button(app, "page_prev").enabled)
         app._draw()
+        # This lesson has two pages, so the second one is the last and its Next
+        # button says Done.
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0))
         self.assertEqual(app.page_index, 1)
         self.assertEqual(self.button(app, "page_next").text, "Done")
         app._draw()
         app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0))
         self.assertEqual(app.page_index, 0)
+        # Forward once more, then Done.
         self.press_button(app, "page_next")
         self.press_button(app, "page_next")
         self.assertEqual(app.screen, "learn")
@@ -792,6 +812,8 @@ class LearnTests(AppTestCase):
         self.assertEqual(app.screen, "menu")
 
 
+# Two small puzzles with known answers: name, title, position, solution (the
+# solver's moves and the replies in turn, in UCI text) and difficulty.
 TEST_PUZZLES = (
     puzzles.Puzzle("test-ladder", "Mate in 2", "6k1/8/8/8/8/8/R7/1R4K1 w - - 0 1", ("b1b7", "g8f8", "a2a8"), 2),
     puzzles.Puzzle("test-black", "Mate in 1", "r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", ("a8a1",), 1),
@@ -816,9 +838,12 @@ class PuzzleScreenTests(AppTestCase):
         self.press_button(app, "puzzles")
         self.assertEqual(app.screen, "puzzle")
         app._draw()
+        # 1. Ra7 is legal but is not the solution.
         self.click_square(app, "a2")
         self.click_square(app, "a7")
         self.assertIn("Not quite", app.message)
+        # 1. Rb7 is; after a short wait the game plays black's king move
+        # itself.
         self.click_square(app, "b1")
         self.click_square(app, "b7")
         self.assertIn("Good move", app.message)
@@ -828,6 +853,7 @@ class PuzzleScreenTests(AppTestCase):
         assert app.game is not None
         self.assertEqual(len(app.game.sans), 2)
         app.anim = None
+        # 2. Ra8 is mate, which solves it.
         self.click_square(app, "a2")
         self.click_square(app, "a8")
         self.assertIn("Solved", app.message)
@@ -916,6 +942,9 @@ class PersistenceTests(AppTestCase):
         (self.save_dir / "savegame.json").write_text("{broken", encoding="utf-8")
         before = self.files()
         app = self.make_app(persist=False)
+        # Everything below would normally write a file: setting a broken save
+        # aside, saving a game, the sound setting, a result, an unlock, and the
+        # error log.
         app._on_button("resume")
         self.start(app)
         self.click_square(app, "e2")
@@ -927,6 +956,7 @@ class PersistenceTests(AppTestCase):
         game = self.start(app, level=LEVEL_COUNT, fen=MATE_IN_ONE)
         app._play_move(game.position.parse_san("Qg7#"))
         self.assertTrue(app.stats["final_boss_unlocked"])
+        # A failed search is normally logged, so it is the last thing to try.
         worker = mock.Mock(done=True, move=None, error=RuntimeError("boom"))
         self.start(app, colour=BLACK)
         with mock.patch.object(main, "BotWorker", return_value=worker):
@@ -938,6 +968,8 @@ class PersistenceTests(AppTestCase):
         """Bad counters reset to 0, the boss stays locked unless truly true, sound stays on."""
 
         self.save_dir.mkdir(parents=True)
+        # `"level": true` is a trap: Python counts True as the number 1, but it
+        # is not a level anybody chose.
         (self.save_dir / "stats.json").write_text(json.dumps({
             "results": {"1": {"wins": "lots", "losses": 2, "draws": -4}, "2": "nope"},
             "final_boss_unlocked": "yes",
@@ -950,6 +982,8 @@ class PersistenceTests(AppTestCase):
         self.assertEqual(stats["results"]["2"], {"wins": 0, "losses": 0, "draws": 0})
         self.assertFalse(stats["final_boss_unlocked"])
         self.assertEqual((stats["level"], stats["colour"], stats["sound"]), (1, "white", True))
+        # Whole files that make no sense: the wrong kind of JSON, no JSON at
+        # all, and lists nested so deep that the JSON reader gives up.
         for text in ("[1, 2]", "not json", "[" * 5000):
             (self.save_dir / "stats.json").write_text(text, encoding="utf-8")
             with self.subTest(text=text[:10]):
@@ -995,9 +1029,12 @@ class DrawingAndWindowTests(AppTestCase):
         self.start(app, colour=BLACK)
         self.let_bot_move(app)
         app._draw()
+        # A king in check gets a red glow.
         checked = self.start(app, colour=BLACK, fen="4k3/8/8/8/8/8/8/4R1K1 b - - 0 1")
         self.assertTrue(checked.position.in_check())
         app._draw()
+        # A move played without the window has no animation; one played through
+        # it is drawn part-way across the board.
         opened = self.start(app)
         opened.play(opened.position.parse_san("e4"))
         app._draw()
@@ -1014,6 +1051,8 @@ class DrawingAndWindowTests(AppTestCase):
         self.assertLessEqual(height, 768 - 40)
         point = main._logical_to_window_point((640, 450), (width, height))
         back = main._window_to_logical_point(point, (width, height))
+        # Going to window pixels and back rounds twice, so the point may land a
+        # pixel or two away.
         self.assertLessEqual(abs(back[0] - 640) + abs(back[1] - 450), 4)
         self.assertEqual(main._window_to_logical_point((-5, 99999), (width, height)), (0, SCREEN_HEIGHT - 1))
         self.assertEqual(main._window_chrome_size(), (0, 0))
@@ -1155,6 +1194,8 @@ class ReviewGamesTests(AppTestCase):
         self.press_button(app, "review")
         self.analyse(app)
         record = app.review_screen.records[0]
+        # Three moves make four positions, the start included, and each is
+        # looked at once.
         self.assertEqual(len(record.looks), 4)
         app._draw()
         again = self.make_app()
@@ -1169,6 +1210,8 @@ class ReviewGamesTests(AppTestCase):
 
         app = self.make_app()
         game = self.start(app, colour=BLACK)
+        # Scholar's Mate: black's third move, 3...Nf6, allows 4. Qxf7#. It is
+        # the sixth half-move of the game, hence step 6 below.
         for san in ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]:
             app._play_move(game.position.parse_san(san))
         self.assertEqual(app.screen, "over")
@@ -1255,12 +1298,15 @@ class ReviewGamesTests(AppTestCase):
         self.finish_a_game(app)
         path = self.save_dir / "history.json"
         data = json.loads(path.read_text(encoding="utf-8"))
+        # Give the first of the two games an impossible move.
         data["games"][0]["game"]["moves"] = ["e2e5"]
         path.write_text(json.dumps(data), encoding="utf-8")
         app = self.make_app()
         self.press_button(app, "history")
         self.assertEqual(len(app.review_screen.records), 1)
         self.assertIn("e2e5", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        # Files that cannot be read at all: cut-off JSON, bytes that are not
+        # text, and lists nested far too deep.
         for junk in (b"{", b"\xff\xfe", b"[" * 100_000):
             path.write_bytes(junk)
             with self.subTest(junk=junk[:3]):
@@ -1291,6 +1337,8 @@ class ReviewGamesTests(AppTestCase):
         over = ChessGame(human_colour=WHITE, level=3)
         for san in ("f3", "e5", "g4", "Qh4#"):
             over.play(over.position.parse_san(san))
+        # First in a fresh app that has not looked at its history yet, then in
+        # one that remembers a different game, which must not be opened instead.
         for history in ("empty", "holding another game"):
             if history == "empty":
                 app = self.make_app()
@@ -1324,9 +1372,12 @@ class EvaluationBarTests(AppTestCase):
         app = self.make_app(persist=False)
         game = ChessGame(human_colour=WHITE, level=1)
         game.resign()
+        # A score of 300 centipawns: white is three pawns better, so white's
+        # share reaches past the middle of the bar.
         app.review_screen.records = [GameRecord(game, "2026-12-24", [Look(300, "e2e4")])]
         app._on_button("record_0")
         bar = review_screen.BAR
+        # A few pixels in from each end, past the bar's rounded corners.
         top, bottom = bar.top + 9, bar.bottom - 9
         for flipped, white_end, black_end in ((False, bottom, top), (True, top, bottom)):
             app.review_screen.view.flipped = flipped
@@ -1341,6 +1392,8 @@ class EvaluationBarTests(AppTestCase):
         self.assertEqual(review_screen.score_text(0), "Level")
         self.assertEqual(review_screen.score_text(320), "White +3.2")
         self.assertEqual(review_screen.score_text(-75), "Black +0.8")
+        # Mate scores count half-moves: five half-moves are three moves by the
+        # winner, with two replies between them.
         self.assertEqual(review_screen.score_text(MATE - 5), "White mates in 3")
         self.assertEqual(review_screen.score_text(-MATE + 2), "Black mates in 1")
         self.assertEqual(review_screen.score_text(-MATE), "Black has won")
@@ -1402,7 +1455,11 @@ class FullscreenTests(AppTestCase):
 
         app = self.make_app()
         self.key(app, pygame.K_F11)
+        # 1080 / 900 = 1.2, so the page is 1280 x 1.2 = 1536 wide. That leaves
+        # 1920 - 1536 = 384 pixels, half on each side.
         self.assertEqual(app.viewport, pygame.Rect(192, 0, 1536, 1080))
+        # In a tall window the width is the limit, and the space goes above and
+        # below.
         self.assertEqual(main._page_rect((1280, 1600)), pygame.Rect(0, 350, 1280, 900))
         app._draw()
         surface = app.window.surface
@@ -1421,6 +1478,8 @@ class FullscreenTests(AppTestCase):
         assert app.backdrop is not None
         self.assertEqual(app.backdrop.get_size(), self.SCREEN)
         d4 = app.view.square_rect(parse_square("d4")).center  # an empty dark square
+        # From page to screen: times 1.2, then 192 pixels to the right (see the
+        # test above).
         real = (192 + round(d4[0] * 1.2), round(d4[1] * 1.2))
         self.assertEqual(app.window.surface.get_at(real)[:3], DARK_SQUARE)
 
@@ -1459,6 +1518,8 @@ class FullscreenTests(AppTestCase):
         """If the display cannot switch, the game carries on in its window and logs why."""
 
         app = self.make_app()
+        # Keep the working version, so that opening a plain window still
+        # succeeds.
         works = pygame.display.set_mode
 
         def refuse(size: tuple[int, int] = (0, 0), flags: int = 0) -> pygame.Surface:
@@ -1477,6 +1538,8 @@ class FullscreenTests(AppTestCase):
     def test_a_scaled_windows_display_gets_real_pixels(self) -> None:
         """At 150% the window covers the same area as before but has 1.5 times the pixels."""
 
+        # The same desktop described twice: at 100%, and at 150%, where every
+        # length is half as large again in real pixels.
         plain = main._window_size((1280, 760), (16, 40), 1.0)
         sharp = main._window_size((1920, 1140), (24, 60), 1.5)
         self.assertEqual(plain, main._fit_window_size((1280, 760), (16, 40)))

@@ -48,6 +48,7 @@ class RecordTests(unittest.TestCase):
         mated = played(FOOLS_MATE)
         lost = played("e4 e5")
         lost.resign()
+        # The human plays black here and wins because white, the bot, resigns.
         won = played("e4 e5", human=BLACK)
         won.play(won.legal_moves()[0])
         won.resign(WHITE)
@@ -70,6 +71,7 @@ class RecordTests(unittest.TestCase):
         good = GameRecord(played("e4 e5"), "2026-12-24")
         good.game.resign()
         data = good.to_dict()
+        # Each case takes a good record and spoils one field of it.
         for name, change in (
             ("unfinished", {"reason": "checkmate"}),
             ("no reason", {"reason": None}),
@@ -132,6 +134,8 @@ class VerdictTests(unittest.TestCase):
     def test_verdicts_for_both_sides(self) -> None:
         """The same slip costs a lot in a level game and nothing in a won one."""
 
+        # Scores are white's view in centipawns, before and after the move. So
+        # a rising score is good for white and bad for black.
         for before, after, mover, expected in (
             (20, 10, WHITE, None),
             (20, -60, WHITE, "inaccuracy"),
@@ -173,11 +177,14 @@ class AnalysisTests(unittest.TestCase):
 
         reviewed = self.analysed("e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#", human=BLACK)
         self.assertEqual(len(reviewed.record.looks), 8)  # one per position, the start included
+        # Seven half-moves; the list counts from 0, so verdicts[5] is the
+        # sixth, 3...Nf6.
         verdicts = [reviewed.verdict(ply) for ply in range(1, 8)]
         self.assertEqual(verdicts[5], "blunder")
         self.assertEqual([verdicts[0], verdicts[1], verdicts[3], verdicts[6]], [None] * 4)
         better = reviewed.better(6)
         assert better is not None
+        # The better move must be legal in the position before the blunder.
         reviewed.go(5)
         self.assertEqual(reviewed.position.parse_san(better[1]), better[0])
         reviewed.go(0)
@@ -204,11 +211,13 @@ class AnalysisTests(unittest.TestCase):
     def test_a_stopped_analysis_can_be_continued(self) -> None:
         """Leaving part-way keeps what was done; the next worker starts from there."""
 
+        # Four positions, two of them already looked at: two are left.
         record_ = record("e4 e5 Nf3")
         record_.looks.extend([Look(20, "e2e4"), Look(25, "e7e5")])
         worker = AnalysisWorker(record_, threaded=False)
         worker.start()
         self.assertEqual(len(worker.looks), 2)
+        # Stopped before it starts: it finishes at once, with nothing done.
         stopped = AnalysisWorker(record("e4 e5 Nf3"), threaded=False)
         stopped.stop()
         stopped.start()
@@ -254,6 +263,8 @@ class AnalysisTests(unittest.TestCase):
         full.looks.extend([Look(20, "e2e4"), Look(25, "e7e5"), Look(18, None)])
         data = full.to_dict()
         self.assertEqual(GameRecord.from_dict(data).looks, full.looks)
+        # Wrong shapes, wrong types, text with a hidden line break, True posing
+        # as a number, more looks than positions, and an impossible score.
         for bad in (None, "x", [[20]], [["20", "e2e4"]], [[20, "e2e4\n"]], [[20, 5]], [[True, None]],
                     [[1, None]] * 9, [[10**9, None]]):
             with self.subTest(bad=bad):
@@ -263,6 +274,8 @@ class AnalysisTests(unittest.TestCase):
         """Our engine's opinion wobbles in the opening; known theory is trusted over it."""
 
         reviewed = Review(record("d4 d5 c4 h5 h4"))
+        # Made-up scores that swing by nine pawns or more on every move. The
+        # first three moves are book, so only the last two may be blamed.
         reviewed.record.looks.extend([Look(0, None), Look(-900, None), Look(0, None), Look(-900, None),
                                       Look(900, None), Look(0, None)])
         self.assertEqual([reviewed.verdict(ply) for ply in range(1, 6)], [None, None, None, "blunder", "blunder"])
@@ -271,6 +284,7 @@ class AnalysisTests(unittest.TestCase):
         """Hand-edited data must not crash the review or draw nonsense."""
 
         reviewed = Review(record("h4 e5"))
+        # a1a8 is a rook jumping through its own pawn.
         reviewed.record.looks.extend([Look(500, "a1a8"), Look(0, "e7e5"), Look(0, None)])
         self.assertEqual(reviewed.verdict(1), "blunder")
         self.assertIsNone(reviewed.better(1))
@@ -288,6 +302,7 @@ class ReviewTests(unittest.TestCase):
         review.go(1)
         self.assertEqual(review.position.fen().split()[0], "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR")
         self.assertEqual(review.last_move, review.record.game.moves[0])
+        # Steps beyond either end stop at that end.
         review.go(99)
         self.assertEqual(review.ply, 4)
         self.assertEqual(review.position.fen(), review.record.game.position.fen())

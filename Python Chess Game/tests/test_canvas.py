@@ -71,6 +71,8 @@ class ShapeTests(CanvasTestCase):
             canvas = self.canvas(scale=scale, size=700)
             for column in range(8):
                 canvas.rect(RED, pygame.Rect(5 + column * 30, 5, 30, 30))
+            # Walk along one row of real pixels, from the first box to the
+            # last. Any other colour would be a gap between two boxes.
             row = round(20 * scale)
             painted = [self.colour(canvas, x, row) for x in range(round(5 * scale), round(245 * scale))]
             with self.subTest(scale=scale):
@@ -112,6 +114,9 @@ class ShapeTests(CanvasTestCase):
         canvas.rect(BLUE, pygame.Rect(0, 0, 100, 100))
         with canvas.layer(pygame.Rect(40, 40, 20, 20)) as layer:
             layer.rect((255, 0, 0, 128), pygame.Rect(40, 40, 20, 20))
+        # Page point (50, 50), in the middle of the layer, is real pixel (12 +
+        # 50 x 1.5, 75). Alpha 128 is half of 255, so red and blue meet in the
+        # middle.
         red, _green, blue = self.colour(canvas, 12 + 75, 75)
         self.assertTrue(100 < red < 155 and 100 < blue < 155, (red, blue))
         self.assertEqual(self.colour(canvas, 12 + 45, 45), BLUE)
@@ -125,6 +130,8 @@ class PieceAndTextTests(CanvasTestCase):
 
         canvas = self.canvas(scale=2)
         canvas.piece(KING, (10, 10), 40)
+        # Count the pixels that are still black: the king must have covered a
+        # good many.
         box = pygame.mask.from_threshold(canvas.surface, BLACK, (1, 1, 1)).count()
         self.assertLess(box, 300 * 300 - 1500)
         self.assertNotEqual(self.colour(canvas, 60, 75), BLACK)
@@ -151,6 +158,7 @@ class PieceAndTextTests(CanvasTestCase):
 
         canvas = self.canvas(scale=2)
         canvas.text(ScaledFont("dejavusans", 20, scale=2), "HHH", (75, 75), RED, center=True)
+        # A mask of everything that is not black, so its outline is the text's.
         box = pygame.mask.from_threshold(canvas.surface, BLACK, (1, 1, 1))
         box.invert()
         inked = box.get_bounding_rects()

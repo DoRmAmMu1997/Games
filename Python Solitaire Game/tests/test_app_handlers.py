@@ -127,7 +127,7 @@ class AppHandlerTestCase(unittest.TestCase):
 
 
 class DoubleClickTests(AppHandlerTestCase):
-    """Double-clicks that do not send a card home act like a normal click (D5)."""
+    """Double-clicks that do not send a card home act like a normal click."""
 
     def test_stock_double_click_draws(self) -> None:
         """The second click of a fast double-click on the stock still draws."""
@@ -185,7 +185,7 @@ class DoubleClickTests(AppHandlerTestCase):
 
 
 class GameOverTests(AppHandlerTestCase):
-    """Undo and the win celebration once a game has ended (D7)."""
+    """Undo and the win celebration once a game has ended."""
 
     def finish_with_one_move_left(self) -> None:
         """Craft a board one foundation move from winning and play it via the app."""
@@ -194,6 +194,8 @@ class GameOverTests(AppHandlerTestCase):
         suits = ["hearts", "diamonds", "clubs", "spades"]
         for index, suit in enumerate(suits):
             self.game.foundations[index] = [Card(suit, rank, face_up=True) for rank in range(1, 14)]
+        # Every foundation is full except for one king, which lies on the
+        # table.
         king = self.game.foundations[3].pop()
         self.game.tableau[0] = [king]
         self.app.on_canvas_double_click(self.tableau_click(0, 0))
@@ -223,9 +225,12 @@ class GameOverTests(AppHandlerTestCase):
         self.game.tableau[0] = [Card("spades", 4, face_up=False), Card("hearts", 9, face_up=True)]
         self.game.tableau[1] = [Card("clubs", 10, face_up=True)]
         self.game.tableau[2] = [Card("hearts", 13, face_up=False), Card("diamonds", 2, face_up=True)]
+        # Pick up the 9 of hearts and put it on the 10 of clubs. After that
+        # nothing fits anywhere, so the move loses the game.
         self.app.on_canvas_click(self.tableau_click(0, 1))
         self.app.on_canvas_click(self.tableau_click(1, 0))
         assert self.app.animation is not None
+        # Jump to the last frame instead of waiting for the animation.
         self.app.animation.frame = self.app.animation.steps
         self.app.advance_animation()
         self.assertTrue(self.game.lost)
@@ -243,6 +248,8 @@ class GameOverTests(AppHandlerTestCase):
         on_finished = mock.Mock()
         self.game.won = True
         self.app._play_win_celebration(on_finished)
+        # `root.after(ms, func)` only books a call for later, so the test takes
+        # the booked function and runs it by hand.
         step = self.root.after.call_args[0][1]
         self.root.after.reset_mock()
 
@@ -269,7 +276,7 @@ class GameOverTests(AppHandlerTestCase):
 
 
 class LossAndAutoSolveTests(AppHandlerTestCase):
-    """The shell's loss check and the auto-solve loop (D10)."""
+    """The shell's loss check and the auto-solve loop."""
 
     def run_scheduled_callbacks(self, limit: int = 2000) -> None:
         """Run ``root.after`` callbacks one by one until none are left."""
@@ -311,6 +318,9 @@ class LossAndAutoSolveTests(AppHandlerTestCase):
 
         self.clear_board()
         suits = ["hearts", "diamonds", "clubs", "spades"]
+        # Ace to Jack are home in every suit. Only queens and kings are left,
+        # and some of them are still in the stock, so auto-solve has to draw as
+        # well.
         for index, suit in enumerate(suits):
             self.game.foundations[index] = [Card(suit, rank, face_up=True) for rank in range(1, 12)]
         self.game.tableau[0] = [Card("spades", 13, face_up=True), Card("hearts", 12, face_up=True)]
@@ -447,6 +457,8 @@ class SoundEffectTests(AppHandlerTestCase):
 
         self.playable_board()
         self.app.on_canvas_click(self.tableau_click(0, 1))
+        # A 9 on an empty foundation, a 9 on an empty column, and picking up a
+        # face-down card.
         self.app.on_canvas_click(self.foundation_click(0))
         self.app.handle_tableau_click(2, None)
         self.app.selection = None
@@ -505,6 +517,9 @@ class SoundEffectTests(AppHandlerTestCase):
 
         self.clear_board()
         suits = ["hearts", "diamonds", "clubs", "spades"]
+        # Ace to Jack are home in every suit. Only queens and kings are left,
+        # and some of them are still in the stock, so auto-solve has to draw as
+        # well.
         for index, suit in enumerate(suits):
             self.game.foundations[index] = [Card(suit, rank, face_up=True) for rank in range(1, 12)]
         self.game.tableau[0] = [Card("spades", 13, face_up=True), Card("hearts", 12, face_up=True)]

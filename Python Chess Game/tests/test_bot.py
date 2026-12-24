@@ -118,6 +118,8 @@ class ResignRuleTests(unittest.TestCase):
     def test_three_hopeless_scores_in_a_row(self) -> None:
         """One bad moment is not enough; neither is a position that is merely worse."""
 
+        # The limit used here is 900, so -900 counts as lost and -899 is only
+        # worse.
         lost, worse = -900, -899
         for scores, expected in (
             ([lost] * RESIGN_TURNS, True),
@@ -154,6 +156,7 @@ class DrawRuleTests(unittest.TestCase):
     def test_accepting(self) -> None:
         """A worse bot takes the half point any time; a level one only once the game is well under way."""
 
+        # The score is the bot's own view: negative means it is worse.
         for score, fullmove, expected in (
             (-DRAW_ACCEPT_BEHIND_CP, 5, True),
             (-MATE + 8, 60, True),
@@ -170,6 +173,8 @@ class DrawRuleTests(unittest.TestCase):
     def test_offering(self) -> None:
         """Only after a long run of level scores, late in the game."""
 
+        # The scores furthest from zero that still count as level, twice as
+        # many as an offer needs.
         level = [DRAW_LEVEL_CP, -DRAW_LEVEL_CP] * DRAW_OFFER_TURNS
         self.assertTrue(bot.should_offer_draw(level, DRAW_OFFER_MOVE))
         self.assertTrue(bot.should_offer_draw([500, *level[:DRAW_OFFER_TURNS]], DRAW_OFFER_MOVE))
@@ -241,6 +246,9 @@ class StockfishSessionTests(FakeEngineCase):
         self.assertEqual(session.analyse(position, 70), Thought(position.parse_uci("e2e4"), 20))
         session.analyse(position, 70)
         session.think(position, LEVELS[5])
+        # Keep only the strength switches and the "go" commands. A switch is
+        # sent only when the setting changes, so the second analysis goes
+        # straight to "go".
         limits = [line for line in self.sent() if "UCI_LimitStrength" in line or line.startswith("go")]
         play, look = f"go movetime {STOCKFISH_MOVETIME_MS}", "go movetime 70"
         on, off = (f"setoption name UCI_LimitStrength value {value}" for value in ("true", "false"))
@@ -281,10 +289,12 @@ class StockfishWorkerTests(FakeEngineCase):
     def test_the_worker_reports_the_score_with_the_move(self) -> None:
         """The window needs the bot's opinion of its position to let it resign."""
 
+        # Our engine, a queen down: its own view must be bad.
         ours = bot.BotWorker(Position.from_fen("6k1/8/8/8/8/8/8/KQ6 b - - 0 1"), LEVELS[4], seed=1, threaded=False)
         ours.start()
         assert ours.score is not None
         self.assertLess(ours.score, -700)
+        # The fake Stockfish always reports 20.
         theirs = bot.BotWorker(Position.start(), LEVELS[5], seed=1, threaded=False, stockfish=self.session())
         theirs.start()
         self.assertEqual(theirs.score, 20)
@@ -292,10 +302,13 @@ class StockfishWorkerTests(FakeEngineCase):
     def test_a_judging_worker_scores_the_position_without_playing(self) -> None:
         """To answer a draw offer the bot needs an opinion even where it would play from the book."""
 
+        # At the start a playing bot would take a book move, which has no
+        # score.
         ours = bot.BotWorker(Position.start(), LEVELS[4], seed=1, threaded=False, judging=True)
         ours.start()
         assert ours.score is not None
         self.assertLess(abs(ours.score), 100)
+        # With a single legal move it would play at once without thinking.
         forced = bot.BotWorker(Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1"), LEVELS[4], seed=1,
                                threaded=False, judging=True)
         forced.start()
@@ -323,6 +336,8 @@ class StockfishWorkerTests(FakeEngineCase):
         worker.start()
         self.assertIsInstance(worker.error, UciError)
         self.assertIn(worker.move, Position.start().legal_moves())
+        # The session is retired, so the next move does not fail (or report)
+        # again.
         later = bot.BotWorker(Position.start(), quick, seed=1, threaded=False, stockfish=session)
         later.start()
         self.assertIsNone(later.error)

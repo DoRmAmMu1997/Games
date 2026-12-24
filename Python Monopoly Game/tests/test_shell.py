@@ -286,6 +286,7 @@ class BoardClickModeTests(ShellTestCase):
         """Every engine-dispatching button starts from a clean prompt."""
         offer = {"from": 1, "to": 0, "give": {"props": [], "cash": 10, "jail": 0},
                  "get": {"props": [], "cash": 0, "jail": 0}}
+        # Each button with the engine state it needs to be legal.
         cases: dict[str, dict] = {
             "roll": {},
             "end_turn": {"awaiting": "post_roll"},
@@ -302,6 +303,7 @@ class BoardClickModeTests(ShellTestCase):
                 app.message = "stale"
                 app._on_button(key)
                 self.assertEqual(app.message, "")
+        # An auction needs more than a few fields, so the engine starts it.
         for key in ("bid", "pass"):
             with self.subTest(key=key):
                 game = human_turn()
@@ -471,6 +473,7 @@ class JailCardTradeTests(ShellTestCase):
         trade = app.trade
         assert trade is not None
 
+        # Three clicks up, but each side holds only one card.
         for _ in range(3):
             click(app, "give_jail_up")
             click(app, "get_jail_up")
@@ -479,6 +482,8 @@ class JailCardTradeTests(ShellTestCase):
             click(app, "give_jail_down")
         self.assertEqual(trade["give"]["jail"], 0)
 
+        # Put the card back into the offer, and check that it reaches the
+        # engine.
         click(app, "give_jail_up")
         click(app, "trade_propose")
         game = app._require_game()
@@ -540,6 +545,7 @@ class RaiseFundsBarTests(ShellTestCase):
 
         click(app, "assets")
         self.assertEqual(app.mode, "assets")
+        # The first title is already selected; mortgage it, then the other one.
         click(app, "asset_mortgage")
         click(app, "asset_title_3")
         click(app, "asset_mortgage")

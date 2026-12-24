@@ -78,6 +78,7 @@ class AiChoiceTests(unittest.TestCase):
 
         game = make_game()
         game.current = 1
+        # With a 1, token 1 can finish and token 2 can only walk on.
         game.players[1].tokens[0].steps = game.layout.finish_steps - 1
         game.players[1].tokens[1].steps = 7
 
@@ -93,6 +94,7 @@ class AiChoiceTests(unittest.TestCase):
         game.current = 1
         game.players[1].tokens[0].steps = 0
         game.players[1].tokens[1].steps = 10
+        # An opponent waits exactly four steps ahead of token 1.
         landing = game.layout.track_index(1, 4)
         assert landing is not None
         game.players[0].tokens[0].steps = game.layout.steps_to_reach(0, landing)

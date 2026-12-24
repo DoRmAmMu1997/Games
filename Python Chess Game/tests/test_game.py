@@ -111,6 +111,8 @@ class EventTests(unittest.TestCase):
         game = ChessGame(human_colour=WHITE, level=1)
         for san in ("e4", "d5", "exd5", "Nf6", "Nc3", "c5", "dxc6", "bxc6"):
             move(game, san)
+        # Black pieces are negative numbers: white took two black pawns (the
+        # second in passing), then black took a white one.
         self.assertEqual(game.captures, [-PAWN, -PAWN, PAWN])
 
 
@@ -213,6 +215,7 @@ class ResignAndTakebackTests(unittest.TestCase):
         move(game, "Qg7#")
         self.assertEqual(game.result_for_human(), "win")
         self.assertTrue(game.is_clean_win())
+        # Here white first plays another move and takes it back before mating.
         game2 = ChessGame(human_colour=WHITE, level=10, start_fen="7k/8/6K1/8/8/8/8/5Q2 w - - 0 1")
         move(game2, "Qe2")
         self.assertTrue(game2.takeback())
@@ -225,9 +228,11 @@ class ResignAndTakebackTests(unittest.TestCase):
         """Results only make sense for a finished game with a human in it."""
 
         self.assertIsNone(ChessGame(human_colour=WHITE, level=1).result_for_human())
+        # Two bare kings: drawn before the first move, but there is no human.
         drawn = ChessGame(human_colour=None, level=1, start_fen="8/8/8/4k3/8/8/8/4K3 w - - 0 1")
         self.assertEqual(drawn.awaiting, "game_over")
         self.assertIsNone(drawn.result_for_human())
+        # Stalemate, with a human playing black.
         human_draw = ChessGame(human_colour=BLACK, level=1, start_fen="7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
         self.assertEqual(human_draw.result_for_human(), "draw")
 
@@ -286,6 +291,7 @@ class DrawOfferTests(unittest.TestCase):
         for turn in range(DRAW_REST_MOVES):
             with self.subTest(turn=turn):
                 self.assertFalse(game.can_offer_draw(WHITE))
+            # One full move: the human's and the bot's.
             for _ply in range(2):
                 game.play(game.legal_moves()[0])
         self.assertTrue(game.can_offer_draw(WHITE))
@@ -313,9 +319,11 @@ class DrawOfferTests(unittest.TestCase):
         self.assertTrue(game.can_offer_draw(BLACK))  # with its move just played
         game.offer_draw(BLACK)
         answers = []
+        # A long, quiet opening, so that nothing else ends the game.
         ruy_lopez = "Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5 Bc2 c5 d4 Qc7"
         for san in ruy_lopez.split():
             move(game, san)
+            # The bot has just moved, which is when it could offer.
             if game.awaiting == "human_move":
                 answers.append(game.can_offer_draw(BLACK))
         self.assertEqual(answers, [False] * (BOT_DRAW_REST_MOVES - 1) + [True])
@@ -368,6 +376,8 @@ class SaveTests(unittest.TestCase):
             "moves not a list": changed(moves="e2e4"),
             "level too high": changed(level=FINAL_BOSS_LEVEL + 1),
             "level not a number": changed(level="4"),
+            # Python counts True as the number 1, so this one needs its own
+            # check.
             "level is a bool": changed(level=True),
             "bad colour": changed(human_colour="red"),
             "bad fen": changed(start_fen="nonsense"),

@@ -71,6 +71,8 @@ class AITradeProposalTests(unittest.TestCase):
         game.owners[DARK_BLUE_LOW] = ai_player.index
         game.owners[DARK_BLUE_HIGH] = human.index
 
+        # Positions 37 and 39 are the whole dark-blue group, so this swap only
+        # changes who has which half.
         swap: TradeOffer = {
             "from": ai_player.index, "to": human.index,
             "give": {"props": [DARK_BLUE_LOW], "cash": 0, "jail": 0},

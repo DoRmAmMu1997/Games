@@ -70,6 +70,8 @@ class EngineRuleTests(unittest.TestCase):
 
         game = make_game()
         game.players[0].tokens[0].steps = 0
+        # Seats count their steps from their own start square, so the same
+        # square has a different step number for each of them.
         landing = game.layout.track_index(0, 3)
         assert landing is not None
         game.players[1].tokens[0].steps = game.layout.steps_to_reach(1, landing)
@@ -87,6 +89,7 @@ class EngineRuleTests(unittest.TestCase):
 
         game = make_game()
         safe_index = game.layout.safe_indices[1]
+        # Seat 0 stands two squares before a safe square, and seat 1 is on it.
         game.players[0].tokens[0].steps = game.layout.steps_to_reach(0, game.layout.previous_index(safe_index, 2))
         game.players[1].tokens[0].steps = game.layout.steps_to_reach(1, safe_index)
 
@@ -173,6 +176,7 @@ class EngineRuleTests(unittest.TestCase):
 
         self.assertEqual([move for move in game.legal_moves(6) if move.enters_board], [])
 
+        # Send one of the pair back to its yard: a single token is no wall.
         game.players[1].tokens[1].steps = -1
         self.assertEqual(len([move for move in game.legal_moves(6) if move.enters_board]), 4)
 
@@ -325,6 +329,7 @@ class EngineEventTests(unittest.TestCase):
                 players = [(f"P{i + 1}", i == 0) for i in range(4)]
                 game = LudoGame(players, LudoRules(total_players=4, bonus_on_capture=bonus), seed=11)
                 game.players[0].tokens[0].steps = 0
+                # Put an opponent exactly where a 3 will land.
                 landing = game.layout.track_index(0, 3)
                 assert landing is not None
                 game.players[1].tokens[0].steps = game.layout.steps_to_reach(1, landing)

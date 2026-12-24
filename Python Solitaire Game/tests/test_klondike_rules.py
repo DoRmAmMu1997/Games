@@ -159,7 +159,7 @@ class MoveRuleTests(unittest.TestCase):
         )
 
     def test_foundation_round_trips_are_score_neutral(self) -> None:
-        """Pulling a card off a foundation gives back its 10 points (D4).
+        """Pulling a card off a foundation gives back its 10 points.
 
         Without the refund a player could farm points forever by moving the
         same card down to the tableau and back up again.
@@ -171,6 +171,7 @@ class MoveRuleTests(unittest.TestCase):
         self.game.score = 40
         high_score = self.game.high_score
 
+        # Down to the tableau and back up again, fifty times over.
         for _ in range(50):
             down_move = self.game.selection_from_foundation(hearts)
             assert down_move is not None
@@ -192,7 +193,7 @@ class MoveRuleTests(unittest.TestCase):
 
 
 class SaveFileTests(unittest.TestCase):
-    """Damaged or wrong-shaped score files load as zeros instead of crashing (D6)."""
+    """Damaged or wrong-shaped score files load as zeros instead of crashing."""
 
     def setUp(self) -> None:
         """Create a temporary folder to hold the hand-written score files."""
@@ -203,6 +204,9 @@ class SaveFileTests(unittest.TestCase):
     def test_wrong_shaped_saves_load_as_zeros(self) -> None:
         """Every malformed file below loads a zero high score, wins and losses."""
 
+        # Infinity and NaN are not real JSON, but Python's reader accepts them,
+        # and 1e400 is too big for a float and becomes infinity. None of them
+        # can be turned into a whole number.
         bad_files = [
             "[]",
             "null",
@@ -225,7 +229,7 @@ class SaveFileTests(unittest.TestCase):
 
 
 class ScoreSavingTests(unittest.TestCase):
-    """The score file is rewritten only when the high score rises (D8)."""
+    """The score file is rewritten only when the high score rises."""
 
     def setUp(self) -> None:
         """Create a game whose best score so far is 100."""
@@ -251,6 +255,8 @@ class ScoreSavingTests(unittest.TestCase):
 
         self.game.score = 95
         with mock.patch.object(self.game, "save_high_score") as save:
+            # 95 + 10 passes the record of 100; going down to 85 and back up to
+            # 95 does not.
             self.game.add_score(10)
             self.game.add_score(-20)
             self.game.add_score(10)
@@ -260,7 +266,7 @@ class ScoreSavingTests(unittest.TestCase):
 
 
 class ErrorLogTests(unittest.TestCase):
-    """A failed save is written to error.log beside the score file (D9)."""
+    """A failed save is written to error.log beside the score file."""
 
     def setUp(self) -> None:
         """Create a game whose score file lives in a temporary folder."""

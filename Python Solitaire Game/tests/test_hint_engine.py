@@ -76,7 +76,7 @@ class EquivalentDestinationTests(HintEngineTestCase):
     """Two identical destinations must not hide the move from the hint engine."""
 
     def test_opening_with_two_equal_tens_is_not_a_loss(self) -> None:
-        """A 9 with two black 10s to choose from still counts as a move (D2).
+        """A 9 with two black 10s to choose from still counts as a move.
 
         The legal opening deal below has 9♥ alone in column 1, with 10♠ and
         10♣ both exposed and K♦ sitting on three hidden cards. Moving the 9
@@ -85,11 +85,17 @@ class EquivalentDestinationTests(HintEngineTestCase):
 
         tops = [up("hearts", 9), up("spades", 10), up("clubs", 10), up("diamonds", 13),
                 up("spades", 13), up("hearts", 13), up("clubs", 13)]
+        # Any card that could be played from the stock would hide the bug, so
+        # those all lie face down in the columns: the aces, the queens (they
+        # fit on the kings), the black 8s (on the 9 of hearts) and the 9 of
+        # diamonds (on a black 10).
         must_hide = [Card(suit, 1) for suit in FOUNDATION_SUITS]
         must_hide += [Card(suit, 12) for suit in FOUNDATION_SUITS]
         must_hide += [Card("spades", 8), Card("clubs", 8), Card("diamonds", 9)]
         used = {(card.suit, card.rank) for card in tops + must_hide}
         rest = [Card(suit, rank) for suit in FOUNDATION_SUITS for rank in range(1, 14) if (suit, rank) not in used]
+        # The columns hold 0 + 1 + ... + 6 = 21 hidden cards; the rest is the
+        # stock.
         hidden_pool = must_hide + rest[: 21 - len(must_hide)]
         self.game.stock = rest[21 - len(must_hide):]
         for column_index in range(TABLEAU_COLUMNS):
@@ -106,7 +112,7 @@ class EquivalentDestinationTests(HintEngineTestCase):
 
 
 class RepetitionGuardTests(HintEngineTestCase):
-    """Hints avoid moves that lead back to a position already seen (D3a)."""
+    """Hints avoid moves that lead back to a position already seen."""
 
     def two_aces_board(self) -> None:
         """Put A♥ on the waste and A♠ alone in column 1, plus one hidden card."""
@@ -137,6 +143,8 @@ class RepetitionGuardTests(HintEngineTestCase):
         self.game.tableau[0] = [down("clubs", 9), up("diamonds", 13)]
         self.game.tableau[1] = [down("spades", 3), up("hearts", 6), up("clubs", 5)]
         self.game.tableau[2] = [up("diamonds", 7)]
+        # Predict each move, then really play it, compare the two boards, and
+        # put the board back for the next one.
         for move in self.game.current_legal_moves() + self.game.future_waste_moves():
             with self.subTest(hint=move.description):
                 saved = self.game.snapshot()
@@ -210,7 +218,7 @@ class RepetitionGuardTests(HintEngineTestCase):
 
 
 class FoundationReturnTests(HintEngineTestCase):
-    """When taking a card back off a foundation counts as useful (D3b)."""
+    """When taking a card back off a foundation counts as useful."""
 
     def play(self, move) -> None:
         """Play a current (non-stock) hint move on the real board."""
@@ -259,6 +267,7 @@ class FoundationReturnTests(HintEngineTestCase):
         assert third is not None
         self.assertEqual((third.source_index, third.cards[0].label(), third.destination_index),
                          (2, "K\u2663", 0))
+        # True counts as 1, so this sum is the number of face-down cards.
         hidden_before = sum(not card.face_up for column in self.game.tableau for card in column)
         self.play(third)
         hidden_after = sum(not card.face_up for column in self.game.tableau for card in column)
@@ -279,7 +288,7 @@ class FoundationReturnTests(HintEngineTestCase):
                          ("foundation", "7\u2663", 0))
 
     def test_talon_card_with_a_foundation_home_does_not_justify_a_return(self) -> None:
-        """REV-SOL-1: 6♦ goes up to its foundation; 7♣ stays where it is."""
+        """6♦ goes up to its foundation; 7♣ stays where it is."""
 
         clubs = FOUNDATION_SUITS.index("clubs")
         diamonds = FOUNDATION_SUITS.index("diamonds")
@@ -295,7 +304,7 @@ class FoundationReturnTests(HintEngineTestCase):
 
 
 class FindBestMoveTests(HintEngineTestCase):
-    """Ranking and loss detection through ``find_best_move`` (D10)."""
+    """Ranking and loss detection through ``find_best_move``."""
 
     def test_empty_board_has_no_move(self) -> None:
         """With no cards anywhere there is nothing to suggest."""
@@ -338,7 +347,7 @@ class FindBestMoveTests(HintEngineTestCase):
 
 
 class FutureWasteTests(HintEngineTestCase):
-    """The stock look-ahead and its click counting (D10)."""
+    """The stock look-ahead and its click counting."""
 
     def test_counts_clicks_through_the_stock(self) -> None:
         """A playable card three draws deep is three clicks away."""
@@ -375,6 +384,8 @@ class FutureWasteTests(HintEngineTestCase):
     def test_keeps_the_cheapest_route_to_a_card(self) -> None:
         """The same card reachable on several passes is offered at its fewest clicks."""
 
+        # The top of the stock is the last card in the list, so the ace comes
+        # up on the second click (and again on every later pass).
         self.game.waste = [up("hearts", 9)]
         self.game.stock = [down("hearts", 1), down("clubs", 5)]
 
@@ -398,7 +409,7 @@ class FutureWasteTests(HintEngineTestCase):
 
 
 class AutoSolveSweepTests(HintEngineTestCase):
-    """``next_auto_foundation_move`` drives the auto-finish (D10)."""
+    """``next_auto_foundation_move`` drives the auto-finish."""
 
     def test_waste_card_goes_first(self) -> None:
         """The sweep tries the waste card before the tableau tops."""

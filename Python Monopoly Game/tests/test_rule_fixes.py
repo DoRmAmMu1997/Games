@@ -41,6 +41,7 @@ class BankruptPlayerTests(unittest.TestCase):
         player.in_jail = True
         player.jail_turns = MAX_JAIL_TURNS - 1
         player.cash = JAIL_FINE - 10
+        # Not a double, so this is the third failed roll and the fine is due.
         rig_rolls(game, 1, 2)
 
         game.roll_dice()
@@ -99,6 +100,8 @@ class ForcedHotelSaleTests(unittest.TestCase):
         two houses make [1, 1] (eight buildings sold), none make bare land
         (ten buildings sold), each at half the $200 build cost.
         """
+        # The cash is what the sales bring in ($100 a building) minus the $50
+        # charge.
         for bank_houses, levels, cash in ((2, [1, 1], 8 * 100 - 50), (0, [0, 0], 10 * 100 - 50)):
             with self.subTest(bank_houses=bank_houses):
                 game = make_game()
@@ -138,6 +141,8 @@ class ForcedHotelSaleTests(unittest.TestCase):
 
         levels = [game.houses[pos] for pos in (16, 18, 19)]
         self.assertEqual(levels, [2, 2, 1])
+        # Even building means that no street is ever more than one level ahead
+        # of another in its group.
         self.assertLessEqual(max(levels) - min(levels), 1)
         self.assertEqual(game.bank_houses, 0)
         self.assertEqual(game.bank_hotels, BANK_HOTELS)
@@ -186,6 +191,7 @@ class TradeInterestTests(unittest.TestCase):
         self.assertIn("interest", error)
         self.assertFalse(game.propose_trade(offer))
 
+        # $5 + $15 is exactly the $20 of interest.
         offer["give"]["cash"] = 15
         self.assertTrue(game.trade_is_legal(offer))
 
@@ -203,6 +209,8 @@ class LastBankruptcyTests(unittest.TestCase):
         game = MonopolyGame([("Debtor", True), ("Creditor", False)], seed=4)
         debtor, creditor = game.players
         give_group(game, debtor.index, (37, 39))
+        # Taking over mortgaged titles normally costs 10% of each mortgage,
+        # which this creditor could not pay.
         game.mortgaged.update((37, 39))
         debtor.cash = 0
         creditor.cash = 0
@@ -257,6 +265,7 @@ class UnmortgageCostTests(unittest.TestCase):
         self.assertEqual(game.unmortgage_cost(12), 83)
         self.assertEqual(game.unmortgage_cost(37), 193)
 
+        # One dollar short is refused, and the exact amount is enough.
         player = game.current_player
         game.owners[12] = player.index
         game.mortgaged.add(12)
@@ -268,6 +277,8 @@ class UnmortgageCostTests(unittest.TestCase):
         self.assertTrue(game.unmortgage(12))
         self.assertEqual(player.cash, 0)
 
+        # The AI asks the same helper: when the price it reports goes up, the
+        # AI changes its mind.
         rich_ai = game.players[1]
         game.owners[28] = rich_ai.index
         game.mortgaged.add(28)

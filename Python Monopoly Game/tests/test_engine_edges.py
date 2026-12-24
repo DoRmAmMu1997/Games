@@ -170,7 +170,7 @@ class TradeExecutionTests(unittest.TestCase):
         self.assertEqual(ada.jail_card_decks, ["chest"])
 
     def test_a_card_with_no_recorded_deck_defaults_to_chance(self) -> None:
-        """An older save may hold a card count with no deck list."""
+        """A damaged or hand-edited save may hold a card count with no deck list."""
         game = make_game()
         ada, bo = game.players
         bo.jail_cards = 1

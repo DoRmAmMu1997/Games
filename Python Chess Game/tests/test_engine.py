@@ -95,10 +95,15 @@ class TacticsTests(unittest.TestCase):
         """
 
         position = Position.from_fen("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3")
+        # The huge margin keeps every root move's exact score instead of only
+        # the best one's.
         result = engine.Searcher(position, 50_000).run(1, margin=2 * engine.MATE)
         scores = {move_to_uci(move): score for move, score in result.root_scores}
         self.assertLessEqual(scores["g8f6"], -engine.MATE_THRESHOLD)
         self.assertNotEqual(move_to_uci(result.move or 0), "g8f6")
+        # The same position after Qxf7#: quiescence itself must call it mate.
+        # The 3 is how deep in the search the position is, so the mate is
+        # scored as 3 half-moves away.
         mated = Position.from_fen("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4")
         searcher = engine.Searcher(mated, 1_000)
         self.assertEqual(searcher._quiesce(-engine.INF, engine.INF, 3, *engine.score_parts(mated)), 3 - engine.MATE)
@@ -162,6 +167,8 @@ class DrawAwarenessTests(unittest.TestCase):
         """A rook down, white steers into a repeated position (scored 0)."""
 
         position = Position.from_fen("r3k3/8/8/8/8/8/8/4K1N1 w - - 0 1")
+        # Shuffle the knight and the king out and back, so that one more
+        # retreat repeats a position.
         for uci in ("g1f3", "e8d8", "f3g1", "d8e8", "g1f3", "e8d8"):
             position.push(position.parse_uci(uci))
         result = engine.search(position, 3, 20_000)
@@ -211,6 +218,9 @@ class EvaluationTests(unittest.TestCase):
                 move = rng.choice(moves)
                 delta = engine.move_delta(position, move)
                 position.push(move)
+                # The three parts are the opening score, the endgame score and
+                # how much material is left (the phase). Tuples do not add up
+                # by themselves, so each part is added in turn.
                 parts = (parts[0] + delta[0], parts[1] + delta[1], parts[2] + delta[2])
                 self.assertEqual(parts, engine.score_parts(position), position.fen())
 
@@ -235,6 +245,7 @@ class EvaluationTests(unittest.TestCase):
         """Mate distances are stored relative to the node and restored exactly."""
 
         for score in (engine.MATE - 5, -(engine.MATE - 5), 123, -77):
+            # `ply` is how deep in the search the position was met.
             for ply in (0, 3, 9):
                 with self.subTest(score=score, ply=ply):
                     self.assertEqual(engine._from_tt(engine._to_tt(score, ply), ply), score)
@@ -360,6 +371,7 @@ class LevelTests(unittest.TestCase):
         self.assertEqual([level.number for level in LEVELS], list(range(1, LEVEL_COUNT + 1)))
         own = [level for level in LEVELS if level.stockfish_elo is None]
         self.assertEqual([level.number for level in own], [1, 2, 3, 4, 5])
+        # Compare each level with the next one: 1 with 2, 2 with 3, and so on.
         for weaker, stronger in itertools.pairwise(own):
             with self.subTest(level=stronger.number):
                 self.assertGreaterEqual(stronger.depth, weaker.depth)
@@ -378,6 +390,7 @@ class LevelTests(unittest.TestCase):
         """No thinking (and no random blunder) when there is just one move."""
 
         position = Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1")
+        # This bot would blunder every time, if it had any choice.
         reckless = replace(LEVELS[0], blunder_chance=1.0)
         self.assertEqual(move_to_uci(engine.choose_move(position, reckless, random.Random(1))), "a1b2")
 
@@ -415,6 +428,8 @@ class LevelTests(unittest.TestCase):
         self.assertIn(thought.move, losing.legal_moves())
         assert thought.score is not None
         self.assertLess(thought.score, -700)
+        # A blunder and a forced move are both played without searching, so
+        # there is no score to report.
         reckless = replace(LEVELS[0], blunder_chance=1.0)
         self.assertIsNone(engine.think(losing, reckless, random.Random(1)).score)
         forced = Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1")

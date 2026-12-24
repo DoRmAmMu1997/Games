@@ -91,6 +91,9 @@ class TrackContinuityTests(unittest.TestCase):
             display = make_display(count)
             with self.subTest(total_players=count):
                 track = display.track_positions
+                # Beginner note: the shoelace formula adds up x1*y2 - x2*y1
+                # along the sides of a shape. The size is twice its area, and
+                # the sign tells which way round the points run.
                 area = 0.0
                 for index, (x1, y1) in enumerate(track):
                     x2, y2 = track[(index + 1) % len(track)]
@@ -141,6 +144,9 @@ class SeatAlignmentTests(unittest.TestCase):
                     self.assertLessEqual(distance(final_cell, lane[0]), STRAIGHT_HANDOFF_SLACK * pitch)
                     hop = (lane[0][0] - final_cell[0], lane[0][1] - final_cell[1])
                     column = (lane[1][0] - lane[0][0], lane[1][1] - lane[0][1])
+                    # The cosine of the angle between two arrows is their dot
+                    # product divided by both lengths: 1 when they point the
+                    # same way, 0 at a right angle.
                     cosine = (hop[0] * column[0] + hop[1] * column[1]) / (math.hypot(*hop) * math.hypot(*column))
                     self.assertGreater(cosine, STRAIGHT_HANDOFF_COSINE, "the hand-off into the column is not straight")
 
@@ -172,6 +178,10 @@ class SeatAlignmentTests(unittest.TestCase):
                     math.atan2(y - display.center[1], x - display.center[0])
                     for x, y in yard_centroids
                 ]
+                # Angles grow clockwise on the screen, because y points down.
+                # `% math.tau` keeps the step positive when it passes a full
+                # turn; under half a turn means the next seat really is
+                # clockwise.
                 for seat in range(count):
                     step = (angles[(seat + 1) % count] - angles[seat]) % math.tau
                     self.assertLess(step, math.pi, f"seat {seat + 1} is not clockwise of seat {seat}")

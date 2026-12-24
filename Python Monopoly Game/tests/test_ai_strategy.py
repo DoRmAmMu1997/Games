@@ -90,10 +90,13 @@ class TradeMemoryTests(unittest.TestCase):
         game.respond_trade(False)
 
         self.assertIsNone(ai.propose_trade(game, iris))
+        # One turn short of the cooldown she still holds back; one more turn
+        # and she asks again.
         game.turn_count += TRADE_RETRY_COOLDOWN_TURNS - 1
         self.assertIsNone(ai.propose_trade(game, iris))
         game.turn_count += 1
         self.assertIsNotNone(ai.propose_trade(game, iris))
+        # The memory lasts for this session only; it is not part of a save.
         self.assertNotIn("_rejected_offers", game.to_dict())
 
 
@@ -117,12 +120,15 @@ class HousingShortageTests(unittest.TestCase):
         game.current = iris.index
         game.awaiting = "post_roll"
 
+        # First move: brown gives up a house, and orange takes it.
         ai.take_action(game)
 
         self.assertEqual([game.houses[pos] for pos in (16, 18, 19)], [4, 4, 4])
         self.assertEqual(sorted(game.houses[pos] for pos in (1, 3)), [1, 2])
         self.assertEqual(game.bank_houses, 0)
 
+        # Second move: level 5 is a hotel, and its four houses go back to the
+        # Bank.
         ai.take_action(game)
 
         self.assertIn(5, [game.houses[pos] for pos in (16, 18, 19)])

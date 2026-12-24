@@ -74,6 +74,7 @@ class RenderTests(unittest.TestCase):
         """Mono, stereo, 4, 6 and 8 channels each get one sample per channel per frame."""
 
         notes = [Note(440.0, 0.0, 0.04, "sine", 0.3, release=0.01)]
+        # The note lasts 0.05 s: held for 0.04 s, then a release of 0.01 s.
         for channels in (1, 2, 4, 6, 8):
             with self.subTest(channels=channels):
                 self.assertEqual(len(render(notes, RATE, channels)), round(0.05 * RATE) * channels)
@@ -234,6 +235,8 @@ class SoundBankTests(unittest.TestCase):
                 mock.patch.object(pygame.mixer, "Sound") as fake_sound,
             ):
                 SoundBank({"beep": self.RECIPES["beep"]})
+                # 0.07 s is the beep's 0.02 s plus the default release of 0.05
+                # s, and a 16-bit sample takes 2 bytes.
                 buffer = fake_sound.call_args.kwargs["buffer"]
                 self.assertEqual(len(buffer), round(0.07 * RATE) * channels * 2)
 
@@ -249,6 +252,7 @@ class SoundBankTests(unittest.TestCase):
         """A repeat inside the cooldown is dropped; one after it plays."""
 
         self.bank.play("beep")
+        # The beep's cooldown is 0.05 s: 0.02 s is too soon, 0.08 s is not.
         self.clock.now = 0.02
         self.bank.play("beep")
         self.clock.now = 0.08
@@ -336,6 +340,8 @@ class EffectChannelTests(unittest.TestCase):
         pygame.mixer.init()
         self.addCleanup(pygame.mixer.quit)
         audio.reserve_channels(1)
+        # Ten seconds of silence in stereo (two samples per instant), long
+        # enough to keep a channel busy for the whole test.
         self.long = pygame.mixer.Sound(buffer=array.array("h", [0] * RATE * 2 * 10).tobytes())
         self.music = pygame.mixer.Channel(0)
         self.music.play(self.long, loops=-1)
@@ -627,6 +633,7 @@ class ShellSoundTests(unittest.TestCase):
         """A human's roll onto Income Tax plays the dice and the tax, and the queue is emptied."""
 
         app, game, bank = make_app_with_game()
+        # From GO, 1 + 3 = 4 lands on Income Tax.
         rig_rolls(game, 1, 3)
         game.roll_dice()
         app._update(False)
@@ -754,6 +761,8 @@ class MonopolyMusicTests(unittest.TestCase):
     def test_the_bass_walks_one_note_per_beat(self) -> None:
         """Every beat of every bar has exactly one bass note starting on it."""
 
+        # The bass is whatever plays at or below MUSIC_BASS_TOP and is not a
+        # drum.
         bass = [note for note in music_notes() if note.voice != "noise" and note.freq <= midi(MUSIC_BASS_TOP) + 0.01]
         beats = sorted(round(note.start / MUSIC_BEAT_SECONDS, 6) for note in bass)
         self.assertEqual(beats, [float(beat) for beat in range(MUSIC_BARS * MUSIC_BEATS_PER_BAR)])
@@ -763,6 +772,8 @@ class MonopolyMusicTests(unittest.TestCase):
 
         self.assertGreater(MUSIC_SWING, 0.5)
         self.assertLess(MUSIC_SWING, 2 / 3)
+        # How far into its beat each note starts, as a share of the beat.
+        # Straight eighths would put some notes at exactly 0.5.
         fractions = {round((note.start / MUSIC_BEAT_SECONDS) % 1.0, 6) for note in music_notes()}
         self.assertIn(round(MUSIC_SWING, 6), fractions)
         self.assertNotIn(0.5, fractions)
@@ -1137,6 +1148,8 @@ class SoundToggleLayoutTests(unittest.TestCase):
         sound = next(button.rect for button in buttons if button.key == "toggle_sound")
         others = [(button.key, button.rect) for button in buttons if button.key != "toggle_sound"]
         others += [(f"name {index}", ui.setup_name_field_rect(index)) for index in range(4)]
+        # The titles are not buttons, so their boxes are worked out here from
+        # the text and from where the setup screen draws it.
         title = pygame.Rect((0, 0), self.fonts["title"].size("MONOPOLY"))
         title.center = (main.SCREEN_WIDTH // 2, 110)
         subtitle = pygame.Rect((0, 0), self.fonts["small"].size(
@@ -1162,6 +1175,8 @@ class SoundToggleLayoutTests(unittest.TestCase):
             with self.subTest(dialog=name):
                 self.assertFalse(sound.colliderect(rect))
         app = main.MonopolyApp(persist=False)
+        # Then every kind of human turn: in Jail or not, before or after the
+        # roll.
         for jailed in (False, True):
             for awaiting in ("pre_roll", "post_roll"):
                 game = MonopolyGame([("P1", True), ("P2", False)], seed=1)
@@ -1284,6 +1299,7 @@ class MusicPlayerTests(unittest.TestCase):
         player.start()
         self.assertFalse(player.is_ready)
         self.channel.play.assert_not_called()
+        # Do the thread's work here by hand, so that the test never waits.
         kwargs["target"](*kwargs["args"])
         self.assertTrue(player.is_ready)
         player.update()
