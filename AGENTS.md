@@ -72,10 +72,13 @@ no `settings.py`) plus its copy of `audio.py`; it uses pygame-ce for the mixer
 only and never opens a pygame window. Chess splits its engine further:
 `chess_rules.py` (board, legal moves, FEN/SAN), `game.py` (`ChessGame`
 turns, takebacks, saves), `engine.py` (the bot's search and evaluation),
-`openings.py` (the named opening book), `bot.py` (background thinking and
-the shared Stockfish session), `stockfish.py` (the UCI adapter) and
-`calibrate.py` (seeded strength matches, a dev tool); `pieces.py` draws the
-pieces.
+`openings.py` (the named opening book), `bot.py` (background thinking, the
+resign and draw rules, the shared Stockfish session), `review.py` (finished
+games and their analysis), `stockfish.py` (the UCI adapter) and
+`calibrate.py` (seeded strength matches, a dev tool). `pieces.py` draws the
+pieces, `canvas.py` maps the 1280x900 page onto the real screen,
+`review_screen.py` draws the two review screens, and `wording.py` names the
+levels and endings.
 
 ## 4. Architecture pattern (all five games)
 
@@ -115,6 +118,23 @@ animation state, and persistence. Keep it that way:
   `calibrate.py`; re-run it after changing the engine or a level's knobs,
   and run its Stockfish matches on an otherwise idle machine (Stockfish
   thinks for a fixed time, so a busy CPU weakens it and inflates our score).
+- Chess drawing: everything goes through `canvas.Canvas`, in 1280x900 page
+  coordinates; it draws at the screen's real resolution, windowed or
+  fullscreen. Never draw on the display surface directly, and never measure
+  text with a raw `pygame.font.Font`: use `ScaledFont`, whose sizes are page
+  pixels. The background and the empty board are drawn once per window size
+  and copied each frame.
+- Chess resigning and draws: `bot.should_resign`, `accepts_draw` and
+  `should_offer_draw` are pure rules over the bot's own scores (centipawns,
+  the bot's view; None for a move it did not have to think about). Neither
+  runs when two bots play each other. The resign limits in `settings.py` were
+  measured on 280 games played on to the end; measure again before lowering
+  one.
+- Chess reviews: `history.json` holds the last five finished games. The
+  result is stored beside the moves, because moves cannot show a resignation
+  or an agreed draw. Analysis runs in `review.AnalysisWorker`, which only
+  reads the record; the window copies its results in, and must close it
+  whenever the review is left.
 - Audio: every game plays procedural sound effects and a looping track
   through its `audio.py`. The Ludo, Monopoly and Chess engines push event names
   (`roll`, `capture`, `go_salary`, ...) onto an unsaved `events` queue; the

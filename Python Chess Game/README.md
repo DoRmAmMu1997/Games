@@ -11,6 +11,11 @@ Between games, **Learn** teaches chess from how the pieces move to rook
 endgames in 24 short illustrated lessons, and **Puzzles** sets tactics to
 solve: mates in one to three and winning combinations.
 
+After a game, **Review** replays it with a coach's eye: an evaluation bar,
+your mistakes marked, and the better move shown as an arrow. The bot knows
+when to resign, and either of you can offer a draw. Press **F11** to play
+fullscreen.
+
 Everything you see and hear is made in code: the pieces are drawn from
 shapes, and the sound effects and the calm waltz playing in the background
 are synthesised when the game starts.
@@ -22,24 +27,29 @@ are synthesised when the game starts.
   timing, save paths, and the sound recipes and music score.
 - `chess_rules.py` - UI-free rules: board, legal moves, check, mate, draws,
   FEN and SAN notation.
-- `game.py` - one game's state: turns, takebacks, resigning, results, saves.
+- `game.py` - one game's state: turns, takebacks, resigning, draw offers,
+  results, saves.
 - `engine.py` - the bot: alpha-beta search and evaluation, with per-level
   weakening.
 - `openings.py` - 179 named opening lines the bot plays from and the window
   names.
-- `bot.py` - runs the bot's thinking on a background thread, and the shared
-  Stockfish session for levels 6-11.
+- `bot.py` - runs the bot's thinking on a background thread, decides when it
+  resigns or wants a draw, and holds the shared Stockfish session.
+- `review.py`, `review_screen.py` - the last five games: saving, analysing
+  and replaying them, and the two screens that show them.
 - `lessons.py`, `puzzles.py` - the Learn screen's lessons and the tactic
   puzzles (with `PuzzleRun`, which checks your moves and plays the replies).
 - `stockfish.py` - talks to a Stockfish engine over UCI (levels 6-11 and
   `calibrate.py`).
 - `pieces.py`, `board_render.py`, `ui.py` - procedural pieces, the board,
-  buttons and text.
+  buttons and text; `wording.py` - the names of the levels and endings.
+- `canvas.py` - draws the 1280x900 layout at the screen's real resolution, so
+  it stays sharp at every size.
 - `audio.py` - the procedural synthesizer, sound-effect bank, and music looper
   (its core is shared word for word with the other games in this repository).
 - `calibrate.py` - measures each level's strength (a development tool).
 - `tests/` - perft move-generation counts, rules, game state, engine, opening
-  book, UCI adapter, sound and headless window coverage.
+  book, UCI adapter, reviews, sound and headless window coverage.
 - `requirements.txt`, `Chess.spec` - dependency and PyInstaller recipe.
 - `chess_icon.ico`, `chess_icon.png` - the `.exe` icon, and the window icon
   (the 256px image from inside the `.ico`, which pygame cannot decode).
@@ -73,13 +83,41 @@ a level, then **Start Game**. Your last choices are remembered.
   `R`, `B`, `N`).
 - **Takeback** (`Ctrl+Z`) undoes your last move and the bot's reply.
 - **Resign** asks for a second click to confirm.
+- **Offer Draw** asks the bot, which looks at the position and answers at
+  once. It agrees when it is worse, or when the game is level and at least 30
+  moves old. After a "no" you can ask again five moves later. When the bot
+  offers one itself, the button turns gold and reads **Accept**; making a
+  move declines.
 - **Flip** (`F`) turns the board around.
+- **F11** (or `Alt+Enter`, or **Fullscreen** on the menu) switches between
+  the window and the whole screen. The choice is remembered.
 - **Esc** drops a picked-up piece, or saves and returns to the menu.
 - **Ctrl+M** switches all sound off and on, on every screen.
 
 The game ends automatically on checkmate, stalemate, insufficient material,
-the fifty-move rule or threefold repetition. The panel shows the opening
+the fifty-move rule or threefold repetition. It also ends when the bot
+resigns, which counts as a full win: it gives up once it has been hopelessly
+behind for three of its turns in a row. The panel shows the opening
 being played, the move list and the pieces each side has captured.
+
+## Review Your Games
+
+The last five games you finished are kept. Open them with **Review Games** on
+the menu, or **Review** right after a game.
+
+- **Step through:** the four arrow buttons, the arrow keys, `Home` and `End`,
+  or click any move in the list. **Flip** (`F`) turns the board.
+- **Analysis:** it starts by itself and fills in while you look around, about
+  25 seconds for a long game. The bar beside the board shows who is winning.
+  `?!` marks an inaccuracy, `?` a mistake and `??` a blunder, and an arrow
+  shows what was better. **Next Mistake** (`N`) walks through your own
+  mistakes and blunders.
+- A move is judged by the winning chance it gave away, so the same slip
+  weighs less in a game that is already won. Opening-book moves are never
+  marked.
+
+Stockfish does the analysis when it is there. Without it our own engine does:
+slower, and it misses subtler mistakes. Each game is analysed only once.
 
 ## Learn and Puzzles
 
@@ -127,6 +165,7 @@ short of Level 10), and the game says so on screen.
   reach.
 - **Music:** a calm 30-second waltz in A minor. It renders in a background
   thread, so startup stays quick.
+- **Draw offer:** a short, friendly question of two notes.
 - **Game over:** a rising fanfare when you win, a gentle falling phrase when
   you lose, two calm notes for a draw, and an ominous rumble when the Final
   Boss wakes.
@@ -139,8 +178,9 @@ short of Level 10), and the game says so on screen.
 %APPDATA%\Chess\
     stats.json       results per level, the Final Boss unlock, your last
                      colour and level, lessons read, puzzles solved, and
-                     the sound on/off setting
+                     the sound and fullscreen settings
     savegame.json    the in-progress game (saved after every move)
+    history.json     your last five finished games and their analysis
 ```
 
 The path is the same from source and from a packaged `.exe`.

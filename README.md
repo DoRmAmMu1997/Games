@@ -12,7 +12,7 @@ keeps its progress under `%APPDATA%` so saves survive moving the executable.
 | `Python Solitaire Game/` | **[Klondike Solitaire](Python%20Solitaire%20Game/README.md)** — the classic single-player card game with hints, auto-solve, undo, and a confetti win celebration. | tkinter (+ pygame-ce for sound) |
 | `Python Monopoly Game/` | **[Monopoly](Python%20Monopoly%20Game/README.md)** — full standard rules, 1-4 humans + AI to fill out four players, thirteen themed boards, auctions, trading, and autosave + resume. | pygame |
 | `Python Ludo Game/` | **[Ludo](Python%20Ludo%20Game/README.md)** — classic competitive Ludo for 4-6 total players, 1-6 humans, heuristic AI, clockwise token movement, and a classic square board (4P) plus compact radial boards (5P/6P). | pygame |
-| `Python Chess Game/` | **[Chess](Python%20Chess%20Game/README.md)** — every rule of chess against ten bot levels from about 800 to 1800 Elo (our own engine for 1-5, Stockfish for 6-10), a named opening book, and a hidden Final Boss you unlock by beating Level 10 without takebacks. | pygame (+ optional Stockfish) |
+| `Python Chess Game/` | **[Chess](Python%20Chess%20Game/README.md)** — every rule of chess against ten bot levels from about 800 to 1800 Elo (our own engine for 1-5, Stockfish for 6-10), a named opening book, a review of your last five games that points out your mistakes, fullscreen, and a hidden Final Boss you unlock by beating Level 10 without takebacks. | pygame (+ optional Stockfish) |
 
 Click into a folder for the full per-game README with rules, controls,
 features and build notes.
@@ -83,6 +83,7 @@ when the `.exe` is moved or rebuilt:
 - `%APPDATA%\Ludo\savegame.json` — one in-progress saved Ludo game.
 - `%APPDATA%\Chess\stats.json` — results per level, the Final Boss unlock, your last choices.
 - `%APPDATA%\Chess\savegame.json` — the in-progress Chess game.
+- `%APPDATA%\Chess\history.json` — your last five finished games and their analysis.
 
 ## Repository layout
 
