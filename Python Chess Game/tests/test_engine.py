@@ -420,6 +420,12 @@ class LevelTests(unittest.TestCase):
         forced = Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1")
         self.assertIsNone(engine.think(forced, LEVELS[4], random.Random(1)).score)
 
+    def test_judge_refuses_a_finished_position(self) -> None:
+        """There is no best move after stalemate."""
+
+        with self.assertRaises(ValueError):
+            engine.judge(Position.from_fen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), 2, 100)
+
     def test_choose_move_refuses_a_finished_position(self) -> None:
         """There is nothing to choose once the game is over."""
 

@@ -30,7 +30,7 @@ from chess_rules import (
     move_to,
     move_to_uci,
 )
-from settings import FINAL_BOSS_LEVEL
+from settings import BOT_DRAW_REST_MOVES, DRAW_REST_MOVES, FINAL_BOSS_LEVEL
 
 # Saves carry this number so a future format change can upgrade old saves
 # instead of rejecting them. ``from_dict`` refuses versions it does not know.
@@ -39,8 +39,13 @@ SAVE_VERSION = 1
 # The event kinds ``ChessGame`` queues for the window's sounds (see
 # ``drain_events``). Every move queues exactly one of the first four, then:
 # - check: the move gives check (but not mate);
-# - game_over: the game just ended (mate, a draw rule, or a resignation).
-EVENT_KINDS = ("move", "capture", "castle", "promote", "check", "game_over")
+# - game_over: the game just ended (mate, a draw rule, a resignation or an
+#   agreed draw).
+# Offering a draw queues draw_offer.
+EVENT_KINDS = ("move", "capture", "castle", "promote", "check", "game_over", "draw_offer")
+
+# Results the players bring about themselves; the board alone cannot show them.
+AGREED_REASONS = ("resignation", "agreement")
 
 _COLOUR_TEXT = {WHITE: "w", BLACK: "b", None: None}
 
@@ -75,6 +80,10 @@ class ChessGame:
         # ``bot.should_resign`` (None when it did not calculate). Never saved:
         # a resumed game simply starts collecting again.
         self.bot_scores: list[int | None] = []
+        # The side whose draw offer is waiting for an answer, if any, and the
+        # move count from which each side may offer again. Never saved either.
+        self.draw_offer: int | None = None
+        self._may_offer_from = {WHITE: 0, BLACK: 0}
         self.takebacks = 0
         self.outcome: Outcome | None = None
         self.awaiting = "human_move"
@@ -136,6 +145,7 @@ class ChessGame:
 
         if move not in self.legal_moves():
             raise ValueError("that move is not legal now")
+        self.draw_offer = None  # playing on turns down (or withdraws) an offer
         board = self.position.board
         flag = move_flag(move)
         # Note what is captured *before* the move changes the board. In passing,
@@ -174,10 +184,47 @@ class ChessGame:
 
         if self.outcome is not None or self.human_colour is None:
             return
+        self.draw_offer = None
         winner = -(self.human_colour if colour is None else colour)
         self.outcome = Outcome("1-0" if winner == WHITE else "0-1", "resignation", winner)
         self.awaiting = "game_over"
         self.events.append("game_over")
+
+    def can_offer_draw(self, colour: int) -> bool:
+        """Return True when ``colour`` may offer a draw now.
+
+        Both sides offer while it is the human's turn: the human instead of
+        moving straight away, the bot together with the move it just played.
+        After an offer a side has to play on for a while before the next one.
+        """
+
+        return (self.outcome is None and self.human_colour is not None and self.awaiting == "human_move"
+                and self.draw_offer is None and self.position.move_count >= self._may_offer_from[colour])
+
+    def offer_draw(self, colour: int) -> None:
+        """``colour`` offers a draw (nothing happens when ``can_offer_draw`` says no)."""
+
+        if not self.can_offer_draw(colour):
+            return
+        self.draw_offer = colour
+        rest = DRAW_REST_MOVES if colour == self.human_colour else BOT_DRAW_REST_MOVES
+        self._may_offer_from[colour] = self.position.move_count + 2 * rest  # two plies a move
+        self.events.append("draw_offer")
+
+    def accept_draw(self) -> None:
+        """The other side agrees to the standing offer: the game is drawn."""
+
+        if self.draw_offer is None:
+            return
+        self.draw_offer = None
+        self.outcome = Outcome("1/2-1/2", "agreement", None)
+        self.awaiting = "game_over"
+        self.events.append("game_over")
+
+    def decline_draw(self) -> None:
+        """The other side turns the standing offer down, and the game goes on."""
+
+        self.draw_offer = None
 
     def can_take_back(self) -> bool:
         """Return True when ``takeback`` would undo something (the Takeback button's state)."""
@@ -204,6 +251,7 @@ class ChessGame:
             if mover == self.human_colour:
                 break
         self.takebacks += 1
+        self.draw_offer = None  # it was about a position that is gone
         self._refresh_state()
         return True
 
@@ -229,9 +277,9 @@ class ChessGame:
     def _refresh_state(self) -> None:
         """Recompute the outcome and ``awaiting`` after the position changed."""
 
-        # A resignation is not something the board shows, so it is kept;
-        # every other result is re-read from the position.
-        if self.outcome is None or self.outcome.reason != "resignation":
+        # A resignation or an agreed draw is not something the board shows, so
+        # it is kept; every other result is re-read from the position.
+        if self.outcome is None or self.outcome.reason not in AGREED_REASONS:
             self.outcome = self.position.outcome()
         if self.outcome is not None:
             if self.awaiting != "game_over":

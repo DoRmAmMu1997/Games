@@ -141,7 +141,10 @@ class LayoutTests(unittest.TestCase):
 
         messages = ("Not quite. Look again: is there something stronger?",
                     "The highlighted piece is the one to move.", "Black to move. Win material.",
-                    f"{main.level_title(FINAL_BOSS_LEVEL)} is thinking...", "You lost - insufficient material.")
+                    f"{main.level_title(FINAL_BOSS_LEVEL)} is thinking...", "You lost - insufficient material.",
+                    *(f"{main.level_title(FINAL_BOSS_LEVEL)} {text}" for text in (
+                        main.DRAW_OFFERED, main.DRAW_CONSIDERED, main.DRAW_DECLINED)),
+                    f"You win - {main.level_title(FINAL_BOSS_LEVEL)} resigned.")
         for name, fonts in self.font_sets():
             body = fonts["body"]
             for message in messages:

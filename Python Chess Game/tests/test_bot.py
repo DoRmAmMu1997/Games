@@ -18,7 +18,19 @@ import bot
 import engine
 from chess_rules import BLACK, START_FEN, Position, move_to_uci
 from engine import MATE, Thought
-from settings import FINAL_BOSS, FINAL_BOSS_LEVEL, LEVELS, RESIGN_CP, RESIGN_TURNS, STOCKFISH_MOVETIME_MS
+from settings import (
+    DRAW_ACCEPT_BEHIND_CP,
+    DRAW_ACCEPT_LEVEL_MOVE,
+    DRAW_LEVEL_CP,
+    DRAW_OFFER_MOVE,
+    DRAW_OFFER_TURNS,
+    FINAL_BOSS,
+    FINAL_BOSS_LEVEL,
+    LEVELS,
+    RESIGN_CP,
+    RESIGN_TURNS,
+    STOCKFISH_MOVETIME_MS,
+)
 from stockfish import UciError
 
 FAKE = Path(__file__).with_name("fake_uci.py")
@@ -148,6 +160,38 @@ class ResignRuleTests(unittest.TestCase):
         self.assertLessEqual(position.fullmove, 67)
 
 
+class DrawRuleTests(unittest.TestCase):
+    """When the bot takes a draw, and when it proposes one."""
+
+    def test_accepting(self) -> None:
+        """A worse bot takes the half point any time; a level one only once the game is well under way."""
+
+        for score, fullmove, expected in (
+            (-DRAW_ACCEPT_BEHIND_CP, 5, True),
+            (-MATE + 8, 60, True),
+            (0, DRAW_ACCEPT_LEVEL_MOVE - 1, False),
+            (0, DRAW_ACCEPT_LEVEL_MOVE, True),
+            (DRAW_LEVEL_CP, DRAW_ACCEPT_LEVEL_MOVE, True),
+            (DRAW_LEVEL_CP + 1, 80, False),
+            (MATE - 8, 80, False),
+            (None, 80, False),
+        ):
+            with self.subTest(score=score, fullmove=fullmove):
+                self.assertEqual(bot.accepts_draw(score, fullmove), expected)
+
+    def test_offering(self) -> None:
+        """Only after a long run of level scores, late in the game."""
+
+        level = [DRAW_LEVEL_CP, -DRAW_LEVEL_CP] * DRAW_OFFER_TURNS
+        self.assertTrue(bot.should_offer_draw(level, DRAW_OFFER_MOVE))
+        self.assertTrue(bot.should_offer_draw([500, *level[:DRAW_OFFER_TURNS]], DRAW_OFFER_MOVE))
+        self.assertTrue(bot.should_offer_draw([*level, None], DRAW_OFFER_MOVE))
+        self.assertFalse(bot.should_offer_draw(level, DRAW_OFFER_MOVE - 1))
+        self.assertFalse(bot.should_offer_draw(level[:DRAW_OFFER_TURNS - 1], DRAW_OFFER_MOVE))
+        self.assertFalse(bot.should_offer_draw([*level, DRAW_LEVEL_CP + 1], DRAW_OFFER_MOVE))
+        self.assertFalse(bot.should_offer_draw([], DRAW_OFFER_MOVE))
+
+
 class FakeEngineCase(unittest.TestCase):
     """Shared helpers: a session driving ``tests/fake_uci.py`` and its command log."""
 
@@ -240,6 +284,22 @@ class StockfishWorkerTests(FakeEngineCase):
         assert ours.score is not None
         self.assertLess(ours.score, -700)
         theirs = bot.BotWorker(Position.start(), LEVELS[5], seed=1, threaded=False, stockfish=self.session())
+        theirs.start()
+        self.assertEqual(theirs.score, 20)
+
+    def test_a_judging_worker_scores_the_position_without_playing(self) -> None:
+        """To answer a draw offer the bot needs an opinion even where it would play from the book."""
+
+        ours = bot.BotWorker(Position.start(), LEVELS[4], seed=1, threaded=False, judging=True)
+        ours.start()
+        assert ours.score is not None
+        self.assertLess(abs(ours.score), 100)
+        forced = bot.BotWorker(Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1"), LEVELS[4], seed=1,
+                               threaded=False, judging=True)
+        forced.start()
+        self.assertIsNotNone(forced.score)
+        theirs = bot.BotWorker(Position.start(), LEVELS[5], seed=1, threaded=False, stockfish=self.session(),
+                               judging=True)
         theirs.start()
         self.assertEqual(theirs.score, 20)
 

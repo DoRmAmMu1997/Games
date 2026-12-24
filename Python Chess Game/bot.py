@@ -23,10 +23,25 @@ import threading
 from collections.abc import Sequence
 from dataclasses import replace
 
+import engine
 import openings
 from chess_rules import Position, move_to_uci
 from engine import Thought
-from settings import FINAL_BOSS, FINAL_BOSS_LEVEL, LEVEL_COUNT, LEVELS, RESIGN_CP, RESIGN_TURNS, Level
+from settings import (
+    DRAW_ACCEPT_BEHIND_CP,
+    DRAW_ACCEPT_LEVEL_MOVE,
+    DRAW_LEVEL_CP,
+    DRAW_OFFER_MOVE,
+    DRAW_OFFER_TURNS,
+    FINAL_BOSS,
+    FINAL_BOSS_LEVEL,
+    JUDGE_NODES,
+    LEVEL_COUNT,
+    LEVELS,
+    RESIGN_CP,
+    RESIGN_TURNS,
+    Level,
+)
 from stockfish import UciEngine, UciError
 
 
@@ -55,9 +70,30 @@ def should_resign(scores: Sequence[int | None]) -> bool:
     because of a single misread would be giving games away.
     """
 
-    known = [score for score in scores if score is not None]
-    recent = known[-RESIGN_TURNS:]
+    recent = _latest(scores, RESIGN_TURNS)
     return len(recent) == RESIGN_TURNS and all(score <= -RESIGN_CP for score in recent)
+
+
+def accepts_draw(score: int | None, fullmove: int) -> bool:
+    """Return True when the bot, scoring its position ``score``, takes a draw offered on move ``fullmove``."""
+
+    if score is None:
+        return False
+    return score <= -DRAW_ACCEPT_BEHIND_CP or (fullmove >= DRAW_ACCEPT_LEVEL_MOVE and score <= DRAW_LEVEL_CP)
+
+
+def should_offer_draw(scores: Sequence[int | None], fullmove: int) -> bool:
+    """Return True when nothing has been happening for a while, late in the game (``scores`` as above)."""
+
+    recent = _latest(scores, DRAW_OFFER_TURNS)
+    return (fullmove >= DRAW_OFFER_MOVE and len(recent) == DRAW_OFFER_TURNS
+            and all(abs(score) <= DRAW_LEVEL_CP for score in recent))
+
+
+def _latest(scores: Sequence[int | None], count: int) -> list[int]:
+    """Return the last ``count`` real scores (fewer if there have not been that many yet)."""
+
+    return [score for score in scores if score is not None][-count:]
 
 
 class StockfishSession:
@@ -137,10 +173,14 @@ class BotWorker:
     thinks of its position (see ``engine.Thought``). ``error`` holds an exception
     if something failed: thinking itself (then ``move`` is None and the
     window recovers), or Stockfish (then our engine still chose ``move``).
+
+    With ``judging`` the worker is only asked for its opinion of ``position``
+    (to answer a draw offer): it always calculates a ``score``, where a
+    playing bot might use its book or skip thinking about a forced move.
     """
 
     def __init__(self, position: Position, level: Level, seed: int, *, threaded: bool = True,
-                 stockfish: StockfishSession | None = None) -> None:
+                 stockfish: StockfishSession | None = None, judging: bool = False) -> None:
         """Prepare to think about a private copy of ``position``."""
 
         self._position = position.copy()
@@ -148,6 +188,7 @@ class BotWorker:
         self._stockfish = stockfish
         self._rng = random.Random(seed)
         self._threaded = threaded
+        self._judging = judging
         self._stop = threading.Event()
         self._finished = threading.Event()
         self.move: int | None = None
@@ -174,6 +215,9 @@ class BotWorker:
                     return  # ``finally`` below still marks the worker as done
                 except UciError as error:
                     self.error = error  # reported to the window; our engine steps in below
+            if self._judging:
+                self._keep(engine.judge(self._position, level.depth, min(level.nodes, JUDGE_NODES), self._stop))
+                return
             # Everything else (and any Stockfish failure) uses our own engine:
             # a book move early on, otherwise a search.
             self._keep(openings.bot_thought(self._position, own_engine_version(level), self._rng, self._stop))

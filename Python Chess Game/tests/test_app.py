@@ -34,6 +34,7 @@ from settings import (
     BOT_MIN_DELAY_MS,
     DARK_SQUARE,
     FINAL_BOSS_LEVEL,
+    GOLD,
     LEVEL_COUNT,
     LEVELS,
     PUZZLE_REPLY_DELAY_MS,
@@ -430,6 +431,16 @@ class BotResignsTests(AppTestCase):
         assert app.game is not None
         self.assertIsNone(app.game.outcome)
 
+    def test_the_result_replaces_an_old_message(self) -> None:
+        """A leftover note such as "Move taken back." does not hide how the game ended."""
+
+        app = self.make_app()
+        self.start(app)
+        app.message = "Move taken back."
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        self.assertEqual(app._status_text(), "You lost - by resignation.")
+
     def test_your_own_resignation_reads_as_before(self) -> None:
         """Losing by resigning does not claim that the bot resigned."""
 
@@ -438,6 +449,112 @@ class BotResignsTests(AppTestCase):
         self.press_button(app, "resign")
         self.press_button(app, "resign")
         self.assertEqual(app._status_text(), "You lost - by resignation.")
+
+
+class DrawOfferTests(AppTestCase):
+    """Offer Draw, the bot's answer, and the bot's own offers."""
+
+    # Level and late: one pawn each, nothing to win.
+    LEVEL = "4k3/4p3/8/8/8/8/4P3/4K3 w - - 0 45"
+
+    def offer(self, app: main.ChessApp) -> None:
+        """Press Offer Draw and wait for the answer."""
+
+        self.press_button(app, "offer_draw")
+        app._update(BOT_MIN_DELAY_MS)
+
+    def test_a_fair_offer_is_accepted(self) -> None:
+        """In a level endgame the bot shakes hands, and the draw is recorded."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        self.assertIn("considering", app._status_text())
+        self.assertIsNone(game.outcome)  # it takes a moment to think, however quick the engine
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
+        self.assertEqual(app.stats["results"]["1"]["draws"], 1)
+        app._draw()
+
+    def test_a_winning_bot_declines_and_play_goes_on(self) -> None:
+        """A queen up, the bot wants more; the button then rests, and the game is where it was."""
+
+        app = self.make_app()
+        game = self.start(app, fen="q3k3/8/8/8/8/8/4P3/4K3 w - - 0 45")
+        self.offer(app)
+        self.assertIsNone(game.outcome)
+        self.assertEqual(app._status_text(), "Level 1 declines the draw.")
+        self.assertFalse(self.button(app, "offer_draw").enabled)
+        self.click_square(app, "e2")
+        self.click_square(app, "e4")
+        self.assertEqual(game.sans, ["e4"])
+
+    def test_moving_before_the_answer_withdraws_the_offer(self) -> None:
+        """The human may lose patience; the late answer is then ignored."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        self.click_square(app, "e2")
+        self.click_square(app, "e4")
+        self.assertIsNone(game.draw_offer)
+        self.let_bot_move(app)
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertIsNone(game.outcome)
+
+    def test_leaving_or_taking_back_forgets_the_question(self) -> None:
+        """Nothing answers an offer from a game that is no longer on screen."""
+
+        app = self.make_app()
+        self.start(app, fen=self.LEVEL)
+        self.press_button(app, "offer_draw")
+        app._on_button("menu")
+        app._update(BOT_MIN_DELAY_MS)
+        self.assertEqual(app.screen, "menu")
+        self.assertIsNone(app.judge)
+
+    def test_the_bot_offers_and_the_human_accepts(self) -> None:
+        """The offer comes with the bot's move; the button turns into Accept."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        with mock.patch.object(main, "should_offer_draw", return_value=True):
+            app._play_move(game.position.parse_san("e4"))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+        self.assertEqual(game.draw_offer, BLACK)
+        self.assertEqual(app._status_text(), "Level 1 offers a draw. Accept, or play on.")
+        accept = self.button(app, "accept_draw")
+        self.assertEqual(accept.text, "Accept")
+        app._draw()
+        corner = app.window._point((accept.rect.x + 12, accept.rect.y + 12))
+        self.assertEqual(app.window.surface.get_at(corner)[:3], GOLD)
+        self.press_button(app, "accept_draw")
+        self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
+
+    def test_playing_on_declines_the_bots_offer(self) -> None:
+        """No dialog to dismiss: just move."""
+
+        app = self.make_app()
+        game = self.start(app, fen=self.LEVEL)
+        with mock.patch.object(main, "should_offer_draw", return_value=True):
+            app._play_move(game.position.parse_san("e4"))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+        app._update(main.MOVE_ANIM_MS)
+        app._play_move(game.legal_moves()[0])
+        self.assertIsNone(game.draw_offer)
+        self.assertIsNone(game.outcome)
+
+    def test_a_failing_judge_declines(self) -> None:
+        """If the bot cannot form an opinion it says no, and the reason is logged."""
+
+        app = self.make_app()
+        self.start(app, fen=self.LEVEL)
+        with mock.patch("engine.search", side_effect=RuntimeError("no idea")):
+            self.offer(app)
+        self.assertEqual(app._status_text(), "Level 1 declines the draw.")
+        self.assertIn("no idea", (self.save_dir / "error.log").read_text(encoding="utf-8"))
 
 
 class ResultTests(AppTestCase):

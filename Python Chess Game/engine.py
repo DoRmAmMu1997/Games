@@ -801,6 +801,15 @@ def choose_move(position: Position, level: Level, rng: random.Random,
     return think(position, level, rng, stop_event).move
 
 
+def judge(position: Position, depth: int, nodes: int, stop_event: threading.Event | None = None) -> Thought:
+    """Return the best move and an honest score for any unfinished position: no noise, no blunders, no shortcut."""
+
+    result = search(position, depth, nodes, stop_event)
+    if result.move is None:
+        raise ValueError("there is nothing to judge in a finished position")
+    return Thought(result.move, result.score)
+
+
 def think(position: Position, level: Level, rng: random.Random,
           stop_event: threading.Event | None = None) -> Thought:
     """Return the move the bot plays at ``level``, with its score (no opening book; see ``openings.bot_thought``).

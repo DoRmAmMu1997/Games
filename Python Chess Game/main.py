@@ -45,7 +45,7 @@ import audio
 import openings
 import ui
 from board_render import BoardView
-from bot import BotWorker, StockfishSession, level_settings, should_resign
+from bot import BotWorker, StockfishSession, accepts_draw, level_settings, should_offer_draw, should_resign
 from canvas import Canvas, ScaledFont
 from chess_rules import (
     BISHOP,
@@ -156,6 +156,9 @@ PLAY_MOVE_ROW = 28
 PLAY_STATUS_RECT = pygame.Rect(PANEL_X, 636, PANEL_WIDTH, 60)
 PLAY_BUTTON_ROWS = (708, 766)
 PLAY_BUTTON_HEIGHT = 48
+# Button widths, chosen so each label fits under any system font (10 px apart).
+PLAY_TOP_WIDTHS = (132, 118, 110)     # Offer Draw, Takeback, Resign
+PLAY_BOTTOM_WIDTHS = (92, 150, 118)   # Flip, Sound, Menu
 PLAY_HINT_RECT = pygame.Rect(PANEL_X, 832, PANEL_WIDTH, 44)
 PLAY_HINT = "Esc menu - Ctrl+Z takeback - F flip - Ctrl+M sound - F11 fullscreen"
 # Learn: tier tabs, then the tier's lessons as a column of buttons.
@@ -181,14 +184,19 @@ OUTCOME_TEXT = {
     "fifty_move": "fifty-move rule",
     "threefold_repetition": "threefold repetition",
     "resignation": "by resignation",
+    "agreement": "by agreement",
 }
 COLOUR_CHOICES = ("white", "random", "black")
+# What the status line says about a draw offer, after the bot's name.
+DRAW_OFFERED = "offers a draw. Accept, or play on."
+DRAW_CONSIDERED = "is considering your offer..."
+DRAW_DECLINED = "declines the draw."
 
 
 def event_sounds(kinds: list[str]) -> list[str]:
     """Map the game's events to the effects to play (game over has its own jingle)."""
 
-    known = {"move", "capture", "castle", "promote", "check"}
+    known = {"move", "capture", "castle", "promote", "check", "draw_offer"}
     return [kind for kind in kinds if kind in known]
 
 
@@ -536,6 +544,7 @@ class ChessApp:
         promotion_moves: The four promotion moves while the picker is open.
         worker / bot_elapsed_ms: The bot's background search and how long
             it has been thinking.
+        judge: The bot's background look at a draw the human has offered.
         anim: The piece currently gliding to its square, if any.
         stats: Lifetime results, the Final Boss unlock and the sound choice.
     """
@@ -581,6 +590,7 @@ class ChessApp:
         self.drag_pos = (0, 0)
         self.promotion_moves: list[int] = []
         self.worker: BotWorker | None = None
+        self.judge: BotWorker | None = None
         self.bot_elapsed_ms = 0
         self.anim: dict[str, Any] | None = None
         self.resign_armed_ms = 0
@@ -784,25 +794,27 @@ class ChessApp:
         return buttons
 
     def _play_buttons(self) -> list[ui.Button]:
-        """Takeback, Flip and Resign, then Sound and Menu."""
+        """Offer Draw (or Accept), Takeback and Resign, then Flip, Sound and Menu."""
 
         game = self.game
         assert game is not None
         playing = game.outcome is None
-        third = (PANEL_WIDTH - 2 * 10) // 3
-        half = (PANEL_WIDTH - 10) // 2
-        top, bottom = PLAY_BUTTON_ROWS
-        can_take_back = game.can_take_back()
-        resign_label = "Confirm?" if self.resign_armed_ms > 0 else "Resign"
+        human = game.human_colour
+        offer, takeback, resign = _button_row(PLAY_BUTTON_ROWS[0], PLAY_TOP_WIDTHS)
+        flip, sound, menu = _button_row(PLAY_BUTTON_ROWS[1], PLAY_BOTTOM_WIDTHS)
+        if game.draw_offer is not None and game.draw_offer != human:
+            draw_button = ui.Button(offer, "Accept", "accept_draw")
+        else:
+            draw_button = ui.Button(offer, "Offer Draw", "offer_draw",
+                                    enabled=human is not None and game.can_offer_draw(human))
         return [
-            ui.Button(pygame.Rect(PANEL_X, top, third, PLAY_BUTTON_HEIGHT), "Takeback", "takeback",
-                      enabled=can_take_back),
-            ui.Button(pygame.Rect(PANEL_X + third + 10, top, third, PLAY_BUTTON_HEIGHT), "Flip", "flip"),
-            ui.Button(pygame.Rect(PANEL_X + 2 * (third + 10), top, third, PLAY_BUTTON_HEIGHT), resign_label, "resign",
-                      enabled=playing and game.human_colour is not None, accent=DANGER),
-            ui.Button(pygame.Rect(PANEL_X, bottom, half, PLAY_BUTTON_HEIGHT), _toggle_label("Sound", self.sound_on),
-                      "toggle_sound"),
-            ui.Button(pygame.Rect(PANEL_X + half + 10, bottom, half, PLAY_BUTTON_HEIGHT), "Menu", "menu"),
+            draw_button,
+            ui.Button(takeback, "Takeback", "takeback", enabled=game.can_take_back()),
+            ui.Button(resign, "Confirm?" if self.resign_armed_ms > 0 else "Resign", "resign",
+                      enabled=playing and human is not None, accent=DANGER),
+            ui.Button(flip, "Flip", "flip"),
+            ui.Button(sound, _toggle_label("Sound", self.sound_on), "toggle_sound"),
+            ui.Button(menu, "Menu", "menu"),
         ]
 
     def _over_buttons(self) -> list[ui.Button]:
@@ -1062,13 +1074,18 @@ class ChessApp:
         self.message = f"{side} to move. {puzzle.title}."
 
     def _on_play_button(self, key: str) -> None:
-        """Takeback, Flip and Resign during a game."""
+        """Draw offers, Takeback, Flip and Resign during a game."""
 
         game = self.game
         if game is None:
             return
         if key == "flip":
             self.view.flipped = not self.view.flipped
+        elif key == "offer_draw" and self.screen == "playing":
+            self._offer_draw()
+        elif key == "accept_draw" and self.screen == "playing":
+            game.accept_draw()
+            self._after_move()
         elif key == "takeback" and self.screen == "playing":
             self._cancel_bot()
             if game.takeback():
@@ -1086,6 +1103,19 @@ class ChessApp:
                 self._after_move()
             else:
                 self.resign_armed_ms = RESIGN_CONFIRM_MS
+
+    def _offer_draw(self) -> None:
+        """Offer the bot a draw; it looks at the position in the background and answers in ``_update``."""
+
+        game = self.game
+        assert game is not None and game.human_colour is not None
+        game.offer_draw(game.human_colour)
+        self._play_event_sounds()
+        self.message = f"{level_title(game.level)} {DRAW_CONSIDERED}"
+        self.judge = BotWorker(game.position, level_settings(game.level), self.rng.getrandbits(32),
+                               threaded=self.threaded_bot, stockfish=self.stockfish, judging=True)
+        self.bot_elapsed_ms = 0
+        self.judge.start()
 
     def _press_square(self, square: int, pos: tuple[int, int]) -> None:
         """Pick up one of the human's pieces, or move the picked-up piece to ``square``."""
@@ -1236,6 +1266,7 @@ class ChessApp:
         assert game is not None
         origin, target = move_from(move), move_to(move)
         piece = game.position.piece_at(origin)
+        self._cancel_bot()  # a move also withdraws a draw offer still being considered
         game.play(move, bot_score)
         self.anim = {
             "piece": piece if not move_promotion(move) else move_promotion(move) * (1 if piece > 0 else -1),
@@ -1251,9 +1282,7 @@ class ChessApp:
 
         game = self.game
         assert game is not None
-        events = game.drain_events()
-        for name in event_sounds(events):
-            self.sounds.play(name)
+        self._play_event_sounds()
         if self.screen == "puzzle":
             return  # puzzles are never saved, scored or shown as a finished game
         if game.outcome is not None:
@@ -1261,12 +1290,20 @@ class ChessApp:
         else:
             self._save_game()
 
+    def _play_event_sounds(self) -> None:
+        """Play the effects for whatever just happened in the game."""
+
+        assert self.game is not None
+        for name in event_sounds(self.game.drain_events()):
+            self.sounds.play(name)
+
     def _finish(self) -> None:
         """Show the result, record it once, unlock the Final Boss on a clean Level 10 win."""
 
         game = self.game
         assert game is not None
         self.screen = "over"
+        self.message = ""  # let the status line show the result
         self._cancel_bot()
         self._clear_selection()
         if self.persist:
@@ -1300,11 +1337,12 @@ class ChessApp:
             save_game(self.game)
 
     def _cancel_bot(self) -> None:
-        """Stop the bot's search (if any) and forget its answer."""
+        """Stop whatever the bot is thinking about (its move or a draw offer) and forget its answer."""
 
-        if self.worker is not None:
-            self.worker.stop()
-            self.worker = None
+        for busy in (self.worker, self.judge):
+            if busy is not None:
+                busy.stop()
+        self.worker = self.judge = None
         self.bot_elapsed_ms = 0
 
     # ------------------------------------------------------------ update
@@ -1326,6 +1364,9 @@ class ChessApp:
             if self.reply_wait_ms <= 0:
                 reply, self.pending_reply = self.pending_reply, None
                 self._play_move(reply)
+        if self.judge is not None:
+            self._hear_draw_answer(elapsed_ms)
+            return
         # The bot only thinks during a real game, on its turn, with the board settled.
         if self.screen != "playing" or game is None or game.awaiting != "bot_move" or self.anim is not None:
             return
@@ -1363,6 +1404,34 @@ class ChessApp:
                 _log_error(ValueError("the bot returned no legal move"))
             move = game.legal_moves()[0]
         self._play_move(move, worker.score)
+        # With its move played, a bot that sees nothing left to play for offers a draw.
+        if (game.human_colour is not None and game.can_offer_draw(-game.human_colour)
+                and should_offer_draw(game.bot_scores, game.position.fullmove)):
+            game.offer_draw(-game.human_colour)
+            self._play_event_sounds()
+            self.message = f"{level_title(game.level)} {DRAW_OFFERED}"
+
+    def _hear_draw_answer(self, elapsed_ms: int) -> None:
+        """Wait for the bot's opinion of an offered draw, then end the game or play on."""
+
+        game, judge = self.game, self.judge
+        assert game is not None and judge is not None
+        self.bot_elapsed_ms += elapsed_ms
+        if self.bot_elapsed_ms >= BOT_MAX_THINK_MS:
+            judge.stop()
+        if not judge.done or self.bot_elapsed_ms < BOT_MIN_DELAY_MS:
+            return
+        self.judge = None
+        if judge.error is not None and self.persist:
+            _log_error(judge.error)
+        # It is the human's turn, so the score is the human's: turn it around.
+        opinion = None if judge.score is None else -judge.score
+        if accepts_draw(opinion, game.position.fullmove):
+            game.accept_draw()
+            self._after_move()
+        else:
+            game.decline_draw()
+            self.message = f"{level_title(game.level)} {DRAW_DECLINED}"
 
     # -------------------------------------------------------------- draw
     def _draw(self) -> None:
@@ -1419,9 +1488,9 @@ class ChessApp:
         window.surface.blit(self.backdrop, (0, 0))
 
     def _draw_button(self, button: ui.Button, mouse: tuple[int, int]) -> None:
-        """Draw one button, highlighting the chosen colour on the setup screen."""
+        """Draw one button; the chosen colour on the setup screen and a draw to accept are lit gold."""
 
-        if button.key == f"colour_{self.setup_colour}" and self.screen == "setup":
+        if (button.key == f"colour_{self.setup_colour}" and self.screen == "setup") or button.key == "accept_draw":
             self.window.rect(GOLD, button.rect, border_radius=8)
             ui.draw_text(self.window, self.fonts["button"], button.text, button.rect.center, INK, center=True)
             return
@@ -1771,6 +1840,16 @@ def _notch_rect(number: int, shown: int) -> pygame.Rect:
     width = shown * SETUP_NOTCH_SIZE + (shown - 1) * SETUP_NOTCH_GAP
     x = PANEL_X + (PANEL_WIDTH - width) // 2 + (number - 1) * (SETUP_NOTCH_SIZE + SETUP_NOTCH_GAP)
     return pygame.Rect(x, SETUP_NOTCH_Y, SETUP_NOTCH_SIZE, SETUP_NOTCH_SIZE)
+
+
+def _button_row(y: int, widths: tuple[int, ...]) -> list[pygame.Rect]:
+    """Return a row of panel buttons with the given widths, side by side from the left, 10 pixels apart."""
+
+    rects, x = [], PANEL_X
+    for width in widths:
+        rects.append(pygame.Rect(x, y, width, PLAY_BUTTON_HEIGHT))
+        x += width + 10
+    return rects
 
 
 def _promotion_rects(view: BoardView) -> list[tuple[int, pygame.Rect]]:

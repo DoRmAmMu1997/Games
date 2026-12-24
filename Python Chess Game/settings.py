@@ -42,6 +42,22 @@ BOT_MAX_THINK_MS = 12_000
 # behind (900 is about a queen) on this many of its turns in a row.
 RESIGN_CP = 900
 RESIGN_TURNS = 3
+# Draw offers. "Level" means the bot scores its position within this many
+# centipawns of zero. It accepts a draw when it is behind by at least
+# DRAW_ACCEPT_BEHIND_CP, or when the game is level (or worse) from move
+# DRAW_ACCEPT_LEVEL_MOVE on: before that there is still a game to play.
+DRAW_LEVEL_CP = 25
+DRAW_ACCEPT_BEHIND_CP = 100
+DRAW_ACCEPT_LEVEL_MOVE = 30
+# It offers one itself after this many level scores in a row, from this move on.
+DRAW_OFFER_TURNS = 8
+DRAW_OFFER_MOVE = 40
+# After asking, each side plays this many moves before it may ask again.
+DRAW_REST_MOVES = 5
+BOT_DRAW_REST_MOVES = 10
+# Positions our engine examines to answer an offer or review a move: enough to
+# judge a position well, in about half a second.
+JUDGE_NODES = 40_000
 # CHESS_AUTOTEST=1 plays a hidden, seeded bot-against-bot game for this many
 # frames, then exits. The fixed seed makes every autotest run identical.
 AUTOTEST_FRAMES = 150
@@ -347,6 +363,8 @@ SFX_RECIPES: dict[str, list[Note]] = {
     # A puzzle solved: a quick, bright C major run up to a high sparkle.
     "solved": [pluck(pitch, index * 0.05, 0.25, 0.16, voice="sine")
                for index, pitch in enumerate((72, 76, 79, 84, 88))],
+    # A hand held out: a draw is offered (two warm notes, asking).
+    "draw_offer": [pluck(69, 0.0, 0.35, 0.2), pluck(74, 0.16, 0.5, 0.2)],
     # A new game begins: an open A minor chord, struck low to high.
     "start": [pluck(pitch, index * 0.08, 0.5, 0.16) for index, pitch in enumerate((57, 64, 69, 72))],
 }
