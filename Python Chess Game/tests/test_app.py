@@ -35,6 +35,7 @@ from settings import (
     DARK_SQUARE,
     FINAL_BOSS_LEVEL,
     LEVEL_COUNT,
+    LEVELS,
     PUZZLE_REPLY_DELAY_MS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
@@ -382,6 +383,61 @@ class TakebackAndResignTests(AppTestCase):
         stats = json.loads((self.save_dir / "stats.json").read_text(encoding="utf-8"))
         self.assertEqual(stats["results"]["1"]["losses"], 1)
         self.assertFalse((self.save_dir / "savegame.json").exists())
+
+
+class BotResignsTests(AppTestCase):
+    """A bot that knows it is lost stops the game instead of playing on to mate."""
+
+    def test_a_hopeless_bot_resigns(self) -> None:
+        """King against queen and rook: within a few moves the bot gives up and the human has won."""
+
+        app = self.make_app()
+        game = self.start(app, fen="7k/8/8/8/8/8/PPP5/KQR5 w - - 0 1")
+        for san in ("a3", "b3", "c3", "a4", "b4", "c4"):
+            if game.outcome is not None:
+                break
+            app._play_move(game.position.parse_san(san))
+            app._update(main.MOVE_ANIM_MS)
+            self.let_bot_move(app)
+            app._update(main.MOVE_ANIM_MS)
+        assert game.outcome is not None
+        self.assertEqual((game.outcome.reason, game.result_for_human()), ("resignation", "win"))
+        self.assertLessEqual(len(game.sans), 8)
+        self.assertEqual(app.screen, "over")
+        self.assertEqual(app._status_text(), "You win - Level 1 resigned.")
+        self.assertEqual(app.stats["results"]["1"]["wins"], 1)
+        app._draw()
+
+    def test_a_level_10_resignation_wakes_the_final_boss(self) -> None:
+        """A resignation is a full win, so a clean one at Level 10 unlocks Level 11."""
+
+        app = self.make_app()
+        self.start(app, level=10, colour=BLACK)
+        with mock.patch.object(main, "level_settings", return_value=LEVELS[0]), \
+                mock.patch.object(main, "should_resign", return_value=True):
+            app._update(1)
+            app._update(BOT_MIN_DELAY_MS)
+        self.assertTrue(app.stats["final_boss_unlocked"])
+
+    def test_bots_playing_each_other_never_resign(self) -> None:
+        """With no human to spare, the autotest's game runs its course."""
+
+        app = self.make_app()
+        app.start_game(ChessGame(human_colour=None, level=1))
+        with mock.patch.object(main, "should_resign", return_value=True):
+            app._update(1)
+            app._update(BOT_MIN_DELAY_MS)
+        assert app.game is not None
+        self.assertIsNone(app.game.outcome)
+
+    def test_your_own_resignation_reads_as_before(self) -> None:
+        """Losing by resigning does not claim that the bot resigned."""
+
+        app = self.make_app()
+        self.start(app)
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        self.assertEqual(app._status_text(), "You lost - by resignation.")
 
 
 class ResultTests(AppTestCase):

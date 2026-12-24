@@ -38,6 +38,10 @@ PUZZLE_REPLY_DELAY_MS = 500
 # best move so far) if it is still thinking after the cap.
 BOT_MIN_DELAY_MS = 450
 BOT_MAX_THINK_MS = 12_000
+# The bot resigns when it has judged itself at least this many centipawns
+# behind (900 is about a queen) on this many of its turns in a row.
+RESIGN_CP = 900
+RESIGN_TURNS = 3
 # CHESS_AUTOTEST=1 plays a hidden, seeded bot-against-bot game for this many
 # frames, then exits. The fixed seed makes every autotest run identical.
 AUTOTEST_FRAMES = 150

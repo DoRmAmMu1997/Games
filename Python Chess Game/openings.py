@@ -276,10 +276,17 @@ def book_moves(position: Position) -> dict[int, int]:
 
 def pick_bot_move(position: Position, level: Level, rng: random.Random,
                   stop_event: threading.Event | None = None) -> int:
-    """Return the bot's move: a weighted book move early in the game, otherwise ``engine.choose_move``."""
+    """Return just the move of ``bot_thought``."""
+
+    return bot_thought(position, level, rng, stop_event).move
+
+
+def bot_thought(position: Position, level: Level, rng: random.Random,
+                stop_event: threading.Event | None = None) -> engine.Thought:
+    """Return the bot's move: a weighted book move early in the game, otherwise ``engine.think``."""
 
     moves = book_moves(position) if position.move_count < level.book_plies else {}
     if moves:
         choices = list(moves)
-        return rng.choices(choices, weights=[moves[move] for move in choices])[0]
-    return engine.choose_move(position, level, rng, stop_event)
+        return engine.Thought(rng.choices(choices, weights=[moves[move] for move in choices])[0], None)
+    return engine.think(position, level, rng, stop_event)

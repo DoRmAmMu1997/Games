@@ -407,6 +407,19 @@ class LevelTests(unittest.TestCase):
         mate = Position.from_fen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
         self.assertEqual(move_to_uci(engine.choose_move(mate, quick_boss, random.Random(0))), "a1a8")
 
+    def test_think_reports_what_the_search_thought(self) -> None:
+        """The score comes with the move; a move played without searching has none."""
+
+        losing = Position.from_fen("6k1/8/8/8/8/8/8/KQ6 b - - 0 1")
+        thought = engine.think(losing, LEVELS[4], random.Random(1))
+        self.assertIn(thought.move, losing.legal_moves())
+        assert thought.score is not None
+        self.assertLess(thought.score, -700)
+        reckless = replace(LEVELS[0], blunder_chance=1.0)
+        self.assertIsNone(engine.think(losing, reckless, random.Random(1)).score)
+        forced = Position.from_fen("7k/8/8/8/8/8/1q6/K7 w - - 0 1")
+        self.assertIsNone(engine.think(forced, LEVELS[4], random.Random(1)).score)
+
     def test_choose_move_refuses_a_finished_position(self) -> None:
         """There is nothing to choose once the game is over."""
 

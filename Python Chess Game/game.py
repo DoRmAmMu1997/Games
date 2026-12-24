@@ -71,6 +71,10 @@ class ChessGame:
         # Parallel to the moves: whether that move captured (so a takeback
         # knows whether to drop the last entry of ``captures``).
         self._captured_flags: list[bool] = []
+        # What the bot thought of its position at each of its moves, for
+        # ``bot.should_resign`` (None when it did not calculate). Never saved:
+        # a resumed game simply starts collecting again.
+        self.bot_scores: list[int | None] = []
         self.takebacks = 0
         self.outcome: Outcome | None = None
         self.awaiting = "human_move"
@@ -122,11 +126,12 @@ class ChessGame:
         return events
 
     # ------------------------------------------------------------- playing
-    def play(self, move: int) -> None:
+    def play(self, move: int, bot_score: int | None = None) -> None:
         """Play a legal move for the side to move, raising ValueError if it is not legal now.
 
         Both the human's clicks and the bot's choices come through here, so the
-        game checks every move the same way.
+        game checks every move the same way. ``bot_score`` is the bot's opinion
+        of the position it moved in, and is ignored for the human's moves.
         """
 
         if move not in self.legal_moves():
@@ -141,6 +146,8 @@ class ChessGame:
         # SAN has to be written before the move is played (it describes the
         # move from the position it starts in).
         self.sans.append(self.position.san(move))
+        if self.position.side != self.human_colour:
+            self.bot_scores.append(bot_score)
         self.position.push(move)
         self._captured_flags.append(captured != EMPTY)
         if captured != EMPTY:
@@ -159,12 +166,15 @@ class ChessGame:
         if self.outcome is None and self.position.in_check():
             self.events.append("check")
 
-    def resign(self) -> None:
-        """The human gives up: the other side wins. Does nothing in a finished or bot-only game."""
+    def resign(self, colour: int | None = None) -> None:
+        """``colour`` (the human, unless given) gives up: the other side wins.
+
+        Does nothing in a finished or bot-only game.
+        """
 
         if self.outcome is not None or self.human_colour is None:
             return
-        winner = -self.human_colour
+        winner = -(self.human_colour if colour is None else colour)
         self.outcome = Outcome("1-0" if winner == WHITE else "0-1", "resignation", winner)
         self.awaiting = "game_over"
         self.events.append("game_over")
@@ -213,6 +223,8 @@ class ChessGame:
         self.sans.pop()
         if self._captured_flags.pop():
             self.captures.pop()
+        if self.position.side != self.human_colour:
+            self.bot_scores.pop()
 
     def _refresh_state(self) -> None:
         """Recompute the outcome and ``awaiting`` after the position changed."""

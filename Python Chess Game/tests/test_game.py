@@ -140,6 +140,28 @@ class ResignAndTakebackTests(unittest.TestCase):
         game.resign()
         self.assertEqual(game.drain_events(), ["game_over"])
 
+    def test_the_bot_can_resign_too(self) -> None:
+        """When the bot gives up, the human wins, and without takebacks it is a clean win."""
+
+        game = ChessGame(human_colour=BLACK, level=3)
+        game.resign(WHITE)
+        assert game.outcome is not None
+        self.assertEqual((game.outcome.result, game.outcome.reason, game.outcome.winner), ("0-1", "resignation", BLACK))
+        self.assertEqual(game.result_for_human(), "win")
+        self.assertTrue(game.is_clean_win())
+        self.assertFalse(game.takeback())
+
+    def test_the_bots_scores_follow_the_moves(self) -> None:
+        """Only the bot's moves carry a score, and a takeback forgets the undone ones."""
+
+        game = ChessGame(human_colour=WHITE, level=1)
+        for san, score in (("e4", None), ("e5", -10), ("Nf3", None), ("Nc6", None), ("Bb5", None), ("a6", -30)):
+            game.play(game.position.parse_san(san), score)
+        self.assertEqual(game.bot_scores, [-10, None, -30])
+        game.takeback()
+        self.assertEqual(game.bot_scores, [-10, None])
+        self.assertNotIn("bot_scores", game.to_dict())
+
     def test_takeback_undoes_the_bot_reply_and_the_human_move(self) -> None:
         """After human then bot, one takeback returns to the human's earlier turn."""
 

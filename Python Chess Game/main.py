@@ -45,7 +45,7 @@ import audio
 import openings
 import ui
 from board_render import BoardView
-from bot import BotWorker, StockfishSession, level_settings
+from bot import BotWorker, StockfishSession, level_settings, should_resign
 from canvas import Canvas, ScaledFont
 from chess_rules import (
     BISHOP,
@@ -1229,14 +1229,14 @@ class ChessApp:
         self.music.start(MUSIC_FADE_IN_MS)
         self._save_game()
 
-    def _play_move(self, move: int) -> None:
+    def _play_move(self, move: int, bot_score: int | None = None) -> None:
         """Play a move for whoever is to move, animate it, and play its sounds."""
 
         game = self.game
         assert game is not None
         origin, target = move_from(move), move_to(move)
         piece = game.position.piece_at(origin)
-        game.play(move)
+        game.play(move, bot_score)
         self.anim = {
             "piece": piece if not move_promotion(move) else move_promotion(move) * (1 if piece > 0 else -1),
             "from": self.view.square_rect(origin).topleft,
@@ -1350,13 +1350,19 @@ class ChessApp:
         if worker.error is not None and self.persist:
             # Logged even when our engine stepped in, so a failing Stockfish shows up.
             _log_error(worker.error)
+        # A bot that has known for several turns that it is lost gives up, as a
+        # polite player would, rather than making the human play it out to mate.
+        if game.human_colour is not None and should_resign([*game.bot_scores, worker.score]):
+            game.resign(-game.human_colour)
+            self._after_move()
+            return
         move = worker.move
         if move is None or move not in game.legal_moves():
             # A failed search must never stall the game: play any legal move.
             if worker.error is None and self.persist:
                 _log_error(ValueError("the bot returned no legal move"))
             move = game.legal_moves()[0]
-        self._play_move(move)
+        self._play_move(move, worker.score)
 
     # -------------------------------------------------------------- draw
     def _draw(self) -> None:
@@ -1691,10 +1697,19 @@ class ChessApp:
         if game.outcome is not None:
             result = game.result_for_human()
             headline = {"win": "You win", "loss": "You lost", "draw": "Draw"}.get(result or "draw", "Game over")
-            return f"{headline} - {OUTCOME_TEXT[game.outcome.reason]}."
+            return f"{headline} - {self._outcome_text()}."
         if game.awaiting == "bot_move":
             return f"{level_title(game.level)} is thinking..."
         return "Check! Your move." if game.position.in_check() else "Your move."
+
+    def _outcome_text(self) -> str:
+        """Return how the finished game ended, naming the bot when it was the bot that resigned."""
+
+        game = self.game
+        assert game is not None and game.outcome is not None
+        if game.outcome.reason == "resignation" and game.result_for_human() == "win":
+            return f"{level_title(game.level)} resigned"
+        return OUTCOME_TEXT[game.outcome.reason]
 
     def _draw_promotion(self) -> None:
         """Draw the four promotion choices over a dimmed board."""
@@ -1726,7 +1741,7 @@ class ChessApp:
         headline = {"win": "You win!", "loss": "You lost", "draw": "Draw"}.get(result or "draw", "Game over")
         colour = {"win": SUCCESS, "loss": DANGER}.get(result or "", GOLD)
         ui.draw_text(self.window, self.fonts["title"], headline, (plaque.centerx, plaque.y + 52), colour, center=True)
-        ui.draw_text(self.window, self.fonts["body"], f"{game.outcome.result} - {OUTCOME_TEXT[game.outcome.reason]}",
+        ui.draw_text(self.window, self.fonts["body"], f"{game.outcome.result} - {self._outcome_text()}",
                      (plaque.centerx, plaque.y + 104), SOFT, center=True)
         record = self.stats["results"][str(game.level)]
         summary = f"{level_title(game.level)}: {record['wins']} won, {record['losses']} lost, {record['draws']} drawn"

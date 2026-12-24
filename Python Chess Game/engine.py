@@ -1,9 +1,9 @@
 """The bot: a pure-Python chess search with adjustable strength.
 
-``search`` finds the best move it can within a node budget; ``choose_move``
+``search`` finds the best move it can within a node budget; ``think``
 wraps it with the weakening a ``settings.Level`` asks for (random noise on move
 scores, occasional blunders). The opening book lives in ``openings.py`` and the
-window calls ``pick_bot_move`` there first.
+window calls ``bot_thought`` there first.
 
 Beginner note on how the search works:
 
@@ -405,6 +405,19 @@ class SearchResult:
     root_scores: list[tuple[int, int]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Thought:
+    """A chosen move and what the chooser thinks of its position.
+
+    ``score`` is in centipawns for the side to move (negative: it is losing;
+    near ``MATE``: a forced mate). It is None when nothing was calculated: a
+    move from the opening book, the only legal move, or a random blunder.
+    """
+
+    move: int
+    score: int | None
+
+
 class Searcher:
     """One search over a private copy of a position (see the module docstring)."""
 
@@ -783,7 +796,14 @@ def search(position: Position, depth: int, nodes: int, stop_event: threading.Eve
 
 def choose_move(position: Position, level: Level, rng: random.Random,
                 stop_event: threading.Event | None = None) -> int:
-    """Return the move the bot plays at ``level`` (no opening book; see ``openings.pick_bot_move``).
+    """Return just the move of ``think``."""
+
+    return think(position, level, rng, stop_event).move
+
+
+def think(position: Position, level: Level, rng: random.Random,
+          stop_event: threading.Event | None = None) -> Thought:
+    """Return the move the bot plays at ``level``, with its score (no opening book; see ``openings.bot_thought``).
 
     The only legal move is played at once. Otherwise, with chance
     ``blunder_chance`` a random legal move is played; else every root move's
@@ -795,17 +815,19 @@ def choose_move(position: Position, level: Level, rng: random.Random,
     if not legal:
         raise ValueError("there is no move to choose in a finished position")
     if len(legal) == 1:
-        return legal[0]
+        return Thought(legal[0], None)
     if level.blunder_chance and rng.random() < level.blunder_chance:
-        return rng.choice(legal)  # a "blunder": no thinking at all this move
+        return Thought(rng.choice(legal), None)  # a "blunder": no thinking at all this move
     # Ask for exact scores within three standard deviations of the noise: a
     # move further below the best than that almost never wins the noisy pick.
     result = search(position, level.depth, level.nodes, stop_event, margin=3 * level.noise_cp)
     assert result.move is not None
     if not level.noise_cp:
-        return result.move
+        return Thought(result.move, result.score)
     # Add random noise to every root move's score and play the highest. With
     # noise 15, of two moves 10 centipawns apart the worse one still wins
     # about a third of the time, but a move a whole pawn worse almost never does.
     noisy = [(score + rng.gauss(0.0, level.noise_cp), index) for index, (_move, score) in enumerate(result.root_scores)]
-    return result.root_scores[max(noisy)[1]][0]
+    # The score stays the honest one: the noise changes what the bot plays,
+    # not what it believes about its position.
+    return Thought(result.root_scores[max(noisy)[1]][0], result.score)

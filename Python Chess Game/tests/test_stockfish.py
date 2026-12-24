@@ -20,6 +20,7 @@ if str(GAME_DIR) not in sys.path:
 
 import stockfish
 from chess_rules import START_FEN, Position
+from engine import MATE
 
 FAKE = Path(__file__).with_name("fake_uci.py")
 
@@ -62,6 +63,16 @@ class FakeEngineTests(unittest.TestCase):
         self.assertIn("ucinewgame", commands)
         self.assertIn(f"position fen {START_FEN} moves e2e4 e7e5", commands)
         self.assertIn("go movetime 50", commands)
+
+    def test_think_also_reports_the_score(self) -> None:
+        """The last finished score is returned for the side to move: centipawns, or a mate as a huge score."""
+
+        uci = self.engine("good")
+        for told, expected in (("cp.-950", -950), ("cp.31", 31), ("mate.-3", -MATE + 6), ("mate.2", MATE - 4),
+                               ("none", None)):
+            uci.configure({"FakeScore": told})
+            with self.subTest(told=told):
+                self.assertEqual(uci.think(START_FEN, [], movetime_ms=10), ("e2e4", expected))
 
     def test_position_without_moves(self) -> None:
         """No move list means no "moves" keyword."""

@@ -15,6 +15,7 @@ if str(GAME_DIR) not in sys.path:
 
 import openings
 from chess_rules import Position, move_to_uci
+from engine import Thought
 from settings import LEVELS
 
 
@@ -90,10 +91,11 @@ class BotBookTests(unittest.TestCase):
 
         position = after("e4", "e5", "Nf3")
         level = replace(LEVELS[-1], book_plies=8)
-        with mock.patch("engine.choose_move") as think:
-            move = openings.pick_bot_move(position, level, random.Random(4))
+        with mock.patch("engine.think") as think:
+            thought = openings.bot_thought(position, level, random.Random(4))
         think.assert_not_called()
-        self.assertIn(move, openings.book_moves(position))
+        self.assertIn(thought.move, openings.book_moves(position))
+        self.assertIsNone(thought.score)  # a book move is known, not calculated
 
     def test_the_bot_leaves_the_book_after_its_plies_or_off_book(self) -> None:
         """Past ``book_plies``, off-book, or from a custom start, the bot searches."""
@@ -104,8 +106,8 @@ class BotBookTests(unittest.TestCase):
             (after("e4", fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w Kkq - 0 1"), LEVELS[-1]),
         ]
         for position, level in cases:
-            with self.subTest(fen=position.fen()), mock.patch("engine.choose_move", return_value=123) as think:
-                self.assertEqual(openings.pick_bot_move(position, level, random.Random(4)), 123)
+            with self.subTest(fen=position.fen()), mock.patch("engine.think", return_value=Thought(123, 45)) as think:
+                self.assertEqual(openings.bot_thought(position, level, random.Random(4)), Thought(123, 45))
                 think.assert_called_once()
 
     def test_book_choices_vary_with_the_seed(self) -> None:
