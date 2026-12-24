@@ -181,7 +181,7 @@ cd "Python Ludo Game";     python -m pytest tests -q --cov=game --cov=board --co
 cd "Python Monopoly Game"; python -m pytest tests -q --cov=game --cov=ai --cov=cards --cov=board_data --cov=player --cov-fail-under=95; cd ..
 cd "Python Sputnika Game"; python -m pytest tests -q --cov=merge_logic --cov=physics --cov=rules --cov-fail-under=97; cd ..
 cd "Python Solitaire Game"; python -m pytest tests -q --cov=solitaire --cov-fail-under=88; cd ..
-cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov-fail-under=98; cd ..
+cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov=review --cov-fail-under=98; cd ..
 
 # Static gates (repo root)
 python -m compileall -q .

@@ -87,7 +87,7 @@ jobs:
 
       - name: Chess tests (coverage floor 98)
         working-directory: "Python Chess Game"
-        run: python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov-fail-under=98
+        run: python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov=review --cov-fail-under=98
 
       - name: Headless autotests (full app smoke)
         run: |

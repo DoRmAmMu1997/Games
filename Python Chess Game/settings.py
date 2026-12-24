@@ -80,6 +80,8 @@ PANEL_CARD = (46, 50, 64)
 PANEL_EDGE = (84, 90, 112)
 # Behind the captured pieces: light enough for the black ones, dark enough for the white ones.
 TRAY_BG = (114, 120, 142)
+# Behind the current move in a reviewed game's move list.
+SELECTED_ROW = (84, 92, 128)
 INK = (22, 22, 26)
 WHITE = (238, 240, 245)
 SOFT = (176, 182, 198)
@@ -108,6 +110,8 @@ def _user_save_dir() -> Path:
 SAVE_DIR = _user_save_dir()
 STATS_PATH = SAVE_DIR / "stats.json"          # results per level, unlocks, sound choice
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable in-progress game
+HISTORY_PATH = SAVE_DIR / "history.json"      # the last finished games, for review
+HISTORY_GAMES = 5
 ICON_FILE = "chess_icon.png"
 
 # ---------------------------------------------------------------------------

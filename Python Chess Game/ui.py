@@ -35,7 +35,7 @@ class Button:
 
     Attributes:
         rect: Where the button sits, in layout pixels.
-        text: The label; "-", "+", "<" and ">" are drawn as shapes instead.
+        text: The label; those in ``STEPPER_SYMBOLS`` are drawn as shapes instead.
         key: The action name ``main.py`` receives on a click.
         enabled: Disabled buttons are drawn muted and ignore clicks.
         accent: Fill colour while the mouse hovers over the button.
@@ -75,7 +75,17 @@ class Button:
 
 
 # Button labels drawn as shapes by draw_stepper_symbol instead of as text.
-STEPPER_SYMBOLS = frozenset({"-", "+", "<", ">"})
+STEPPER_SYMBOLS = frozenset({"-", "+", "<", ">", "|<", ">|"})
+
+
+def button_row(x: int, y: int, widths: tuple[int, ...], height: int) -> list[pygame.Rect]:
+    """Return a row of button rectangles with the given widths, starting at ``x``, 10 pixels apart."""
+
+    rects = []
+    for width in widths:
+        rects.append(pygame.Rect(x, y, width, height))
+        x += width + 10
+    return rects
 
 
 def draw_stepper_symbol(
@@ -84,7 +94,7 @@ def draw_stepper_symbol(
     center: tuple[int, int],
     color: tuple[int, int, int],
 ) -> None:
-    """Draw a stepper's -, +, < or > as a shape centred exactly on ``center``.
+    """Draw a stepper's -, +, <, >, |< (to the start) or >| (to the end) as a shape centred on ``center``.
 
     Beginner note: a font glyph such as "+" sits wherever the font designer
     put it inside its line box, so centring the text box does not centre the
@@ -99,6 +109,11 @@ def draw_stepper_symbol(
         canvas.rect(color, pygame.Rect(cx - half, cy - thick // 2, 2 * half, thick))
     if symbol == "+":
         canvas.rect(color, pygame.Rect(cx - thick // 2, cy - half, thick, 2 * half))
+    if symbol in ("|<", ">|"):
+        # The bar at the end of the line; the triangle moves over to make room.
+        side = 1 if symbol == ">|" else -1
+        canvas.rect(color, pygame.Rect(cx + side * half - thick // 2, cy - half, thick, 2 * half))
+        cx, symbol = cx - side * thick // 2, symbol.strip("|")
     if symbol in ("<", ">"):
         # A play-style triangle three quarters as wide as it is tall.
         reach = half * 3 // 4

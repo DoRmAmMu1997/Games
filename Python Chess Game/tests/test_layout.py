@@ -25,6 +25,8 @@ if str(GAME_DIR) not in sys.path:
 import pygame
 
 import main
+import openings
+import review_screen
 import ui
 from canvas import ScaledFont
 from chess_rules import WHITE
@@ -66,7 +68,8 @@ class LayoutTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         save_dir = Path(folder.name) / "Chess"
         for name, value in (("SAVE_DIR", save_dir), ("SAVEGAME_PATH", save_dir / "savegame.json"),
-                            ("STATS_PATH", save_dir / "stats.json"), ("find_stockfish", lambda _path: None)):
+                            ("STATS_PATH", save_dir / "stats.json"), ("HISTORY_PATH", save_dir / "history.json"),
+                            ("find_stockfish", lambda _path: None)):
             patcher = mock.patch.object(main, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -97,6 +100,12 @@ class LayoutTests(unittest.TestCase):
             buttons += app._learn_buttons()
         app._on_button(f"lesson_{LESSONS[0].key}")
         buttons += app._lesson_buttons()
+        app.start_game(ChessGame(human_colour=WHITE, level=1))
+        assert app.game is not None
+        app.game.resign()
+        app._after_move()
+        app._on_button("review")
+        buttons += app.review_screen.review_buttons()
         return buttons
 
     def test_button_labels_fit(self) -> None:
@@ -151,6 +160,18 @@ class LayoutTests(unittest.TestCase):
                 with self.subTest(font=name, message=message):
                     lines = lines_needed(body, message, main.PANEL_WIDTH)
                     self.assertLessEqual(lines * (body.get_height() + 4), main.PLAY_STATUS_RECT.height + 4)
+
+    def test_review_texts_fit(self) -> None:
+        """The empty list's hint and a comment with the longest opening name fit their boxes."""
+
+        longest = max((name for name, _line in openings.OPENING_LINES), key=len)
+        for name, fonts in self.font_sets():
+            body = fonts["body"]
+            for text, box, gap in ((review_screen.NOTHING_YET, review_screen.LIST_HINT, 8),
+                                   (f"Move 188 of 188. {longest}", review_screen.COMMENT, 4)):
+                with self.subTest(font=name, text=text[:20]):
+                    lines = lines_needed(body, text, box.width)
+                    self.assertLessEqual(lines * (body.get_height() + gap) - gap, box.height)
 
     def test_the_shortcut_hint_fits_in_two_lines(self) -> None:
         """Every shortcut, F11 included, is readable under the play buttons."""

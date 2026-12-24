@@ -70,7 +70,8 @@ class AppTestCase(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.save_dir = Path(folder.name) / "Chess"
         for name, value in (("SAVE_DIR", self.save_dir), ("SAVEGAME_PATH", self.save_dir / "savegame.json"),
-                            ("STATS_PATH", self.save_dir / "stats.json")):
+                            ("STATS_PATH", self.save_dir / "stats.json"),
+                            ("HISTORY_PATH", self.save_dir / "history.json")):
             patcher = mock.patch.object(main, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -146,7 +147,7 @@ class MenuAndSetupTests(AppTestCase):
 
         app = self.make_app()
         self.assertEqual([button.key for button in app.buttons()],
-                         ["play", "resume", "learn", "puzzles", "toggle_sound", "toggle_fullscreen", "quit"])
+                         ["play", "resume", "learn", "puzzles", "history", "toggle_sound", "toggle_fullscreen", "quit"])
         self.assertFalse(self.button(app, "resume").enabled)
         self.press_button(app, "quit")
         self.assertFalse(app.running)
@@ -1038,6 +1039,158 @@ class DrawingAndWindowTests(AppTestCase):
         """Game over has its own jingle, so it is not mapped to an effect."""
 
         self.assertEqual(main.event_sounds(["capture", "check", "game_over"]), ["capture", "check"])
+
+
+class ReviewGamesTests(AppTestCase):
+    """Finished games are remembered, listed and replayed."""
+
+    def finish_a_game(self, app: main.ChessApp, colour: int = WHITE, level: int = 1) -> ChessGame:
+        """Play 1. e4 e5 2. Nf3 and give up."""
+
+        game = self.start(app, colour=colour, level=level)
+        for san in ("e4", "e5", "Nf3"):
+            app._play_move(game.position.parse_san(san))
+        app.anim = None
+        self.press_button(app, "resign")
+        self.press_button(app, "resign")
+        return game
+
+    def key(self, app: main.ChessApp, key: int) -> None:
+        """Press a key."""
+
+        app._handle_key(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0))
+
+    def test_nothing_to_review_yet(self) -> None:
+        """A fresh install shows an empty list with a hint, not an error."""
+
+        app = self.make_app()
+        self.press_button(app, "history")
+        self.assertEqual([button.key for button in app.buttons()], ["back"])
+        app._draw()
+        self.press_button(app, "back")
+        self.assertEqual(app.screen, "menu")
+
+    def test_the_last_five_games_are_kept_newest_first(self) -> None:
+        """Six finished games leave five in history.json, and a new session still lists them."""
+
+        app = self.make_app()
+        for level in range(1, 7):
+            self.finish_a_game(app, level=level)
+        again = self.make_app()
+        self.press_button(again, "history")
+        self.assertEqual([r.game.level for r in again.review_screen.records], [6, 5, 4, 3, 2])
+        self.assertEqual(len(json.loads((self.save_dir / "history.json").read_text(encoding="utf-8"))["games"]), 5)
+        again._draw()
+
+    def test_replaying_with_buttons_and_keys(self) -> None:
+        """Forward, back, start and end move through the game; the board follows."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")  # on the result plaque: straight to this game
+        review = app.review_screen.review
+        assert review is not None
+        self.assertEqual((app.screen, review.ply), ("review", 0))
+        app._draw()
+        for key, ply in (("review_next", 1), ("review_end", 3), ("review_back", 2), ("review_start", 0)):
+            self.press_button(app, key)
+            with self.subTest(button=key):
+                self.assertEqual(review.ply, ply)
+            app._draw()
+        for code, ply in ((pygame.K_RIGHT, 1), (pygame.K_END, 3), (pygame.K_LEFT, 2), (pygame.K_HOME, 0)):
+            self.key(app, code)
+            with self.subTest(key=code):
+                self.assertEqual(review.ply, ply)
+
+    def test_clicking_a_move_jumps_to_it(self) -> None:
+        """Every move in the list is a link to the position after it."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        review = app.review_screen.review
+        assert review is not None
+        for ply, rect in app.review_screen.move_rects():
+            self.click(app, rect.center)
+            with self.subTest(ply=ply):
+                self.assertEqual(review.ply, ply)
+        self.assertEqual(ply, 3)
+
+    def test_a_black_players_game_is_shown_from_blacks_side(self) -> None:
+        """The board is the way up it was played; F and the button turn it."""
+
+        app = self.make_app()
+        self.finish_a_game(app, colour=BLACK)
+        self.press_button(app, "review")
+        self.assertTrue(app.review_screen.view.flipped)
+        self.key(app, pygame.K_f)
+        self.assertFalse(app.review_screen.view.flipped)
+        self.press_button(app, "review_flip")
+        self.assertTrue(app.review_screen.view.flipped)
+
+    def test_escape_goes_back_one_screen_at_a_time(self) -> None:
+        """Review, then the list, then the menu."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        app._on_button("menu")
+        self.press_button(app, "history")
+        self.press_button(app, "record_0")
+        self.assertEqual(app.screen, "review")
+        for screen in ("history", "menu"):
+            self.key(app, pygame.K_ESCAPE)
+            self.assertEqual(app.screen, screen)
+
+    def test_a_non_persisting_app_remembers_nothing_on_disk(self) -> None:
+        """Its games can be reviewed until it closes, but no file appears."""
+
+        app = self.make_app(persist=False)
+        self.finish_a_game(app)
+        self.press_button(app, "review")
+        self.assertEqual(app.screen, "review")
+        self.assertEqual(self.files(), {})
+
+    def test_bot_only_games_and_puzzles_are_not_remembered(self) -> None:
+        """Only games the player played are worth studying."""
+
+        app = self.make_app()
+        app.start_game(ChessGame(human_colour=None, level=1, start_fen=MATE_IN_ONE))
+        app._play_move(app.game.position.parse_san("Qg7#") if app.game else 0)
+        self.assertEqual(app.screen, "over")
+        self.assertNotIn("review", [button.key for button in app.buttons()])
+        self.assertNotIn("history.json", self.files())
+
+    def test_a_damaged_history_costs_only_the_damaged_games(self) -> None:
+        """The rest load, and each problem is logged once."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        self.finish_a_game(app)
+        path = self.save_dir / "history.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["games"][0]["game"]["moves"] = ["e2e5"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        app = self.make_app()
+        self.press_button(app, "history")
+        self.assertEqual(len(app.review_screen.records), 1)
+        self.assertIn("e2e5", (self.save_dir / "error.log").read_text(encoding="utf-8"))
+        for junk in (b"{", b"\xff\xfe", b"[" * 100_000):
+            path.write_bytes(junk)
+            with self.subTest(junk=junk[:3]):
+                app = self.make_app()
+                self.press_button(app, "history")
+                self.assertEqual(app.review_screen.records, [])
+
+    def test_a_history_that_cannot_be_read_is_not_overwritten(self) -> None:
+        """If the file is locked for a moment, finishing a game must not wipe the older ones."""
+
+        app = self.make_app()
+        self.finish_a_game(app)
+        app = self.make_app()
+        before = (self.save_dir / "history.json").read_bytes()
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+            self.finish_a_game(app)
+        self.assertEqual((self.save_dir / "history.json").read_bytes(), before)
 
 
 class FullscreenTests(AppTestCase):
