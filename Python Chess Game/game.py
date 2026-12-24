@@ -1,8 +1,8 @@
-"""UI-free chess game state: turns, takebacks, resigning, results and saves.
+"""UI-free chess game state: turns, takebacks, resigning, draw offers, results and saves.
 
 ``ChessGame`` wraps a ``chess_rules.Position`` with everything a single game
 needs beyond the rules: who the human plays, the bot's level, the moves in
-notation, the captured pieces, takebacks, resignation and save/load. It never
+notation, the captured pieces, takebacks, resignation, draw offers and save/load. It never
 imports pygame, so the window, the tests and the calibration script all drive
 the very same methods.
 
@@ -241,6 +241,8 @@ class ChessGame:
 
         if not self.can_take_back():
             return False
+        # Who made each move, newest last, so ``pop`` walks backwards through
+        # the game.
         movers = self._movers()
         # Undo moves newest-first until one of the human's own moves has been
         # undone: normally the bot's reply and then the human's move (two

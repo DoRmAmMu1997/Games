@@ -1,7 +1,7 @@
 """Talk to a UCI chess engine (Stockfish) running as a separate program.
 
-The Final Boss level and the calibration script use this to ask Stockfish for
-moves. Stockfish is never imported or linked: it is a separate program that
+Levels 6-11, the review of a finished game and the calibration script use this
+to ask Stockfish for moves and scores. Stockfish is never imported or linked: it is a separate program that
 the game starts and talks to through its standard input and output, the way
 every chess GUI does. That keeps Stockfish's GPL licence separate from this
 game's MIT licence (see ``THIRD_PARTY_NOTICES.md``).
@@ -71,7 +71,8 @@ def find_stockfish(bundle_dir: Path) -> str | None:
     """
 
     name = binary_name()
-    # 1. The copy shipped inside the game (the .exe unpacks it next to itself).
+    # 1. The copy shipped inside the game. A one-file .exe unpacks it into a
+    # temporary folder when it starts, and ``bundle_dir`` is that folder.
     bundled = bundle_dir / "engines" / name
     if bundled.is_file():
         return str(bundled)
@@ -187,6 +188,9 @@ class UciEngine:
         if match is None:
             return
         kind, value = match[1], int(match[2])
+        # One move is two plies, one by each side, and our engine counts mates
+        # in plies: hence twice the value. A negative value means the side to
+        # move is the one being mated.
         if kind == "cp":
             self._score = value
         else:

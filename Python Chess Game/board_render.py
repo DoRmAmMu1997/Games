@@ -161,8 +161,15 @@ class BoardView:
         return [square(file, rank) for rank in range(8) for file in range(8)]
 
     def _draw_coordinates(self, canvas: Canvas, font: ScaledFont) -> None:
-        """Write file letters along the bottom row and rank numbers down the left column."""
+        """Write the file letters along the bottom row and the rank numbers down the left column.
 
+        They follow the board when it is flipped, so the bottom row then reads h to
+        a. Each is written in the colour of the *other* kind of square, which keeps
+        it readable: dark text on light squares, light text on dark ones.
+        """
+
+        # ``column`` counts from the left edge of the screen; which file that
+        # is depends on which way up the board is.
         for column in range(8):
             file = 7 - column if self.flipped else column
             rect = self.square_rect(square(file, 0 if not self.flipped else 7))
@@ -190,6 +197,9 @@ def _glow(canvas: Canvas, rect: pygame.Rect, colour: tuple[int, int, int, int]) 
     """Draw a soft radial glow in one square (under a king in check)."""
 
     with canvas.layer(rect) as layer:
+        # Six circles, largest and faintest first. Each smaller one replaces
+        # the middle of the last with a stronger colour, so the glow is
+        # brightest at the centre.
         for step in range(6, 0, -1):
             radius = rect.width * step // 12
             alpha = colour[3] * (7 - step) // 6

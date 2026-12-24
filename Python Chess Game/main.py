@@ -129,6 +129,10 @@ from wording import level_blurb, level_title, outcome_text
 # ---------------------------------------------------------------------------
 # Screen layout, in logical pixels.
 # ---------------------------------------------------------------------------
+# Beginner note: every number below is a position on the 1280x900 page, with
+# (0, 0) at the top left and y growing downwards. A ``pygame.Rect`` is
+# (left, top, width, height). The names say which screen a value belongs to,
+# so one screen can be moved around without touching the others.
 PANEL_RECT = pygame.Rect(PANEL_X - 12, 20, PANEL_WIDTH + 24, SCREEN_HEIGHT - 40)
 # Menu: the title, a tagline, then a column of buttons.
 MENU_TITLE_Y = 118
@@ -191,7 +195,12 @@ DRAW_DECLINED = "declines the draw."
 
 
 def event_sounds(kinds: list[str]) -> list[str]:
-    """Map the game's events to the effects to play (game over has its own jingle)."""
+    """Return the effects to play for the game's events.
+
+    Most event names are also the names of their effects, so this only has to
+    filter. ``game_over`` is left out on purpose: ``_finish`` plays a different
+    jingle for a win, a loss and a draw.
+    """
 
     known = {"move", "capture", "castle", "promote", "check", "draw_offer"}
     return [kind for kind in kinds if kind in known]
@@ -213,6 +222,8 @@ def _fit_window_size(
     chrome_width, chrome_height = chrome_size
     client_width = max(1, available_width - max(0, chrome_width))
     client_height = max(1, available_height - max(0, chrome_height))
+    # The tighter of the two directions decides, so the whole canvas fits. The
+    # 1.0 means a big desktop never enlarges the window past its natural size.
     scale = min(client_width / SCREEN_WIDTH, client_height / SCREEN_HEIGHT, 1.0)
     return (
         max(1, min(SCREEN_WIDTH, int(SCREEN_WIDTH * scale))),
@@ -600,23 +611,32 @@ class ChessApp:
         stockfish_path = find_stockfish(Path(_resource_path(".")))
         self.stockfish = StockfishSession([stockfish_path]) if stockfish_path else None
 
+        # What is on screen, and the game being played (None until one starts).
         self.screen = "menu"
         self.game: ChessGame | None = None
         self.view = BoardView(BOARD_ORIGIN, SQUARE_SIZE)
         # The menu and setup screens show the starting position, always white-side down.
         self.menu_view = BoardView(BOARD_ORIGIN, SQUARE_SIZE)
         self.menu_position = Position.start()
+        # The piece the human has picked up. A click and a drag share this
+        # state: ``dragging`` is only True while the button is held, and
+        # ``drag_pos`` is where the piece is then drawn.
         self.selected: int | None = None
         self.targets: dict[int, bool] = {}
         self.dragging = False
         self.drag_pos = (0, 0)
         self.promotion_moves: list[int] = []
+        # The bot's background work. At most one of the two runs at a time.
         self.worker: BotWorker | None = None
         self.judge: BotWorker | None = None
         self.bot_elapsed_ms = 0
         self.anim: dict[str, Any] | None = None
+        # Short-lived notes for the panel: how long Resign still waits for its
+        # second click, and a message that replaces the usual status line.
         self.resign_armed_ms = 0
         self.message = ""
+        # Set once the result has been counted, and when that win woke the
+        # boss.
         self.result_recorded = False
         self.just_unlocked = False
         # Learn and Puzzles state.
@@ -634,6 +654,8 @@ class ChessApp:
         self.history_loaded = False
 
         self.setup_level = int(self.stats["level"])
+        # A stats file can name the hidden level without having unlocked it
+        # (after hand-editing, say); fall back to the highest open level.
         if self.setup_level == FINAL_BOSS_LEVEL and not self.stats["final_boss_unlocked"]:
             self.setup_level = LEVEL_COUNT
         self.setup_colour = str(self.stats["colour"])
@@ -671,6 +693,8 @@ class ChessApp:
         """Switch between the window and the whole screen, and remember the choice in stats.json."""
 
         self._open_display(not self.fullscreen)
+        # Store what really happened, not what was asked for: the display may
+        # have refused.
         self.stats["fullscreen"] = self.fullscreen
         if self.persist:
             save_stats(self.stats)
@@ -715,6 +739,8 @@ class ChessApp:
             return self._menu_buttons()
         if self.screen == "setup":
             return self._setup_buttons()
+        # While the promotion picker is open it takes every click, so the
+        # buttons behind it are not offered.
         if self.screen == "playing" and not self.promotion_moves:
             return self._play_buttons()
         if self.screen == "over":
@@ -732,13 +758,20 @@ class ChessApp:
         return []
 
     def _menu_buttons(self) -> list[ui.Button]:
-        """Play, Resume, Learn, Puzzles, Review, Sound beside Fullscreen, and Quit, stacked down the panel."""
+        """Return the menu's column of buttons, top to bottom.
+
+        Sound and Fullscreen share one row. Resume is greyed out while there is no
+        saved game. The last argument of each button is its key, the word
+        ``_on_button`` receives when the button is clicked.
+        """
 
         def rect(row: int) -> pygame.Rect:
             """Return the rectangle of menu button ``row``."""
 
             return pygame.Rect(PANEL_X, MENU_BUTTON_TOP + row * MENU_BUTTON_STEP, PANEL_WIDTH, MENU_BUTTON_HEIGHT)
 
+        # Two half-width buttons in row 5: both start as the full row, then one
+        # keeps its left edge and the other its right edge.
         half = (PANEL_WIDTH - 10) // 2
         sound_rect, fullscreen_rect = rect(5), rect(5)
         sound_rect.width = fullscreen_rect.width = half
@@ -755,8 +788,13 @@ class ChessApp:
         ]
 
     def _learn_buttons(self) -> list[ui.Button]:
-        """Tier tabs, the tier's lessons, and Back."""
+        """Return the tier tabs, one button per lesson of the chosen tier, and Back.
 
+        A lesson's button key is ``lesson_`` plus the lesson's own key, so the
+        handler can find the lesson again from the key alone.
+        """
+
+        # Three tabs with two 10-pixel gaps between them.
         third = (PANEL_WIDTH - 2 * 10) // 3
         buttons = [ui.Button(pygame.Rect(PANEL_X + index * (third + 10), LEARN_TAB_Y, third, 44), tier,
                              f"tier_{tier}") for index, tier in enumerate(TIERS)]
@@ -767,7 +805,11 @@ class ChessApp:
         return buttons
 
     def _lesson_buttons(self) -> list[ui.Button]:
-        """Previous and Next page, then Lessons and Menu."""
+        """Return the page buttons, then Lessons and Menu.
+
+        On the last page the forward button reads "Done": it ticks the lesson off
+        and returns to the list instead of turning the page.
+        """
 
         lesson = self.lesson
         assert lesson is not None
@@ -784,7 +826,11 @@ class ChessApp:
         ]
 
     def _puzzle_buttons(self) -> list[ui.Button]:
-        """Hint and Retry, Previous and Next puzzle, then Menu."""
+        """Return Hint and Retry, then Previous and Next puzzle, then Menu.
+
+        Hint goes grey once the puzzle is solved. Previous and Next go grey at the
+        two ends of the list, which does not wrap around.
+        """
 
         run = self.puzzle_run
         assert run is not None
@@ -801,7 +847,12 @@ class ChessApp:
         ]
 
     def _setup_buttons(self) -> list[ui.Button]:
-        """Colour choice, level notches and steppers, Start and Back."""
+        """Return the colour choice, the level notches and arrows, Start and Back.
+
+        The notches carry no text: ``_draw_setup`` paints them, and these buttons
+        only make them clickable. The highest level offered depends on whether the
+        Final Boss is unlocked.
+        """
 
         third = (PANEL_WIDTH - 2 * 10) // 3
         buttons = [
@@ -810,6 +861,7 @@ class ChessApp:
                       accent=GOLD)
             for index, choice in enumerate(COLOUR_CHOICES)
         ]
+        # One invisible button per level notch.
         for number in self._available_levels():
             buttons.append(ui.Button(_notch_rect(number, self._level_count_shown()), "", f"level_{number}"))
         buttons += [
@@ -824,7 +876,11 @@ class ChessApp:
         return buttons
 
     def _play_buttons(self) -> list[ui.Button]:
-        """Offer Draw (or Accept), Takeback and Resign, then Flip, Sound and Menu."""
+        """Return the six buttons under the move list, in two rows of three.
+
+        Two of them change with the game: Offer Draw turns into Accept while the
+        bot's own offer stands, and Resign asks "Confirm?" after the first click.
+        """
 
         game = self.game
         assert game is not None
@@ -832,6 +888,8 @@ class ChessApp:
         human = game.human_colour
         offer, takeback, resign = ui.button_row(PANEL_X, PLAY_BUTTON_ROWS[0], PLAY_TOP_WIDTHS, PLAY_BUTTON_HEIGHT)
         flip, sound, menu = ui.button_row(PANEL_X, PLAY_BUTTON_ROWS[1], PLAY_BOTTOM_WIDTHS, PLAY_BUTTON_HEIGHT)
+        # ``draw_offer`` holds the colour that offered. If that is not the
+        # human, there is something to accept.
         if game.draw_offer is not None and game.draw_offer != human:
             draw_button = ui.Button(offer, "Accept", "accept_draw")
         else:
@@ -856,11 +914,14 @@ class ChessApp:
         """
 
         assert self.game is not None
+        # (width, label, key) per button. The widths differ because the labels
+        # do; each leaves room for the widest system font.
         choices = [(118, "Rematch", "rematch"), (138, "New Game", "new_game"), (122, "Review", "review"),
                    (122, "Menu", "menu")]
         records = self.review_screen.records
         if not records or records[0].game is not self.game:
             del choices[2]
+        # Centre the row on the plaque, however many buttons are left.
         widths = tuple(width for width, _label, _key in choices)
         plaque = _over_plaque_rect(self.view)
         left = plaque.centerx - (sum(widths) + 10 * (len(widths) - 1)) // 2
@@ -905,6 +966,8 @@ class ChessApp:
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 break
+        # The window is closing: stop every background thread, keep what a
+        # half-finished analysis found, and let Stockfish's process exit.
         self._cancel_bot()
         if self.review_screen.close():
             self._keep_analysis()
@@ -916,6 +979,9 @@ class ChessApp:
 
         if event.type == pygame.QUIT:
             self.running = False
+        # Button 1 is the left button. Positions arrive in window pixels and
+        # are turned into page pixels here, so no other code has to think about
+        # the window's size.
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self._handle_press(self._window_to_logical(event.pos))
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
@@ -942,7 +1008,11 @@ class ChessApp:
 
     # ------------------------------------------------------------- input
     def _handle_press(self, pos: tuple[int, int]) -> None:
-        """Handle a left-button press: a button, a promotion choice, or a board square."""
+        """Handle a left-button press at page position ``pos``.
+
+        Buttons come first, then the reviewed game's move list, then the promotion
+        picker, and last the board itself.
+        """
 
         for button in self.buttons():
             if button.contains(pos):
@@ -966,12 +1036,23 @@ class ChessApp:
         if not self.dragging:
             return
         self.dragging = False
+        # Letting go on the starting square is an ordinary click: the piece
+        # stays picked up, waiting for a second click on its target.
         square = self.view.square_at(pos)
         if square is not None and square != self.selected and square in self.targets:
             self._choose_target(square)
 
     def _handle_key(self, event: pygame.event.Event) -> None:
-        """Shortcuts: F11 fullscreen, Ctrl+M sound, Esc back, Ctrl+Z takeback, F flip, arrows, promotion letters."""
+        """Handle a key press: turn each shortcut into the button it stands for.
+
+        Everywhere: F11 or Alt+Enter fullscreen, Ctrl+M sound, Esc back. During a
+        game: Ctrl+Z takeback, F flip, and Q, R, B or N while the promotion picker
+        is open. On the setup screen the arrows change the level and Enter starts;
+        in a lesson the arrows turn pages; ``REVIEW_KEYS`` lists the review's keys.
+
+        Going through ``_on_button`` means a key can never do something its button
+        would not.
+        """
 
         ctrl = bool(event.mod & pygame.KMOD_CTRL)
         # Alt+Enter comes before plain Enter, which starts a game on the setup screen.
@@ -997,7 +1078,13 @@ class ChessApp:
             self._on_button(REVIEW_KEYS[event.key])
 
     def _escape(self) -> None:
-        """Esc closes the promotion picker, drops a selection, or goes back a screen."""
+        """Go back one step at a time.
+
+        The first Esc closes an open promotion picker, or puts down a picked-up
+        piece. Only when there is nothing left to cancel does it leave the screen:
+        a lesson returns to the lesson list, a review to the game list, and every
+        other screen to the menu.
+        """
 
         if self.promotion_moves:
             self.promotion_moves = []
@@ -1011,7 +1098,13 @@ class ChessApp:
             self._on_button("menu")
 
     def _on_button(self, key: str) -> None:
-        """Do what the button (or shortcut) named ``key`` asks."""
+        """Do what the button (or shortcut) named ``key`` asks.
+
+        This is the one place every click ends up. It handles the menu and setup
+        keys itself and passes the rest to one helper per area: learning, puzzles,
+        reviews, and the game in progress. Some keys carry a value after an
+        underscore, such as ``level_7`` or ``colour_black``.
+        """
 
         if key == "toggle_sound":
             self._toggle_sound()
@@ -1019,6 +1112,8 @@ class ChessApp:
             self._toggle_fullscreen()
         elif key == "quit":
             self.running = False
+        # Leaving a game always stops the bot first, so a late answer can never
+        # play a move on another screen.
         elif key in ("play", "new_game"):
             self._cancel_bot()
             self.screen = "setup"
@@ -1033,6 +1128,8 @@ class ChessApp:
             self.screen = "menu"
         elif key.startswith("colour_"):
             self.setup_colour = key.removeprefix("colour_")
+        # The digit check tells a notch (``level_7``) from the arrow buttons
+        # (``level_prev`` and ``level_next``).
         elif key.startswith("level_") and key[6:].isdigit():
             self.setup_level = int(key[6:])
         elif key == "level_prev":
@@ -1056,7 +1153,11 @@ class ChessApp:
             self._keep_analysis()
 
     def _on_learn_button(self, key: str) -> None:
-        """Open the lesson list, switch tiers, open a lesson, and turn its pages."""
+        """Handle the Learn screens: the list, its tier tabs, a lesson and its pages.
+
+        Finishing a lesson's last page marks it as read. The read lessons are kept
+        as a sorted list in the stats, because JSON has no set type.
+        """
 
         if key in ("learn", "lessons"):
             self.screen = "learn"
@@ -1072,6 +1173,8 @@ class ChessApp:
             if self.page_index < len(self.lesson.pages) - 1:
                 self._show_page(self.page_index + 1)
             else:
+                # Done on the last page: tick the lesson off (a set, so reading
+                # it twice still counts once) and return to the list.
                 read = set(self.stats["lessons_read"]) | {self.lesson.key}
                 self.stats["lessons_read"] = sorted(read)
                 if self.persist:
@@ -1079,14 +1182,21 @@ class ChessApp:
                 self.screen = "learn"
 
     def _show_page(self, index: int) -> None:
-        """Show page ``index`` of the open lesson (its diagram is read once, here)."""
+        """Show page ``index`` of the open lesson.
+
+        The diagram is read from its FEN once, here, rather than on every frame.
+        """
 
         assert self.lesson is not None
         self.page_index = index
         self.lesson_position = Position.from_fen(self.lesson.pages[index].fen)
 
     def _on_puzzle_button(self, key: str) -> None:
-        """Open the puzzles, ask for a hint, retry, or move between puzzles."""
+        """Handle the puzzle screen: open it, hint, retry, and the arrows.
+
+        Opening it jumps to the first puzzle that is not solved yet, or to the
+        first of all when every one is solved.
+        """
 
         if key == "puzzles":
             solved = set(self.stats["puzzles_solved"])
@@ -1138,6 +1248,8 @@ class ChessApp:
             records = load_history(persist=self.persist)
             if records is None:
                 return False
+            # ``remember`` puts a game in front, so adding the waiting ones
+            # oldest first leaves the newest on top.
             waiting = self.review_screen.records
             for record in reversed(waiting):
                 records = remember(records, record)
@@ -1169,6 +1281,8 @@ class ChessApp:
         self.game = ChessGame(human_colour=self.puzzle_run.solver, level=1, start_fen=puzzle.fen)
         self.view.flipped = self.puzzle_run.solver == BLACK
         self.screen = "puzzle"
+        # Nothing may leak in from the previous puzzle: no picked-up piece,
+        # open picker, gliding move, waiting reply or hint.
         self._clear_selection()
         self.promotion_moves = []
         self.anim = None
@@ -1349,6 +1463,8 @@ class ChessApp:
         """Switch into a playable game (new or resumed)."""
 
         self._cancel_bot()
+        # Everything below belongs to one game, so it is set afresh for the new
+        # one. A save that was already over opens on its result.
         self.game = game
         self.screen = "playing" if game.outcome is None else "over"
         self.view.flipped = game.human_colour == BLACK
@@ -1368,10 +1484,15 @@ class ChessApp:
 
         game = self.game
         assert game is not None
+        # Look at the moving piece before the move is played, for the
+        # animation.
         origin, target = move_from(move), move_to(move)
         piece = game.position.piece_at(origin)
         self._cancel_bot()  # a move also withdraws a draw offer still being considered
         game.play(move, bot_score)
+        # The rules have already moved the piece; only its picture still
+        # travels. A promoted pawn glides as the new piece: ``move_promotion``
+        # gives the kind, and the sign gives the colour (positive for white).
         self.anim = {
             "piece": piece if not move_promotion(move) else move_promotion(move) * (1 if piece > 0 else -1),
             "from": self.view.square_rect(origin).topleft,
@@ -1455,6 +1576,7 @@ class ChessApp:
         """Advance the music, the move animation, the resign timer and the bot."""
 
         self.music.update()
+        # Count down the seconds in which a second click on Resign confirms it.
         if self.resign_armed_ms > 0:
             self.resign_armed_ms = max(0, self.resign_armed_ms - elapsed_ms)
         if self.anim is not None:
@@ -1545,7 +1667,12 @@ class ChessApp:
 
     # -------------------------------------------------------------- draw
     def _draw(self) -> None:
-        """Draw the current screen onto the logical canvas."""
+        """Draw the current screen, from back to front.
+
+        The backdrop comes first, then the board, the panel, anything laid over the
+        board, and the buttons last so that nothing covers them. The two review
+        screens draw their own buttons and return early.
+        """
 
         self._draw_backdrop()
         mouse = self._logical_mouse_pos()
@@ -1578,6 +1705,8 @@ class ChessApp:
                 self._draw_promotion()
             if self.screen == "over":
                 self._draw_over()
+        # The same list that receives the clicks is drawn, so what you see is
+        # always what you can press.
         for button in self.buttons():
             if (button.key.startswith("level_") and button.key[6:].isdigit()) or button.key.startswith("tier_"):
                 continue  # notches and tier tabs are drawn by their screens
@@ -1614,7 +1743,12 @@ class ChessApp:
         button.draw(self.window, self.fonts, mouse)
 
     def _draw_board(self, decorative: bool = False) -> None:
-        """Draw the board, the pieces, and the move being animated or dragged."""
+        """Draw the board with its pieces, highlights, and any piece in motion.
+
+        ``decorative`` draws the starting position behind the menus instead of the
+        game. A piece that is gliding or being dragged is hidden on its square and
+        drawn separately, on top, where it really is at this moment.
+        """
 
         if decorative or self.game is None:
             self.menu_view.draw(self.window, self.menu_position, self.fonts["tiny"])
@@ -1622,9 +1756,13 @@ class ChessApp:
         game = self.game
         position = game.position
         last = game.last_move
+        # A king in check glows: find the king of the side to move. Pieces are
+        # numbers whose sign is their colour, so KING times the side is that
+        # side's king.
         check_square = None
         if position.in_check():
             check_square = next(index for index in SQUARES if position.piece_at(index) == KING * position.side)
+        # Squares whose piece is drawn separately below.
         hidden = set()
         if self.anim is not None:
             hidden.add(self.anim["to"])
@@ -1644,6 +1782,8 @@ class ChessApp:
         )
         size = self.view.square_size
         if self.anim is not None:
+            # ``t`` runs from 0 (just left) to 1 (arrived); the position is
+            # that far along the straight line from start to end.
             start = self.anim["from"]
             end = self.view.square_rect(self.anim["to"]).topleft
             t = min(1.0, self.anim["elapsed"] / MOVE_ANIM_MS)
@@ -1652,11 +1792,16 @@ class ChessApp:
             y = start[1] + (end[1] - start[1]) * t
             self.window.piece(self.anim["piece"], (x, y), size)
         if self.dragging and self.selected is not None:
+            # Hold the dragged piece by its middle, not by its corner.
             piece = position.piece_at(self.selected)
             self.window.piece(piece, (self.drag_pos[0] - size // 2, self.drag_pos[1] - size // 2), size)
 
     def _draw_menu(self) -> None:
-        """Title, tagline and the player's record."""
+        """Draw the title, the tagline, and the card with the player's record.
+
+        The record adds up every level. The line under it tells the player how to
+        wake the Final Boss, or that it is already awake.
+        """
 
         centre = PANEL_X + PANEL_WIDTH // 2
         ui.draw_text(self.window, self.fonts["huge"], "Chess", (centre, MENU_TITLE_Y), GOLD, center=True)
@@ -1676,7 +1821,12 @@ class ChessApp:
                         BOSS_PURPLE if self.stats["final_boss_unlocked"] else SOFT)
 
     def _draw_setup(self) -> None:
-        """Colour choice, the level slider, and the chosen level's card."""
+        """Draw the setup screen's labels, the level notches, and the level's card.
+
+        The card says how strong the level is, describes it, warns when Stockfish is
+        missing, and shows the player's record against it. The buttons are drawn
+        afterwards by ``_draw``.
+        """
 
         window, fonts = self.window, self.fonts
         ui.draw_text(window, fonts["title"], "New Game", (PANEL_X + PANEL_WIDTH // 2, SETUP_HEADER_Y), GOLD,
@@ -1686,6 +1836,9 @@ class ChessApp:
         shown = self._level_count_shown()
         mouse = self._logical_mouse_pos()
         for number in self._available_levels():
+            # Notches up to the chosen level are filled, like a volume bar. The
+            # boss's notch is purple, and the chosen or hovered one gets a
+            # white edge.
             rect = _notch_rect(number, shown)
             boss = number == FINAL_BOSS_LEVEL
             fill = (BOSS_PURPLE if boss else GOLD) if number <= self.setup_level else PANEL_CARD
@@ -1711,7 +1864,12 @@ class ChessApp:
                      (card.x + 18, card.bottom - 40), SOFT)
 
     def _draw_play_panel(self) -> None:
-        """The opponent card, captured pieces, opening name, move list, status and hints."""
+        """Draw the panel beside a game, from top to bottom.
+
+        The opponent's card, the captured pieces, the opening's name, the move list,
+        the status line, and at the very bottom either the shortcuts or a warning
+        that Stockfish is not playing this level.
+        """
 
         game = self.game
         assert game is not None
@@ -1740,7 +1898,10 @@ class ChessApp:
             ui.draw_wrapped(window, fonts["tiny"], PLAY_HINT, PLAY_HINT_RECT, DISABLED)
 
     def _draw_learn(self) -> None:
-        """The Learn screen: a title, the chosen tier's tab lit, read lessons ticked, overall progress."""
+        """Draw the Learn screen's title and how many lessons have been read.
+
+        The tabs and the ticks come from ``_draw_learn_marks``, after the buttons.
+        """
 
         window, fonts = self.window, self.fonts
         ui.draw_text(window, fonts["title"], "Learn", (PANEL_X + PANEL_WIDTH // 2, SETUP_HEADER_Y), GOLD, center=True)
@@ -1769,7 +1930,11 @@ class ChessApp:
                 self.window.circle(SUCCESS, (button.rect.right - 18, button.rect.centery), 7)
 
     def _draw_lesson(self) -> None:
-        """The open lesson: its diagram on the board, its text and page number in the panel."""
+        """Draw the open lesson: its diagram on the board, its text in the panel.
+
+        Lessons name squares in chess notation ("e4"); ``parse_square`` turns them
+        into the board's own square numbers for the rings and arrows.
+        """
 
         lesson = self.lesson
         assert lesson is not None
@@ -1786,7 +1951,11 @@ class ChessApp:
                      (PANEL_X, PLAY_BUTTON_ROWS[0] - 36), SOFT)
 
     def _draw_puzzle_panel(self) -> None:
-        """The puzzle's number, title, difficulty, what to do, and how many are solved."""
+        """Draw the puzzle's number, title and difficulty, and what to do next.
+
+        Difficulty is shown as up to three filled dots. Once the puzzle is solved
+        the message turns green and a green dot appears beside it.
+        """
 
         run = self.puzzle_run
         assert run is not None
@@ -1835,7 +2004,12 @@ class ChessApp:
         return None
 
     def _draw_trays(self) -> None:
-        """Show the pieces each side has captured and the material balance."""
+        """Show the pieces each side has captured, and who is ahead in material.
+
+        The top row belongs to the player at the top of the board, the bot. Material
+        uses the usual values (pawn 1, knight and bishop 3, rook 5, queen 9), and
+        only the side that is ahead gets a "+n".
+        """
 
         game = self.game
         assert game is not None
@@ -1844,10 +2018,14 @@ class ChessApp:
         if game.captures:
             self.window.rect(TRAY_BG, PLAY_TRAY_RECT, border_radius=8)
         for row, colour in enumerate((top_colour, -top_colour)):
+            # ``captures`` holds signed pieces, so a piece whose sign differs
+            # from ``colour`` was taken by ``colour``. The most valuable come
+            # first.
             taken = sorted((piece for piece in game.captures if piece * colour < 0), key=lambda p: -values[abs(p)])
             x = PANEL_X + 6
             for piece in taken:
                 self.window.piece(piece, (x, PLAY_TRAY_Y[row]), PLAY_TRAY_ICON)
+                # Overlap the icons by a third, or a long row would not fit.
                 x += PLAY_TRAY_ICON * 2 // 3
             gained = sum(values[abs(piece)] for piece in taken)
             lost = sum(values[abs(piece)] for piece in game.captures if piece * colour > 0)
@@ -1880,7 +2058,11 @@ class ChessApp:
             y += PLAY_MOVE_ROW
 
     def _status_text(self) -> str:
-        """Return the line under the move list: whose turn it is, or how the game ended."""
+        """Return the line under the move list.
+
+        A message (such as "Level 6 declines the draw.") wins over everything else;
+        otherwise it is the result, or whose turn it is.
+        """
 
         game = self.game
         assert game is not None
@@ -1895,10 +2077,16 @@ class ChessApp:
         return "Check! Your move." if game.position.in_check() else "Your move."
 
     def _draw_promotion(self) -> None:
-        """Draw the four promotion choices over a dimmed board."""
+        """Draw the four pieces a pawn can become, over a dimmed board.
+
+        The tiles are where ``_click_promotion`` looks for the click, because both
+        take them from ``_promotion_rects``.
+        """
 
         game = self.game
         assert game is not None
+        # The fourth number of a colour is its opacity, 0 to 255: 140 lets the
+        # board show through at a bit under half its brightness.
         with self.window.layer(self.view.rect) as dim:
             dim.fill((0, 0, 0, 140))
         colour = game.position.side
@@ -1910,7 +2098,12 @@ class ChessApp:
                      (self.view.rect.centerx, self.view.rect.centery - PROMOTION_TILE), WHITE_TEXT, center=True)
 
     def _draw_over(self) -> None:
-        """Draw the result plaque over the board."""
+        """Draw the result plaque over the dimmed board.
+
+        It names the result and how it came about, then the player's record at this
+        level. Its last line announces the Final Boss, or tells someone who won
+        Level 10 with takebacks why the boss is still asleep.
+        """
 
         game = self.game
         assert game is not None
@@ -1954,6 +2147,8 @@ def tab_font(fonts: dict[str, ScaledFont], text: str, width: int) -> ScaledFont:
 def _notch_rect(number: int, shown: int) -> pygame.Rect:
     """Return the rectangle of level notch ``number`` when ``shown`` notches are drawn, centred in the panel."""
 
+    # The whole row's width: the notches plus the gaps between them, which are
+    # one fewer.
     width = shown * SETUP_NOTCH_SIZE + (shown - 1) * SETUP_NOTCH_GAP
     x = PANEL_X + (PANEL_WIDTH - width) // 2 + (number - 1) * (SETUP_NOTCH_SIZE + SETUP_NOTCH_GAP)
     return pygame.Rect(x, SETUP_NOTCH_Y, SETUP_NOTCH_SIZE, SETUP_NOTCH_SIZE)
@@ -2035,6 +2230,7 @@ def main() -> None:
         if os.environ.get("CHESS_AUTOTEST"):
             # Headless self-test: a seeded bot-against-bot game that never
             # touches the player's saves or stats.
+            # ``human_colour=None`` lets the bot play both sides.
             app = ChessApp(persist=False, threaded_bot=False, seed=AUTOTEST_SEED)
             app.start_game(ChessGame(human_colour=None, level=AUTOTEST_LEVEL))
             app.run(max_frames=AUTOTEST_FRAMES)

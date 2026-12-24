@@ -24,6 +24,7 @@ FPS = 60
 WINDOW_FIT_PADDING = 8
 
 # The board fills the left of the canvas; the side panel sits on the right.
+# All positions are in layout pixels; canvas.py scales them to the real window.
 BOARD_ORIGIN = (64, 66)
 SQUARE_SIZE = 96
 PANEL_X = 876
@@ -61,8 +62,8 @@ DRAW_OFFER_MOVE = 40
 # After asking, each side plays this many moves before it may ask again.
 DRAW_REST_MOVES = 5
 BOT_DRAW_REST_MOVES = 10
-# Positions our engine examines to answer an offer or review a move: enough to
-# judge a position well, in about half a second.
+# Positions our engine examines, at most, to answer a draw offer: enough to
+# judge a position well without a long wait. (Reviews use REVIEW_NODES.)
 JUDGE_NODES = 40_000
 # CHESS_AUTOTEST=1 plays a hidden, seeded bot-against-bot game for this many
 # frames, then exits. The fixed seed makes every autotest run identical.
@@ -116,7 +117,7 @@ def _user_save_dir() -> Path:
 
 
 SAVE_DIR = _user_save_dir()
-STATS_PATH = SAVE_DIR / "stats.json"          # results per level, unlocks, sound choice
+STATS_PATH = SAVE_DIR / "stats.json"          # results, unlocks, last choices, sound, fullscreen
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable in-progress game
 HISTORY_PATH = SAVE_DIR / "history.json"      # the last finished games, for review
 HISTORY_GAMES = 5
@@ -257,7 +258,7 @@ ISOLATED_PAWN = (-12, -16)       # a pawn with no friendly pawn on either neighb
 # file), by how far it has advanced (rank 2 to rank 7 from its own side).
 PASSED_PAWN_MG = (0, 5, 10, 15, 25, 40, 60, 0)
 PASSED_PAWN_EG = (0, 10, 20, 35, 55, 85, 125, 0)
-BISHOP_PAIR = (30, 45)
+BISHOP_PAIR = (30, 45)           # both bishops: together they reach every square
 ROOK_OPEN_FILE = (25, 10)        # no pawns at all on the rook's file
 ROOK_SEMI_OPEN_FILE = (12, 6)    # only enemy pawns on it
 # A middlegame bonus per own pawn sheltering the king (on the king's file or
@@ -275,7 +276,7 @@ STRUCTURE_CACHE_MAX = 200_000
 DELTA_MARGIN_CP = 200
 
 # ---------------------------------------------------------------------------
-# Stockfish (the Final Boss)
+# Stockfish (levels 6-11, reviews, and calibrate.py)
 # ---------------------------------------------------------------------------
 # Seconds to wait for the engine to answer a command before giving up on it.
 # Thinking time is added on top when it is asked for a move.
@@ -326,8 +327,8 @@ LEGAL_DOT = (24, 24, 28, 80)
 LEGAL_CAPTURE_RING = (24, 24, 28, 85)
 # A legal-move dot's radius as a fraction of the square.
 LEGAL_DOT_FRACTION = 0.16
-# Lesson diagrams: arrows showing a move or a line of attack, and gold rings
-# marking the squares the text talks about.
+# Arrows show a move or a line of attack in a lesson, and the better move in a
+# review. Gold rings mark the squares a lesson talks about, and a puzzle's hint.
 ARROW_COLOUR = (60, 150, 90, 175)
 MARK_RING = (232, 190, 92, 220)
 
@@ -514,8 +515,12 @@ def music_notes() -> list[Note]:
     for bar, (chord, melody) in enumerate(MUSIC_SCORE):
         start = bar * MUSIC_BEATS_PER_BAR * beat
         root, triad = MUSIC_CHORDS[chord]
+        # The melody: each note rings a little past its written length, so
+        # neighbouring notes overlap and the tune flows.
         for at, length, pitch in melody:
             notes.append(pluck(pitch, start + at * beat, length * beat * MUSIC_MELODY_RING, MUSIC_MELODY_VOLUME))
+        # The waltz underneath: the bass on beat 1, the chord on beats 2 and 3.
+        # Beats count from 0 here, so those are 1 and 2.
         notes.append(pluck(root, start, MUSIC_BASS_RING * beat, MUSIC_BASS_VOLUME, "triangle"))
         for beat_index in (1, 2):
             for pitch in triad:

@@ -8,6 +8,7 @@ from __future__ import annotations
 from game import ChessGame
 from settings import FINAL_BOSS_BLURB, FINAL_BOSS_LEVEL, FINAL_BOSS_NAME, LEVEL_BLURBS
 
+# How each ``Outcome.reason`` reads after "You win - " or in the game list.
 OUTCOME_TEXT = {
     "checkmate": "by checkmate",
     "stalemate": "by stalemate",
@@ -28,6 +29,7 @@ def level_title(number: int) -> str:
 def level_blurb(number: int) -> str:
     """Return the one-line description of a level."""
 
+    # Levels count from 1 and lists from 0, hence the ``- 1``.
     return FINAL_BOSS_BLURB if number == FINAL_BOSS_LEVEL else LEVEL_BLURBS[number - 1]
 
 

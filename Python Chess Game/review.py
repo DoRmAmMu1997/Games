@@ -58,7 +58,12 @@ class Look:
 
 
 def win_chance(score: int) -> float:
-    """Return white's chance of winning (0 to 1) for a score in centipawns from white's point of view."""
+    """Return white's chance of winning (0 to 1) for a score in centipawns from white's point of view.
+
+    Beginner note: the curve is S-shaped. Around a level score every pawn moves
+    the chances a lot; far from it, one more pawn hardly matters. 0 gives 50%, a
+    pawn ahead about 59%, a rook ahead about 86%.
+    """
 
     # Past a few thousand centipawns the answer is 0 or 1 anyway, and capping
     # the score keeps math.exp away from numbers it cannot hold.
@@ -69,6 +74,8 @@ def win_chance(score: int) -> float:
 def verdict(before: int, after: int, mover: int) -> str | None:
     """Judge a move by the scores (white's view) before and after it: one of ``VERDICTS``, or None if it was fine."""
 
+    # Chances are white's, so multiply by the mover (+1 white, -1 black): a
+    # positive result always means the mover made things worse.
     given_away = (win_chance(before) - win_chance(after)) * mover
     if given_away >= REVIEW_BLUNDER:
         return "blunder"
@@ -133,6 +140,7 @@ class GameRecord:
         if game.outcome is None:
             reason, winner = data.get("reason"), data.get("winner")
             if reason == "resignation" and winner in ("w", "b"):
+                # The one who resigned is the one who did not win.
                 game.resign(BLACK if winner == "w" else WHITE)
             elif reason == "agreement":
                 game.draw_offer = game.human_colour
@@ -152,6 +160,7 @@ def _read_looks(data: Any, most: int) -> list[Look]:
     for entry in data:
         if not isinstance(entry, list) or len(entry) != 2:
             return []
+        # Outside data again: check the types and the range before trusting it.
         score, best = entry
         if type(score) is not int or abs(score) > MATE:  # type(): True counts as an int otherwise
             return []
@@ -218,6 +227,8 @@ class AnalysisWorker:
         try:
             position = Position.from_fen(self._start)
             for ply in range(len(self._moves) + 1):
+                # Position number ``ply`` is reached by playing move number
+                # ``ply``; number 0 is the start, before any move.
                 if ply:
                     position.push(self._moves[ply - 1])
                 if ply < self._first:
@@ -234,11 +245,18 @@ class AnalysisWorker:
             self._finished.set()
 
     def _look(self, position: Position) -> Look:
-        """Judge one position, from white's point of view."""
+        """Judge one position, from white's point of view.
+
+        A finished position needs no engine: a mate is as good as a score can be for
+        the winner, and a draw is 0. Engines score for the side to move, so their
+        answer is multiplied by that side to turn it into white's view.
+        """
 
         outcome = position.outcome()
         if outcome is not None:
             return Look(MATE * (outcome.winner or 0), None)
+        # Stockfish first. If it is missing, fails, or gives no score, our own
+        # engine judges this position.
         thought = None
         if self._stockfish is not None and not self._stockfish.broken:
             try:
@@ -299,6 +317,7 @@ class Review:
         """Show the position after ``ply`` moves (numbers past either end stop there)."""
 
         self.ply = max(0, min(len(self.moves), ply))
+        # Walk there move by move. Only one of these loops ever runs.
         while self.position.move_count < self.ply:
             self.position.push(self.moves[self.position.move_count])
         while self.position.move_count > self.ply:
@@ -337,6 +356,8 @@ class Review:
         before = self.look(ply - 1)
         if before is None or before.best is None or self.verdict(ply) is None:
             return None
+        # Replay up to just before the slip; the better move belongs to that
+        # position.
         position = Position.from_fen(self.record.game.start_fen)
         for move in self.moves[:ply - 1]:
             position.push(move)

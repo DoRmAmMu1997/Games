@@ -283,7 +283,11 @@ def pick_bot_move(position: Position, level: Level, rng: random.Random,
 
 def bot_thought(position: Position, level: Level, rng: random.Random,
                 stop_event: threading.Event | None = None) -> engine.Thought:
-    """Return the bot's move: a weighted book move early in the game, otherwise ``engine.think``."""
+    """Return the bot's move: a weighted book move early in the game, otherwise ``engine.think``.
+
+    A book move comes without a score, because nothing was calculated. The level
+    decides how many plies of the book the bot knows (``book_plies``).
+    """
 
     moves = book_moves(position) if position.move_count < level.book_plies else {}
     if moves:

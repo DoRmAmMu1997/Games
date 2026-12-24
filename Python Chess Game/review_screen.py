@@ -141,6 +141,8 @@ class ReviewScreen:
         top, middle, bottom = BUTTON_ROWS
         start, back, forward, end = ui.button_row(PANEL_X, top, (87, 88, 88, 87), BUTTON_HEIGHT)
         flip, games = ui.button_row(PANEL_X, bottom, (185, 185), BUTTON_HEIGHT)
+        # The forward buttons need a move ahead, the backward ones a move
+        # behind.
         more, some = review.ply < len(review.moves), review.ply > 0
         return [
             ui.Button(start, "|<", "review_start", enabled=some),
@@ -165,6 +167,8 @@ class ReviewScreen:
             slip = self._next_slip()
             review.go(review.ply if slip is None else slip)
             return
+        # Each stepping button is just a different ply to go to; ``go`` stops
+        # at both ends by itself.
         review.go({"review_start": 0, "review_back": review.ply - 1, "review_next": review.ply + 1,
                    "review_end": len(review.moves)}[key])
 
@@ -194,6 +198,9 @@ class ReviewScreen:
         assert review is not None
         # When black moved first, white's half of the first row stays empty.
         shift = 1 if review.record.game.start_fen.split()[1] == "b" else 0
+        # How many rows fit, how many there are, and which one holds the
+        # current move. The list scrolls to keep that row near the middle, but
+        # never past either end.
         visible = (MOVES.height - 24) // MOVE_ROW
         rows = (len(review.moves) + shift + 1) // 2
         current = (max(review.ply, 1) - 1 + shift) // 2
@@ -218,6 +225,8 @@ class ReviewScreen:
             if not button.key.startswith("record_"):
                 button.draw(canvas, fonts, mouse)
                 continue
+            # A game's button has no label. Its row is drawn here: three lines
+            # on a card.
             record, rect = self.records[int(button.key.removeprefix("record_"))], button.rect
             canvas.rect(PANEL_CARD, rect, border_radius=12)
             canvas.rect(GOLD if button.contains(mouse) else PANEL_EDGE, rect, 2, border_radius=12)
@@ -231,11 +240,16 @@ class ReviewScreen:
             ui.draw_text(canvas, small, ui.ellipsize(small, opening, width), (rect.x + 16, rect.y + 76), SOFT)
 
     def draw_review(self, canvas: Canvas, fonts: dict[str, ScaledFont], mouse: tuple[int, int]) -> None:
-        """Draw the position reached, the game's card, its moves and the controls."""
+        """Draw the position reached, the analysis, the moves and the controls.
+
+        If the move shown was a slip, a green arrow points out the better move. It is
+        drawn on the position after the slip, because that is what is on the board.
+        """
 
         review = self.review
         assert review is not None
         position, last = review.position, review.last_move
+        # Ring the king that is in check, as during a game.
         check = None
         if position.in_check():
             check = next(index for index in SQUARES if position.piece_at(index) == KING * position.side)
@@ -281,13 +295,19 @@ class ReviewScreen:
         canvas.rect(PANEL_EDGE, BAR, 1, border_radius=4)
 
     def _draw_analysis(self, canvas: Canvas, fonts: dict[str, ScaledFont], review: Review) -> None:
-        """Draw the score of the position shown, how far the analysis is, and how many slips each side made."""
+        """Draw the score of the position shown, the progress, and each side's slips.
+
+        The progress only shows while the analysis is running. Counts of zero are
+        greyed out, so the real slips stand out.
+        """
 
         look, small = review.look(review.ply), fonts["small"]
         ui.draw_text(canvas, fonts["body"], score_text(look.score) if look else "Analysing...", (PANEL_X, SCORE_Y),
                      GOLD if look else SOFT)
         if self.worker is not None:
             progress = f"{100 * len(review.record.looks) // (len(review.moves) + 1)}% analysed"
+            # Right-aligned: measure the text, then start that far from the
+            # edge.
             left = PANEL_X + PANEL_WIDTH - small.size(progress)[0]
             ui.draw_text(canvas, small, progress, (left, SCORE_Y + 3), SOFT)
         human = review.record.game.human_colour
@@ -304,6 +324,8 @@ class ReviewScreen:
 
         canvas.rect(PANEL_CARD, MOVES, border_radius=12)
         fields = review.record.game.start_fen.split()
+        # Number the moves as the scoresheet would. ``shift`` leaves white's
+        # half of the first row empty when black moved first.
         first_number = int(fields[5]) if len(fields) == 6 else 1
         shift = 1 if fields[1] == "b" else 0
         for ply, rect in self.move_rects():

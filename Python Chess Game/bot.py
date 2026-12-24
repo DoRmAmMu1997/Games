@@ -225,6 +225,9 @@ class BotWorker:
                     return  # ``finally`` below still marks the worker as done
                 except UciError as error:
                     self.error = error  # reported to the window; our engine steps in below
+            # An opinion must be honest, so ``judge`` skips the level's noise
+            # and blunders. The level still limits how deep it looks: a weak
+            # bot misjudges a draw the way it misjudges a move.
             if self._judging:
                 self._keep(engine.judge(self._position, level.depth, min(level.nodes, JUDGE_NODES), self._stop))
                 return

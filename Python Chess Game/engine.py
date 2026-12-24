@@ -2,8 +2,9 @@
 
 ``search`` finds the best move it can within a node budget; ``think``
 wraps it with the weakening a ``settings.Level`` asks for (random noise on move
-scores, occasional blunders). The opening book lives in ``openings.py`` and the
-window calls ``bot_thought`` there first.
+scores, occasional blunders). The opening book lives in ``openings.py``, whose
+``bot_thought`` tries the book first and then calls ``think``. ``judge`` gives an
+honest opinion with no weakening, for draw offers and reviews.
 
 Beginner note on how the search works:
 
@@ -199,6 +200,9 @@ def _mailbox_tables(tables: Mapping[int, tuple[int, ...]]) -> list[list[int]]:
     for kind, table in tables.items():
         for index in SQUARES:
             file, rank = file_of(index), rank_of(index)
+            # The tables are printed with rank 8 first, so white reads row 7 -
+            # rank. Black sees the board from the other side and reads row
+            # ``rank``.
             white_value = PIECE_VALUES[kind] + table[(7 - rank) * 8 + file]
             black_value = PIECE_VALUES[kind] + table[rank * 8 + file]
             expanded[kind + 6][index] = white_value
@@ -559,7 +563,14 @@ class Searcher:
     # ------------------------------------------------------------ search
     def _negamax(self, depth: int, alpha: int, beta: int, ply: int, middlegame: int, endgame: int, phase: int,
                  null_ok: bool) -> int:
-        """Return the score of the current position for the side to move, searched ``depth`` plies."""
+        """Return the score of the current position for the side to move, searched ``depth`` plies.
+
+        ``alpha`` and ``beta`` are the window (see the module docstring). ``ply`` is
+        the distance from the root, so mates can be scored by how soon they come.
+        ``middlegame``, ``endgame`` and ``phase`` are the running ``score_parts`` of
+        this position. ``null_ok`` is False right after a null move, because two
+        passes in a row would only bring the same position back.
+        """
 
         self._tick()
         position = self.position

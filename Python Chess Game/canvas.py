@@ -131,6 +131,9 @@ class Canvas:
         across. The layer uses the same page coordinates as its parent.
         """
 
+        # The layer is only as big as ``rect``. Shifting its offset by the same
+        # amount makes page coordinates land in the right place on the small
+        # surface.
         area = self._rect(rect)
         overlay = pygame.Surface(area.size, pygame.SRCALPHA)
         yield Canvas(overlay, self.scale, (self.offset[0] - area.x, self.offset[1] - area.y))
@@ -146,6 +149,7 @@ class Canvas:
              center: bool = False) -> None:
         """Draw one line of text with its top-left corner, or its centre, at ``pos``."""
 
+        # The picture is already full size, so only its position is scaled.
         image = font.render(text, colour)
         where = self._point(pos)
         self.surface.blit(image, image.get_rect(center=where) if center else image.get_rect(topleft=where))
