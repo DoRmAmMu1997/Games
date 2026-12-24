@@ -227,7 +227,16 @@ RHODES_TINE_RING = 0.35  # The overtone rings for this share of the note's ring,
 
 
 def strike(pitch: float, start: float, ring: float, volume: float, voice: str = "sine", glide: float = 0.0) -> Note:
-    """Return a struck note: a near-instant attack, then a ring down to silence."""
+    """Return a struck note: a near-instant attack, then a ring down to silence.
+
+    Args:
+        pitch: MIDI note number (converted to Hz with `midi`).
+        start: Seconds from the start of the sound.
+        ring: Seconds the note takes to fade from full volume to silence.
+        volume: Peak loudness, 0 to 1.
+        voice: The tone colour, a voice name from audio.py.
+        glide: How fast the pitch slides, in Hz per second (0 keeps it steady).
+    """
 
     return Note(
         midi(pitch),
@@ -617,6 +626,7 @@ def music_notes() -> list[Note]:
             notes.append(knock(start + swung(at) * beat, MUSIC_RIDE_RATE, MUSIC_RIDE_VOLUME, MUSIC_RIDE_RING))
         for at in (1.0, 3.0):
             notes.append(knock(start + at * beat, MUSIC_HAT_RATE, MUSIC_HAT_VOLUME, MUSIC_HAT_RING))
+    # Fit every note inside the loop (see the docstring).
     fitted = []
     for note in notes:
         room = MUSIC_LOOP_SECONDS - note.start - note.release

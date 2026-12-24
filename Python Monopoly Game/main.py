@@ -123,6 +123,8 @@ def event_sounds(kinds: list[str]) -> list[str]:
     sounds: list[str] = []
     for kind in kinds:
         name = EVENT_SOUNDS.get(kind)
+        # Skip events without a sound of their own, and the repeats named
+        # above.
         if (
             name is None
             or (kind == "doubles" and ("three_doubles_jail" in kinds or "leave_jail" in kinds))
@@ -144,7 +146,11 @@ def _resource_path(name: str) -> str:
 # Persistence: lifetime stats and the single saved game
 # --------------------------------------------------------------------------
 def _log_error(error: Exception) -> None:
-    """Record a save/load failure to a log file instead of failing silently."""
+    """Write save/load failures to a small per-user error log.
+
+    Save errors should not crash the game window. If the log itself cannot be
+    written, the final ``except`` keeps that secondary failure invisible too.
+    """
     try:
         SAVE_DIR.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -155,7 +161,11 @@ def _log_error(error: Exception) -> None:
 
 
 def _atomic_write(path: Path, payload: dict) -> None:
-    """Write JSON via a temp file + os.replace, so a crash cannot corrupt it."""
+    """Write JSON through a temp file, then replace the real file.
+
+    This pattern avoids half-written save files. If Windows or the app closes
+    mid-write, the old file is still intact until ``os.replace`` succeeds.
+    """
     try:
         SAVE_DIR.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
@@ -730,7 +740,12 @@ class MonopolyApp:
                 return
 
     def _click_trade(self, pos: tuple[int, int]) -> None:
-        """Handle clicks inside the trade-building dialog."""
+        """Handle clicks inside the trade-building dialog.
+
+        Buttons come first. After that, a click on a title's row ticks or unticks
+        it for its side of the offer. The rows come from `ui.trade_layout`, the
+        same place the drawing takes them from.
+        """
         if self._click_button(pos):
             return
         trade = self.trade
@@ -880,7 +895,12 @@ class MonopolyApp:
         return True
 
     def _on_asset_button(self, key: str) -> bool:
-        """Handle the title/asset manager; True if `key` belonged here."""
+        """Handle the title/asset manager; True if `key` belonged here.
+
+        A title's key ends in its board position ("asset_title_39"). The four
+        actions all go through `_manage_asset`, which checks with the engine
+        first and shows its reason if the action is refused.
+        """
         game = self._require_game()
         if key == "assets":
             self._open_assets()
@@ -911,6 +931,8 @@ class MonopolyApp:
         answer an incoming offer made to a human.
         """
         game = self._require_game()
+        # The eight stepper keys read side_what_direction: "give" is what the
+        # human hands over, "get" what they receive.
         if key == "trade":
             self._open_trade()
         elif key == "trade_partner_prev":
@@ -933,6 +955,8 @@ class MonopolyApp:
             self._adjust_trade_jail("get", 1)
         elif key == "get_jail_down":
             self._adjust_trade_jail("get", -1)
+        # If the engine refuses the offer the dialog stays open, so the player
+        # can fix it instead of starting over.
         elif key == "trade_propose":
             trade = self.trade
             assert trade is not None, "propose button only exists inside the dialog"
@@ -1005,7 +1029,11 @@ class MonopolyApp:
         self.message = ""
 
     def _manage_asset(self, action: str, operation: Callable[[int], bool]) -> None:
-        """Run one engine asset action or show the engine's blocker reason."""
+        """Run one engine asset action or show the engine's blocker reason.
+
+        `action` is the action's name in `asset_actions_for`, and `operation`
+        the engine method that performs it.
+        """
         if self.asset_position is None:
             self.message = "Choose a title first."
             return
@@ -1086,7 +1114,12 @@ class MonopolyApp:
         trade[key] = max(0, min(current + step, max_scroll))
 
     def _handle_shortcut(self, key: int) -> None:
-        """Run common human actions from the keyboard when they are available."""
+        """Run common human actions from the keyboard when they are available.
+
+        A key only works while its button is on screen and enabled, so the
+        keyboard can never do something the mouse could not. The asset manager
+        and trade dialogs take no shortcuts.
+        """
         game = self.game
         if game is None:
             return
@@ -1119,7 +1152,11 @@ class MonopolyApp:
     # Drawing
     # ------------------------------------------------------------------
     def _draw(self) -> None:
-        """Draw the current screen."""
+        """Draw the current screen.
+
+        The buttons are rebuilt from the game's state first, and the same list is
+        then used for drawing and for testing clicks, so the two always agree.
+        """
         mouse = pygame.mouse.get_pos()
         self.buttons = self._build_buttons()
         if self.screen == "setup":
@@ -1251,7 +1288,11 @@ class MonopolyApp:
         return ""
 
     def _build_buttons(self) -> list:
-        """Build the buttons appropriate to the current screen and state."""
+        """Build the buttons appropriate to the current screen and state.
+
+        While the "overwrite your save?" question is open, only its two buttons
+        exist, so nothing behind it can be clicked.
+        """
         if self.screen == "setup":
             if self.confirm_new_game:
                 return ui.confirm_buttons()
@@ -1351,6 +1392,8 @@ class MonopolyApp:
         game = self._require_game()
         layout = ui.asset_layout(game, actor)
         buttons = []
+        # One button per title. The name is cut at 24 characters to fit its
+        # row.
         for row, position in layout["title_rows"]:
             color = (70, 96, 64) if position == self.asset_position else None
             buttons.append(ui.Button(
@@ -1359,6 +1402,8 @@ class MonopolyApp:
         panel = layout["panel"]
         actions = (game.asset_actions_for(actor, self.asset_position)
                    if self.asset_position is not None else {})
+        # (label, key, name in the engine's answer, top-left corner): a 2x2
+        # block of buttons under the title's details.
         action_specs = (
             ("Build", "asset_build", "build", (panel.x + 492, panel.bottom - 154)),
             ("Sell", "asset_sell", "sell", (panel.x + 654, panel.bottom - 154)),
@@ -1389,6 +1434,8 @@ class MonopolyApp:
         auction = game.auction
         assert auction is not None, "auction buttons only build during an auction"
         layout = ui.auction_layout()
+        # Raise by 5% of the list price, but by at least $10. The bid must fit
+        # into the cash that is not already owed to someone.
         step = max(10, game.board[auction["position"]].price // 20)
         can_bid = (auction["high_bid"] + step) <= game.spendable_cash(actor)
         return [

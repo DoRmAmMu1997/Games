@@ -68,7 +68,12 @@ def run_ai_game(seed: int, max_actions: int = 20000,
 
 
 def run_batch(games: int, profile_key: str, start_seed: int = 1) -> dict:
-    """Run a group of seeded games and summarize outcomes for tuning."""
+    """Run a group of seeded games and summarize outcomes for tuning.
+
+    The games use the seeds `start_seed`, `start_seed + 1`, and so on.
+    Returns how many finished, the averages per game, how often each seat won,
+    and every game's own result under "results".
+    """
     results = [run_ai_game(start_seed + offset, profile_key=profile_key)
                for offset in range(games)]
     winners = Counter(result["winner"] for result in results)
