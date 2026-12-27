@@ -16,16 +16,18 @@ Beginner note:
 
 from __future__ import annotations
 
+import ctypes
 import json
 import math
 import os
 import random
+import sys
 import time
 from functools import partial
 
 import pygame
 
-from assets import AssetLibrary
+from assets import AssetLibrary, SkyPiece
 from audio import MusicPlayer
 from effects import EffectsManager
 from entities import CelestialBody
@@ -81,22 +83,45 @@ from settings import (
     music_notes,
 )
 from ui import (
+    FULLSCREEN_BUTTON_MENU,
+    QUIT_BUTTON_MENU,
+    SCENE_VEILS,
     SOUND_BUTTON_HUD,
     SOUND_BUTTON_MENU,
     Button,
     danger_label_rect,
     draw_danger_label,
+    draw_fullscreen_toggle,
     draw_game_over_overlay,
     draw_hud,
     draw_menu_overlay,
     draw_pause_overlay,
     draw_playfield,
     draw_sound_toggle,
+    fullscreen_label,
     place_game_over_buttons,
     place_menu_buttons,
     place_pause_buttons,
     sound_label,
 )
+
+
+def _display_scale() -> float:
+    """Return how much Windows enlarges this display (1.5 for "150%"), or 1.0 elsewhere.
+
+    Beginner note: on a high-resolution screen Windows shows everything
+    larger. A program that does not say it can cope is drawn small and then
+    blown up, which blurs it. ``main`` asks SDL to declare this game
+    "DPI aware", so it gets the real pixels and must do the enlarging itself.
+    96 dots per inch is what Windows calls 100%.
+    """
+
+    if sys.platform == "win32":
+        try:
+            return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+        except (AttributeError, OSError):
+            pass  # older than Windows 10: carry on unscaled
+    return 1.0
 
 
 def _log_error(error: Exception) -> None:
@@ -167,17 +192,18 @@ class OrbitalOrchardGame:
         # Set the desktop window title that the player sees in the task bar.
         pygame.display.set_caption(WINDOW_TITLE)
 
-        # Create a desktop window sized to fit the current monitor.
-        initial_window_size = self._recommended_window_size()
-        self.window = pygame.display.set_mode(initial_window_size, pygame.RESIZABLE)
+        # The size of the window when the game is not in fullscreen. It starts
+        # out fitted to the current monitor and follows the player's resizing.
+        self.windowed_size = self._recommended_window_size()
+        progress = self._load_progress()
+        # The real window; `_open_display` fills it in. The smoke test
+        # (`persist=False`) must never take over the screen.
+        self.window: pygame.Surface
+        self._open_display(fullscreen=persist and bool(progress["fullscreen"]))
 
         # The game always renders into this fixed-size internal canvas.
         # Later we scale this canvas to the actual window size.
         self.canvas = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
-
-        # `render_rect` stores where the scaled canvas should appear inside the window.
-        self.render_rect = pygame.Rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
-        self._update_render_rect(initial_window_size)
 
         # `Clock` gives us frame timing so movement remains frame-rate independent.
         self.clock = pygame.time.Clock()
@@ -224,7 +250,6 @@ class OrbitalOrchardGame:
         self.danger_mood = False
         self._danger_mood_timer = 0.0
         self.score = 0
-        progress = self._load_progress()
         self.high_score = progress["high_score"]
         self.games_played = progress["games_played"]
         self.lifetime_best_tier = progress["best_tier"]
@@ -278,6 +303,10 @@ class OrbitalOrchardGame:
         # The sound toggle: one in the sidebar during a run, one under the menu.
         self.sound_button = Button(SOUND_BUTTON_HUD.copy(), sound_label(self.muted))
         self.menu_sound_button = Button(SOUND_BUTTON_MENU.copy(), sound_label(self.muted))
+        # The menu's row also holds the fullscreen toggle and a way out, since
+        # there is no title bar to close the game with in fullscreen.
+        self.fullscreen_button = Button(FULLSCREEN_BUTTON_MENU.copy(), fullscreen_label(self.fullscreen))
+        self.quit_button = Button(QUIT_BUTTON_MENU.copy(), "Quit", accent=(255, 170, 110))
         self._apply_mute()
 
     @property
@@ -367,9 +396,14 @@ class OrbitalOrchardGame:
                 return
 
             if event.type == pygame.VIDEORESIZE:
-                # Recreate the window at the requested size and recompute scaling.
-                self.window = pygame.display.set_mode(event.size, pygame.RESIZABLE)
-                self._update_render_rect(event.size)
+                # pygame has already resized the window's surface. The size is
+                # read from there and not from the event, because switching
+                # fullscreen on or off sends resize events too, and an old one
+                # may still be waiting here.
+                if not self.fullscreen:
+                    self.window = pygame.display.get_surface() or self.window
+                    self.windowed_size = self.window.get_size()
+                    self._update_render_rect(self.windowed_size)
                 continue
 
             if event.type == pygame.KEYDOWN:
@@ -422,6 +456,7 @@ class OrbitalOrchardGame:
         """Handle one key press based on the current scene.
 
         Bindings:
+        - F11 or Alt+Enter: fullscreen on/off, in every scene.
         - Ctrl+M: sound on/off, in every scene.
         - Esc / P: toggle between playing and paused.
         - M: back to the menu from any in-run scene.
@@ -435,6 +470,11 @@ class OrbitalOrchardGame:
             key: The pygame key code from a `KEYDOWN` event.
             mod: The modifier keys held down (the event's `mod` bit flags).
         """
+        if key == pygame.K_F11 or (key == pygame.K_RETURN and mod & pygame.KMOD_ALT):
+            # Checked first, so Alt+Enter never also counts as Enter (below).
+            self._toggle_fullscreen()
+            return
+
         if key == pygame.K_m and mod & pygame.KMOD_CTRL:
             # Ctrl+M toggles sound. Plain M (below) keeps its menu job.
             self._toggle_mute()
@@ -497,6 +537,13 @@ class OrbitalOrchardGame:
             if self.play_button.contains(position):
                 self.start_round()
                 return True
+            if self.fullscreen_button.contains(position):
+                self.assets.sounds.play("button", SFX_VOLUMES["button"])
+                self._toggle_fullscreen()
+                return True
+            if self.quit_button.contains(position):
+                self.running = False
+                return True
             return False
 
         if self.scene == "playing":
@@ -542,6 +589,36 @@ class OrbitalOrchardGame:
             return False
 
         return False
+
+    def _open_display(self, fullscreen: bool) -> None:
+        """Open the window, or the whole screen, and fit the canvas to it.
+
+        If the display refuses fullscreen, the game stays in its window: a
+        failed switch must never cost the player their run.
+        """
+        surface = None
+        if fullscreen:
+            try:
+                # (0, 0) means "the size the desktop already has", so the
+                # monitor never changes resolution and Alt+Tab stays instant.
+                surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            except pygame.error as error:
+                if self.persist:
+                    _log_error(error)
+        self.fullscreen = surface is not None
+        if surface is None:
+            surface = pygame.display.set_mode(self.windowed_size, pygame.RESIZABLE)
+        self.window = surface
+        # `render_rect` stores where the scaled canvas should appear inside the window.
+        self._update_render_rect(surface.get_size())
+        # The sky beside the canvas in fullscreen; `_present` builds it when it
+        # is first needed at this size.
+        self.side_sky: list[SkyPiece] | None = None
+
+    def _toggle_fullscreen(self) -> None:
+        """Switch between the window and the whole screen, and remember the choice."""
+        self._open_display(not self.fullscreen)
+        self._save_progress()
 
     def _toggle_mute(self) -> None:
         """Switch all sound off or back on, and remember the choice.
@@ -1033,7 +1110,7 @@ class OrbitalOrchardGame:
         return self._roll_spawn_tier(), self.random.random()
 
     def _load_progress(self) -> dict:
-        """Read the saved high score, lifetime stats and sound setting, falling back safely."""
+        """Read the saved high score, lifetime stats and the two settings, falling back safely."""
         try:
             data = json.loads(SAVE_DATA_PATH.read_text(encoding="utf-8")) if SAVE_DATA_PATH.exists() else {}
             return sanitize_progress(data)
@@ -1043,7 +1120,7 @@ class OrbitalOrchardGame:
             # cannot become an int; `RecursionError` covers absurdly deep
             # nesting that exhausts the JSON reader. (`json.JSONDecodeError`
             # is a kind of `ValueError`, so it is already covered.)
-            return {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False}
+            return {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False, "fullscreen": False}
 
     def _refresh_high_score(self) -> None:
         """Promote the current score to a new high score when it beats the old best."""
@@ -1052,7 +1129,7 @@ class OrbitalOrchardGame:
             self.new_record = True
 
     def _save_progress(self) -> None:
-        """Persist high score, lifetime stats and the sound setting with a crash-safe atomic write."""
+        """Persist high score, lifetime stats and the two settings with a crash-safe atomic write."""
         if not self.persist:
             return
         payload = {
@@ -1060,6 +1137,7 @@ class OrbitalOrchardGame:
             "games_played": self.games_played,
             "best_tier": self.lifetime_best_tier,
             "muted": self.muted,
+            "fullscreen": self.fullscreen,
         }
         try:
             SAVE_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1143,7 +1221,9 @@ class OrbitalOrchardGame:
                 self.lifetime_best_tier_name,
                 hover_mouse,
             )
+            draw_fullscreen_toggle(self.canvas, self.assets, self.fullscreen_button, self.fullscreen, hover_mouse)
             draw_sound_toggle(self.canvas, self.assets, self.menu_sound_button, self.muted, hover_mouse)
+            self.quit_button.draw(self.canvas, self.assets, hover_mouse)
         elif self.scene == "paused":
             draw_pause_overlay(
                 self.canvas,
@@ -1383,16 +1463,19 @@ class OrbitalOrchardGame:
 
         The window keeps the canvas's 1024x1280 shape and never starts larger
         than that. If pygame cannot tell how big the monitor is, the full canvas
-        size is used.
+        size is used. The fit is worked out in Windows' enlarged units (see
+        `_display_scale`), so on a scaled display the window covers the same
+        part of the screen and only gains detail.
         """
         display_info = pygame.display.Info()
         if display_info.current_w <= 0 or display_info.current_h <= 0:
             return SCREEN_WIDTH, SCREEN_HEIGHT
 
         # Leave a small safety margin around the window so it does not touch screen edges.
-        max_width = max(420, display_info.current_w - 64)
-        max_height = max(420, display_info.current_h - 96)
-        scale = min(max_width / SCREEN_WIDTH, max_height / SCREEN_HEIGHT, 1.0)
+        display_scale = _display_scale()
+        max_width = max(420, display_info.current_w / display_scale - 64)
+        max_height = max(420, display_info.current_h / display_scale - 96)
+        scale = min(max_width / SCREEN_WIDTH, max_height / SCREEN_HEIGHT, 1.0) * display_scale
         return max(1, int(SCREEN_WIDTH * scale)), max(1, int(SCREEN_HEIGHT * scale))
 
     def _update_render_rect(self, window_size: tuple[int, int]) -> None:
@@ -1455,9 +1538,19 @@ class OrbitalOrchardGame:
         return None
 
     def _present(self) -> None:
-        """Copy the internal canvas to the actual window and show it on screen."""
+        """Copy the internal canvas to the actual window and show it on screen.
+
+        In fullscreen the night sky carries on beside the canvas. A resized
+        window just gets plain dark margins: the sky takes a moment to build,
+        and a window being dragged has a new size on every frame.
+        """
         # Fill the real window first so any letterboxed margins look intentional.
         self.window.fill((2, 5, 12))
+        if self.fullscreen:
+            if self.side_sky is None:
+                self.side_sky = self.assets.build_side_sky(self.window.get_size(), self.render_rect)
+            veil = SCENE_VEILS.get(self.scene)
+            self.assets.draw_side_sky(self.window, self.side_sky, self.now, self.background_drift, veil)
         if self.render_rect.size == self.canvas.get_size():
             self.window.blit(self.canvas, self.render_rect.topleft)
         else:

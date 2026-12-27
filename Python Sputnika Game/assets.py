@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass, field
 
 import pygame
 
 from audio import SoundBank
 from settings import (
+    BACKGROUND_SPARKLE_COUNT,
     BACKGROUND_STAR_COUNT,
     BG_BOTTOM,
     BG_TOP,
@@ -32,10 +34,54 @@ from settings import (
     SFX_RECIPES,
     SOFT_WHITE,
     TIERS,
+    VIGNETTE_ALPHA,
     WHITE,
     lerp_color,
     shade,
 )
+
+# The page of the game: everything outside it is only seen in fullscreen.
+PAGE = pygame.Rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
+# An (r, g, b, alpha) sheet that a menu lays over the scene behind it.
+Veil = tuple[int, int, int, int]
+Star = tuple[float, float, int, float, float, float]
+Sparkle = tuple[float, float, int, float, float, int]
+
+
+@dataclass
+class SkyPiece:
+    """One stretch of night sky beside the page, seen only in fullscreen.
+
+    Attributes:
+        rect: Where it is, in real screen pixels.
+        area: The same place in canvas pixels, so left of the page x is negative.
+        stars, sparkles: Its own twinkling lights, as in `AssetLibrary`, with
+            positions measured from the corner of `area`.
+        pictures: The finished sky without the lights, one per veil.
+    """
+
+    rect: pygame.Rect
+    area: pygame.Rect
+    stars: list[Star]
+    sparkles: list[Sparkle]
+    pictures: dict[Veil | None, pygame.Surface] = field(default_factory=dict)
+
+
+def spare_areas(screen_size: tuple[int, int], page: pygame.Rect) -> list[pygame.Rect]:
+    """Return the parts of the screen that `page` leaves free: beside it, or above and below it."""
+    width, height = screen_size
+    areas = [
+        pygame.Rect(0, 0, page.left, height),
+        pygame.Rect(page.right, 0, width - page.right, height),
+        pygame.Rect(page.left, 0, page.width, page.top),
+        pygame.Rect(page.left, page.bottom, page.width, height - page.bottom),
+    ]
+    return [area for area in areas if area.width > 0 and area.height > 0]
+
+
+def _under_veil(color: tuple[int, int, int], veil: Veil | None) -> tuple[int, int, int]:
+    """Return how `color` looks with a menu's dark veil laid over it."""
+    return color if veil is None else lerp_color(color, veil[:3], veil[3] / 255)
 
 
 def _blend_onto(surface: pygame.Surface, draw) -> None:
@@ -86,10 +132,12 @@ class AssetLibrary:
         self.body_cache: dict[int, pygame.Surface] = {}
 
         # Build heavyweight assets once up front.
-        self.background = self._build_background()
-        self.stars = self._build_stars()
-        self.sparkles = self._build_sparkles()
-        self.vignette = self._build_vignette()
+        # The fixed random seeds put the stars and sparkles in the same places
+        # on every run.
+        self.background = self._build_background(PAGE)
+        self.stars = self._build_stars(PAGE.size, BACKGROUND_STAR_COUNT, random.Random(37))
+        self.sparkles = self._build_sparkles(PAGE.size, BACKGROUND_SPARKLE_COUNT, random.Random(113))
+        self.vignette = self._build_vignette(PAGE, (4, 1))
         self.sounds = SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
 
         # pygame's default built-in font is enough for this prototype.
@@ -140,38 +188,119 @@ class AssetLibrary:
         # Sparkles are larger and rarer than stars. They slowly shimmer to make
         # the background feel more alive without distracting from the playfield.
         for x, y, radius, speed, phase, hue_shift in self.sparkles:
-            glow = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(now * speed + phase))
-            alpha = int(38 + 72 * glow)
-            sparkle = pygame.Surface((radius * 6, radius * 6), pygame.SRCALPHA)
-            sparkle_center = pygame.Vector2(sparkle.get_width() / 2, sparkle.get_height() / 2)
-            sparkle_color = (
-                min(255, 210 + hue_shift),
-                min(255, 220 + hue_shift // 2),
-                255,
-                alpha,
-            )
-            pygame.draw.circle(sparkle, sparkle_color, sparkle_center, radius)
-            pygame.draw.line(
-                sparkle,
-                (*sparkle_color[:3], alpha - 12),
-                (sparkle_center.x - radius * 2, sparkle_center.y),
-                (sparkle_center.x + radius * 2, sparkle_center.y),
-                max(1, radius // 2),
-            )
-            pygame.draw.line(
-                sparkle,
-                (*sparkle_color[:3], alpha - 12),
-                (sparkle_center.x, sparkle_center.y - radius * 2),
-                (sparkle_center.x, sparkle_center.y + radius * 2),
-                max(1, radius // 2),
-            )
             px = int((x + drift.x * 0.08) % SCREEN_WIDTH)
             py = int((y + drift.y * 0.04) % SCREEN_HEIGHT)
-            target.blit(sparkle, sparkle.get_rect(center=(px, py)))
+            self._draw_sparkle(target, (px, py), radius, now * speed + phase, hue_shift)
 
         # The vignette darkens the outer edges slightly so the eye is drawn
         # toward the center play area and the sidebar.
         target.blit(self.vignette, (0, 0))
+
+    def _draw_sparkle(
+        self,
+        target: pygame.Surface,
+        center: tuple[int, int],
+        radius: int,
+        phase: float,
+        hue_shift: int,
+        veil: Veil | None = None,
+    ) -> None:
+        """Draw one sparkle: a dot with a cross of light through it.
+
+        `phase` is where it is in its shimmer (radians of a sine wave), and a
+        `veil` dims it like the scene around it.
+        """
+        glow = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase))
+        alpha = int(38 + 72 * glow)
+        sparkle = pygame.Surface((radius * 6, radius * 6), pygame.SRCALPHA)
+        sparkle_center = pygame.Vector2(sparkle.get_width() / 2, sparkle.get_height() / 2)
+        color = _under_veil((min(255, 210 + hue_shift), min(255, 220 + hue_shift // 2), 255), veil)
+        pygame.draw.circle(sparkle, (*color, alpha), sparkle_center, radius)
+        pygame.draw.line(
+            sparkle,
+            (*color, alpha - 12),
+            (sparkle_center.x - radius * 2, sparkle_center.y),
+            (sparkle_center.x + radius * 2, sparkle_center.y),
+            max(1, radius // 2),
+        )
+        pygame.draw.line(
+            sparkle,
+            (*color, alpha - 12),
+            (sparkle_center.x, sparkle_center.y - radius * 2),
+            (sparkle_center.x, sparkle_center.y + radius * 2),
+            max(1, radius // 2),
+        )
+        target.blit(sparkle, sparkle.get_rect(center=center))
+
+    def build_side_sky(self, screen_size: tuple[int, int], page: pygame.Rect) -> list[SkyPiece]:
+        """Prepare the sky for every part of the screen that the page leaves free.
+
+        `page` is where the game's canvas is shown, in real pixels. The sky
+        beside it is the same sky: the gradient, the nebulae and the distant
+        planets carry on across the edge, so there is no seam.
+        """
+        scale = page.width / SCREEN_WIDTH
+        pieces = []
+        for index, rect in enumerate(spare_areas(screen_size, page)):
+            # The same rectangle in canvas pixels, at least 1 pixel each way.
+            left, top = round((rect.left - page.left) / scale), round((rect.top - page.top) / scale)
+            right, bottom = round((rect.right - page.left) / scale), round((rect.bottom - page.top) / scale)
+            area = pygame.Rect(left, top, max(1, right - left), max(1, bottom - top))
+            # As many lights for its size as the page has.
+            share = area.width * area.height / (PAGE.width * PAGE.height)
+            pieces.append(SkyPiece(
+                rect,
+                area,
+                self._build_stars(area.size, round(BACKGROUND_STAR_COUNT * share), random.Random(41 + index)),
+                self._build_sparkles(area.size, round(BACKGROUND_SPARKLE_COUNT * share), random.Random(127 + index)),
+            ))
+        return pieces
+
+    def draw_side_sky(
+        self,
+        target: pygame.Surface,
+        pieces: list[SkyPiece],
+        now: float,
+        drift: pygame.Vector2,
+        veil: Veil | None,
+    ) -> None:
+        """Draw the sky beside the page straight onto the screen.
+
+        The still part is a ready-made picture; the stars and sparkles are
+        drawn at the screen's own resolution on top of it. `drift` moves them
+        with the mouse like those behind the game, and `veil` is the sheet
+        that the current menu lays over the page, so the sides dim with it.
+        """
+        for piece in pieces:
+            if veil not in piece.pictures:
+                piece.pictures[veil] = self._build_sky_picture(piece, veil)
+            target.blit(piece.pictures[veil], piece.rect)
+            scale = piece.rect.width / piece.area.width
+            for x, y, size, speed, phase, depth in piece.stars:
+                brightness = int(170 + 85 * (0.55 + 0.45 * math.sin(now * speed + phase)))
+                # The page's vignette also darkens its stars, most of all at
+                # the edge, so these get the same treatment.
+                color = shade((brightness, brightness, 255), 1 - VIGNETTE_ALPHA / 255)
+                px = piece.rect.x + int((x + drift.x * depth * 0.15) % piece.area.width * scale)
+                py = piece.rect.y + int((y + drift.y * depth * 0.06) % piece.area.height * scale)
+                pygame.draw.circle(target, _under_veil(color, veil), (px, py), max(1, round(size * scale)))
+            for x, y, radius, speed, phase, hue_shift in piece.sparkles:
+                px = piece.rect.x + int((x + drift.x * 0.08) % piece.area.width * scale)
+                py = piece.rect.y + int((y + drift.y * 0.04) % piece.area.height * scale)
+                size = max(1, round(radius * scale))
+                self._draw_sparkle(target, (px, py), size, now * speed + phase, hue_shift, veil)
+
+    def _build_sky_picture(self, piece: SkyPiece, veil: Veil | None) -> pygame.Surface:
+        """Return the still part of one piece of sky at its real size, dimmed by `veil`."""
+        picture = self._build_background(piece.area)
+        # Steps of 8 pixels are too small to see once the picture is smoothed
+        # to its real size, and far quicker to build than the page's own.
+        picture.blit(self._build_vignette(piece.area, (8, 8)), (0, 0))
+        if veil is not None:
+            sheet = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
+            sheet.fill(veil)
+            picture.blit(sheet, (0, 0))
+        return pygame.transform.smoothscale(picture, piece.rect.size)
 
     def draw_preview_orb(
         self,
@@ -212,10 +341,12 @@ class AssetLibrary:
         rect = orb.get_rect(center=(round(draw_center.x), round(draw_center.y)))
         target.blit(orb, rect)
 
-    def _build_background(self) -> pygame.Surface:
-        """Create the large static nebula background once.
+    def _build_background(self, area: pygame.Rect) -> pygame.Surface:
+        """Create the static nebula background for one area of the sky.
 
-        The result is an opaque full-screen surface made of three layers:
+        `area` is in canvas pixels: `PAGE` for the game itself, or a stretch
+        beside it that is only seen in fullscreen. The result is an opaque
+        surface of that size made of three layers:
         a top-to-bottom colour gradient (`BG_TOP` to `BG_BOTTOM`), a few
         soft nebula blobs, and four large dim "distant planets". The blobs
         and planets are drawn on a transparent `cloud` layer first and then
@@ -226,22 +357,25 @@ class AssetLibrary:
           gives `b`, values between give a blend. Doing that per row makes
           a smooth gradient.
         """
-        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
-        for y in range(SCREEN_HEIGHT):
+        surface = pygame.Surface(area.size)
+        for row in range(area.height):
             # Draw a vertical gradient one scan line at a time.
-            # This is slower than a single fill, but it only happens once at startup.
-            amount = y / max(1, SCREEN_HEIGHT - 1)
+            # This is slower than a single fill, but it only happens once per area.
+            # Above and below the page the colour stays what it is at its edge.
+            amount = min(1.0, max(0.0, (area.y + row) / max(1, SCREEN_HEIGHT - 1)))
             color = lerp_color(BG_TOP, BG_BOTTOM, amount)
-            pygame.draw.line(surface, color, (0, y), (SCREEN_WIDTH, y))
+            pygame.draw.line(surface, color, (0, row), (area.width, row))
 
-        cloud = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        cloud = pygame.Surface(area.size, pygame.SRCALPHA)
         nebulae = [
             ((150, 170), 210, (72, 120, 255, 18)),
             ((320, 1040), 260, (255, 108, 195, 16)),
             ((860, 320), 220, (102, 225, 255, 18)),
             ((760, 980), 320, (255, 190, 120, 12)),
         ]
-        for nebula_center, nebula_radius, nebula_color in nebulae:
+        for (x, y), nebula_radius, nebula_color in nebulae:
+            # From canvas pixels to pixels of this area.
+            nebula_center = (x - area.x, y - area.y)
             # Several translucent circles layered together make a soft nebula blob.
             for ring in range(5, 0, -1):
                 alpha = max(0, nebula_color[3] - ring * 2)
@@ -256,7 +390,8 @@ class AssetLibrary:
             ((118, 1168), 210, (24, 30, 66, 70), (90, 68, 128, 34)),
             ((904, 1090), 128, (18, 28, 60, 66), (66, 90, 168, 30)),
         ]
-        for center, radius, fill, rim in decorative_worlds:
+        for (x, y), radius, fill, rim in decorative_worlds:
+            center = (x - area.x, y - area.y)
             pygame.draw.circle(cloud, fill, center, radius)
             pygame.draw.circle(cloud, rim, center, radius, width=5)
             highlight_center = (center[0] - radius * 0.26, center[1] - radius * 0.34)
@@ -264,21 +399,19 @@ class AssetLibrary:
         surface.blit(cloud, (0, 0))
         return surface
 
-    def _build_stars(self) -> list[tuple[float, float, int, float, float, float]]:
-        """Create random-but-repeatable star positions and animation seeds.
+    def _build_stars(self, size: tuple[int, int], count: int, rng: random.Random) -> list[Star]:
+        """Create `count` stars with random positions and animation seeds on a sky of this `size`.
 
         Each star is (x, y, size, twinkle speed, twinkle phase, depth), in the
         order `draw_background` unpacks them. `depth` sets how far the star
         shifts with the mouse, from 0.3 (far away) to 1.0 (near).
         """
-        # A fixed random seed means the background looks consistent between runs.
-        rng = random.Random(37)
-        stars: list[tuple[float, float, int, float, float, float]] = []
-        for _ in range(BACKGROUND_STAR_COUNT):
+        stars: list[Star] = []
+        for _ in range(count):
             stars.append(
                 (
-                    rng.uniform(0, SCREEN_WIDTH),
-                    rng.uniform(0, SCREEN_HEIGHT),
+                    rng.uniform(0, size[0]),
+                    rng.uniform(0, size[1]),
                     # Repeating a size makes it more likely: half the stars are
                     # 1 px, and only one in six is 3 px.
                     rng.choice((1, 1, 1, 2, 2, 3)),
@@ -289,20 +422,19 @@ class AssetLibrary:
             )
         return stars
 
-    def _build_sparkles(self) -> list[tuple[float, float, int, float, float, int]]:
-        """Create a small set of larger shimmer points for extra atmosphere.
+    def _build_sparkles(self, size: tuple[int, int], count: int, rng: random.Random) -> list[Sparkle]:
+        """Create `count` larger shimmer points for extra atmosphere on a sky of this `size`.
 
         Each sparkle is (x, y, radius, shimmer speed, shimmer phase, hue shift),
         in the order `draw_background` unpacks them. A bigger hue shift makes it
-        whiter. The fixed seed keeps them in the same places on every run.
+        whiter.
         """
-        rng = random.Random(113)
-        sparkles: list[tuple[float, float, int, float, float, int]] = []
-        for _ in range(22):
+        sparkles: list[Sparkle] = []
+        for _ in range(count):
             sparkles.append(
                 (
-                    rng.uniform(40, SCREEN_WIDTH - 40),
-                    rng.uniform(30, SCREEN_HEIGHT - 30),
+                    rng.uniform(40, size[0] - 40),
+                    rng.uniform(30, size[1] - 30),
                     rng.choice((2, 3, 4)),
                     rng.uniform(0.7, 1.4),
                     rng.uniform(0.0, math.tau),
@@ -311,24 +443,28 @@ class AssetLibrary:
             )
         return sparkles
 
-    def _build_vignette(self) -> pygame.Surface:
-        """Create a subtle dark edge overlay that helps focus the composition."""
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+    def _build_vignette(self, area: pygame.Rect, step: tuple[int, int]) -> pygame.Surface:
+        """Create a subtle dark edge overlay that helps focus the composition.
+
+        `area` is the part of the sky to cover, in canvas pixels. The darkness
+        is worked out once per block of `step` (width, height) pixels instead
+        of for every single pixel, which keeps the cost reasonable while still
+        looking smooth.
+        """
+        overlay = pygame.Surface(area.size, pygame.SRCALPHA)
         center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         max_distance = center.length()
-        for y in range(SCREEN_HEIGHT):
-            for x in range(0, SCREEN_WIDTH, 4):
-                # We step by 4 pixels horizontally instead of every single pixel.
-                # That keeps startup cost reasonable while still looking smooth.
-                distance = (pygame.Vector2(x, y) - center).length()
+        for y in range(0, area.height, step[1]):
+            for x in range(0, area.width, step[0]):
+                distance = (pygame.Vector2(area.x + x, area.y + y) - center).length()
                 amount = max(0.0, min(1.0, distance / max_distance))
                 # `amount` runs from 0 in the middle to 1 in the corners.
                 # Raising it to a power above 1 keeps the middle clear and
                 # gathers the darkness near the edges.
-                alpha = int((amount ** 2.4) * 74)
+                alpha = int((amount ** 2.4) * VIGNETTE_ALPHA)
                 if alpha <= 0:
                     continue
-                pygame.draw.rect(overlay, (0, 0, 0, alpha), (x, y, 4, 1))
+                pygame.draw.rect(overlay, (0, 0, 0, alpha), (x, y, *step))
         return overlay
 
     def _build_body_surface(self, tier: int) -> pygame.Surface:

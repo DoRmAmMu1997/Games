@@ -154,14 +154,15 @@ def sanitize_progress(data: Any) -> dict[str, int]:
 
     The three counters become non-negative integers: missing fields default
     to zero and `best_tier` is clamped onto the tier ladder. `muted` (the
-    sound setting) is True only for a real JSON `true`; anything else,
-    including a missing key or a string such as "yes", leaves sound on, so a
-    damaged save can never silence the game by accident. Data that cannot be
+    sound setting) and `fullscreen` are True only for a real JSON `true`;
+    anything else, including a missing key or a string such as "yes", leaves
+    sound on and the game in its window, so a damaged save can neither silence
+    the game nor take over the screen by accident. Data that cannot be
     cleaned (not a JSON object, or a field that `int()` cannot convert)
     raises, and the caller falls back to fresh progress.
 
     Beginner note:
-    - The return type says `dict[str, int]` although `muted` is a bool. That
+    - The return type says `dict[str, int]` although two values are bools. That
       is allowed: in Python `bool` is a kind of `int` (True == 1).
     """
     return {
@@ -169,4 +170,5 @@ def sanitize_progress(data: Any) -> dict[str, int]:
         "games_played": max(0, int(data.get("games_played", 0))),
         "best_tier": max(0, min(len(TIERS) - 1, int(data.get("best_tier", 0)))),
         "muted": data.get("muted") is True,
+        "fullscreen": data.get("fullscreen") is True,
     }

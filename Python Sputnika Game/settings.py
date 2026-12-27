@@ -179,6 +179,10 @@ POPUP_STACK_WIDTH = 170
 
 # Cosmetic background density.
 BACKGROUND_STAR_COUNT = 150
+# The larger lights with a cross of light through them.
+BACKGROUND_SPARKLE_COUNT = 22
+# How black the vignette gets in the far corners of the sky, out of 255.
+VIGNETTE_ALPHA = 74
 
 # Save data must live in a stable per-user folder, never beside the source.
 # A PyInstaller --onefile build unpacks into a temporary folder that Windows

@@ -55,6 +55,12 @@ def main() -> None:
       part finishes normally, returns early (as the autotest does), or
       raises an exception.
     """
+    # Ask for real pixels on a scaled Windows display (see `_display_scale` in game.py).
+    # SDL reads this when pygame starts, and other systems ignore it. "system"
+    # rather than "permonitor": with the latter SDL resizes the window by
+    # itself whenever it is dragged to a screen with a different scale.
+    os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "system")
+
     # pygame has a few subsystems that care about initialization order.
     # Audio is the most sensitive one here, so we configure it first:
     # `init_mixer()` asks for the shared mixer format (22050 Hz, 16-bit,
