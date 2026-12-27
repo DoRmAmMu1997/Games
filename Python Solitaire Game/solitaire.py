@@ -123,6 +123,15 @@ WIN_PLATE_COLOR = "#06301F"
 ANIMATION_STEPS = 18
 ANIMATION_DELAY_MS = 16
 
+# While a key is held down, the system sends it again and again. After F11 or
+# Alt+Enter, further events count as such repeats until the key has been up
+# for the first time, or (in case the release gets lost) until nothing has
+# arrived for the second. Both are in milliseconds. On Linux a repeat looks
+# like a release followed at once by a press, so the first cannot be 0; the
+# second must be longer than the pause before the repeats start.
+KEY_RELEASED_MS = 50
+KEY_SILENT_MS = 1500
+
 # Limit the number of undo snapshots so memory use stays reasonable.
 UNDO_HISTORY_LIMIT = 300
 
@@ -2169,6 +2178,8 @@ class SolitaireApp:
     - `window_scale`: `scale` in the ordinary window: 1.0, or more on a
       scaled Windows display.
     - `canvas_size`: the canvas's real width and height.
+    - `fullscreen_key_timer`: the `after` job that is waiting for F11 or
+      Alt+Enter to be let go, or None (see `on_fullscreen_key`).
     - `window_place`: where the window goes when fullscreen ends, such as
       "+300+80". At first it is "", which leaves that to the system.
 
@@ -2189,6 +2200,7 @@ class SolitaireApp:
     board_x = 0.0
     canvas_size = (WINDOW_WIDTH, CANVAS_HEIGHT)
     window_place = ""
+    fullscreen_key_timer: str | None = None
 
     def __init__(self, root: tk.Tk) -> None:
         """Create the window, game model, and all UI state.
@@ -2298,16 +2310,42 @@ class SolitaireApp:
 
     def bind_fullscreen_keys(self) -> None:
         """Connect F11 and Alt+Enter (switch) and Esc (leave)."""
-        self.root.bind("<F11>", self.toggle_fullscreen)
-        self.root.bind("<Alt-Return>", self.toggle_fullscreen)
+        for press, release in (("<F11>", "<KeyRelease-F11>"), ("<Alt-Return>", "<KeyRelease-Return>")):
+            self.root.bind(press, self.on_fullscreen_key)
+            self.root.bind(release, self.on_fullscreen_key_release)
         self.root.bind("<Escape>", self.leave_fullscreen)
 
-    def toggle_fullscreen(self, event: tk.Event | None = None) -> None:
+    def on_fullscreen_key(self, event: tk.Event) -> None:
+        """Switch fullscreen when F11 or Alt+Enter goes down, but not for its automatic repeats.
+
+        Without this, holding the key a moment too long would flip the
+        display back and forth many times a second.
+        """
+        repeated = self.fullscreen_key_timer is not None
+        self.wait_for_fullscreen_key(KEY_SILENT_MS)
+        if not repeated:
+            self.toggle_fullscreen()
+
+    def on_fullscreen_key_release(self, event: tk.Event) -> None:
+        """Let the next press count again shortly after the key has been let go."""
+        if self.fullscreen_key_timer is not None:
+            self.wait_for_fullscreen_key(KEY_RELEASED_MS)
+
+    def wait_for_fullscreen_key(self, delay_ms: int) -> None:
+        """Treat presses as repeats for `delay_ms` more, unless another event changes that."""
+        if self.fullscreen_key_timer is not None:
+            self.root.after_cancel(self.fullscreen_key_timer)
+        self.fullscreen_key_timer = self.root.after(delay_ms, self.forget_fullscreen_key)
+
+    def forget_fullscreen_key(self) -> None:
+        """The key is up: the next press switches again."""
+        self.fullscreen_key_timer = None
+
+    def toggle_fullscreen(self) -> None:
         """Switch between the window and the whole screen, and save the choice with the statistics.
 
-        Called by the Fullscreen button (no argument) and by the keys (with
-        the key event, which is ignored). Like the sound setting it is not a
-        move: it works at any time and never enters the Undo history.
+        Called by the Fullscreen button and the keys. Like the sound setting it
+        is not a move: it works at any time and never enters the Undo history.
         """
         self.show_fullscreen(not self.fullscreen)
         # Store what really happened, not what was asked for: the display may

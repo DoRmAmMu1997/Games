@@ -124,7 +124,7 @@ class SwitchingTests(FullscreenTestCase):
         self.root.attributes.assert_called_with("-fullscreen", True)
         self.root.resizable.assert_called_with(True, True)
         self.assertEqual(self.app.fullscreen_var.get(), "Fullscreen: On")
-        self.app.toggle_fullscreen(mock.Mock())  # a key press passes its event
+        self.app.toggle_fullscreen()
         self.assertFalse(self.app.fullscreen)
         self.root.attributes.assert_called_with("-fullscreen", False)
         self.root.resizable.assert_called_with(False, False)
@@ -185,14 +185,64 @@ class SwitchingTests(FullscreenTestCase):
         self.root.resizable.assert_called_with(False, False)
         self.assertIn("no fullscreen here", (self.path.parent / "error.log").read_text(encoding="utf-8"))
 
+    def key(self, name: str) -> None:
+        """Send the event tkinter reports for one key, such as ``<F11>``."""
+
+        bound = {call.args[0]: call.args[1] for call in self.root.bind.call_args_list}
+        bound[name](mock.Mock())
+
+    def run_after(self) -> None:
+        """Let the time pass for whatever the app asked ``root.after`` to do."""
+
+        for call in self.root.after.call_args_list:
+            call.args[1]()
+        self.root.after.reset_mock()
+
     def test_the_keys_are_connected(self) -> None:
-        """F11 and Alt+Enter toggle, Esc leaves, and the canvas reports its size."""
+        """F11 and Alt+Enter toggle, and Esc leaves."""
 
         self.app.bind_fullscreen_keys()
-        bound = {call.args[0]: call.args[1] for call in self.root.bind.call_args_list}
-        self.assertEqual(bound["<F11>"], self.app.toggle_fullscreen)
-        self.assertEqual(bound["<Alt-Return>"], self.app.toggle_fullscreen)
-        self.assertEqual(bound["<Escape>"], self.app.leave_fullscreen)
+        for name, release, expected in (("<F11>", "<KeyRelease-F11>", True),
+                                        ("<Alt-Return>", "<KeyRelease-Return>", False),
+                                        ("<Alt-Return>", "<KeyRelease-Return>", True)):
+            self.key(name)
+            self.key(release)
+            self.run_after()
+            self.assertIs(self.app.fullscreen, expected)
+        self.key("<Escape>")
+        self.assertFalse(self.app.fullscreen)
+
+    def test_holding_a_key_switches_only_once(self) -> None:
+        """A held key sends its event again and again; only a new press counts."""
+
+        self.app.bind_fullscreen_keys()
+        for _ in range(5):
+            self.key("<F11>")
+        self.assertTrue(self.app.fullscreen)
+        self.key("<KeyRelease-F11>")
+        self.run_after()
+        self.key("<F11>")
+        self.assertFalse(self.app.fullscreen)
+
+    def test_repeats_that_look_like_releases_do_not_count_either(self) -> None:
+        """On Linux every repeat is a release followed at once by a new press."""
+
+        self.app.bind_fullscreen_keys()
+        self.key("<F11>")
+        for _ in range(5):
+            self.key("<KeyRelease-F11>")
+            self.key("<F11>")
+        self.assertTrue(self.app.fullscreen)
+
+    def test_a_lost_release_does_not_block_the_key(self) -> None:
+        """If the release never arrives, the key works again once it has been silent for a while."""
+
+        self.app.bind_fullscreen_keys()
+        self.key("<F11>")
+        self.assertEqual(self.root.after.call_args.args[0], solitaire.KEY_SILENT_MS)
+        self.run_after()
+        self.key("<F11>")
+        self.assertFalse(self.app.fullscreen)
 
 
 class ScalingTests(FullscreenTestCase):
