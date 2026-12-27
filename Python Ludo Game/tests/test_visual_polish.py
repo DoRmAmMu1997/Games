@@ -270,9 +270,15 @@ class RosterChipTests(unittest.TestCase):
         pygame.quit()
 
     def test_roster_text_fits_inside_each_chip(self) -> None:
-        """Long names and big counters are fitted to the chip, never drawn past it."""
+        """Long names and big counters are fitted to the chip, never drawn past it.
 
-        app = main.LudoApp(persist=False)
+        The window has its full size here: the margin checked below is spare
+        room for other fonts, measured at the layout's own size.
+        ``ScaledTextTests`` covers smaller and larger windows.
+        """
+
+        with mock.patch.object(main, "_desktop_work_area_size", return_value=(1920, 1080)):
+            app = main.LudoApp(persist=False)
         self.addCleanup(setattr, app, "running", False)
         players = [("W" * 18, True)] + [(f"AI {seat} (Purple)", False) for seat in range(1, 6)]
         game = LudoGame(players, LudoRules(total_players=6), seed=1, ai_profile="aggressive")
