@@ -15,7 +15,9 @@ if str(GAME_DIR) not in sys.path:
 
 import pygame
 
+import ui
 from board_render import BoardRenderer
+from canvas import Canvas, ScaledFont
 from game import LudoGame, LudoRules
 from settings import PANEL_X, SCREEN_HEIGHT, SCREEN_WIDTH, seat_colors
 
@@ -42,22 +44,14 @@ def count_near_color(surface: pygame.Surface, color: tuple[int, int, int], toler
 class VisualOverhaulTests(unittest.TestCase):
     """Checks that the game now renders as a themed Ludo board, not a plain diagram."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
         """Initialize pygame once for visual smoke tests."""
 
         pygame.init()
-        cls.fonts = {
-            "huge": pygame.font.SysFont("arial", 58, bold=True),
-            "title": pygame.font.SysFont("arial", 44, bold=True),
-            "header": pygame.font.SysFont("arial", 28, bold=True),
-            "body": pygame.font.SysFont("arial", 22),
-            "small": pygame.font.SysFont("arial", 18),
-            "tiny": pygame.font.SysFont("arial", 15),
-            "button": pygame.font.SysFont("arial", 19, bold=True),
-        }
+        cls.fonts = ui.make_fonts()
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -86,9 +80,9 @@ class VisualOverhaulTests(unittest.TestCase):
         for total_players in (4, 5, 6):
             with self.subTest(total_players=total_players):
                 surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
-                visual_theme.draw_ludo_wallpaper(surface)
+                visual_theme.draw_ludo_wallpaper(Canvas(surface))
                 game = make_game(total_players)
-                BoardRenderer(game.layout).draw(surface, game, self.fonts)
+                BoardRenderer(game.layout).draw(Canvas(surface), game, self.fonts)
 
                 self.assertGreater(count_near_color(surface, visual_theme.WALLPAPER_BLUE), 140)
                 for color in seat_colors(total_players):

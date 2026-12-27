@@ -12,6 +12,7 @@ import math
 import pygame
 
 import ui
+from canvas import Canvas, ScaledFont
 from settings import LABEL_DARK, LABEL_LIGHT, WHITE
 
 WALLPAPER_BLUE = (30, 123, 197)
@@ -21,9 +22,6 @@ CREAM = (250, 247, 232)
 BOARD_EDGE = (15, 21, 28)
 SHADOW = (0, 0, 0, 95)       # translucent black for card, board, and banner shadows
 PAWN_SHADOW = (0, 0, 0, 85)  # slightly lighter oval under each pawn
-# Shadow layers are cached by shape; this cap keeps the cache small even if
-# many differently sized shapes (such as winner plaques) appear in a session.
-SHADOW_CACHE_LIMIT = 256
 HUD_DARK = (14, 22, 31)
 HUD_EDGE = (255, 214, 56)
 PILL_SHADE = 20  # a pill button's fill is its colour darkened by this much
@@ -36,11 +34,10 @@ GLOW_MAX_ALPHA = 55
 GLOW_FADE = 0.45
 GLOW_STEP = 2
 
-# Module-level caches: building the wallpaper or a shadow layer is slow
-# compared with copying (blitting) a finished one, and both are redrawn every
-# frame, so each is built once and reused.
-_WALLPAPER_CACHE: dict[tuple[int, int], pygame.Surface] = {}
-_SHADOW_CACHE: dict[tuple, pygame.Surface] = {}
+# Building the wallpaper is slow compared with copying (blitting) a finished
+# one, and it is redrawn every frame, so it is built once per screen size and
+# reused.
+_WALLPAPER_CACHE: dict[tuple, pygame.Surface] = {}
 
 
 def brighten(color: tuple[int, int, int], amount: int) -> tuple[int, int, int]:
@@ -89,23 +86,24 @@ def readable_on(fill: tuple[int, int, int]) -> tuple[int, int, int]:
     return LABEL_LIGHT if light >= dark else LABEL_DARK
 
 
-def draw_ludo_wallpaper(surface: pygame.Surface) -> None:
-    """Fill ``surface`` with a blue patterned Ludo-game background.
+def draw_ludo_wallpaper(canvas: Canvas) -> None:
+    """Fill the whole surface behind ``canvas`` with a blue patterned Ludo-game background.
 
-    The wallpaper is built once per window size and then simply copied onto
-    the surface each frame.
+    That includes the space beside the page in fullscreen. The wallpaper is
+    built once per screen size and then simply copied onto the surface each
+    frame.
     """
 
-    size = surface.get_size()
-    cached = _WALLPAPER_CACHE.get(size)
+    key = (canvas.surface.get_size(), canvas.scale, canvas.offset)
+    cached = _WALLPAPER_CACHE.get(key)
     if cached is None:
-        cached = _build_wallpaper(size)
-        _WALLPAPER_CACHE[size] = cached
-    surface.blit(cached, (0, 0))
+        cached = _build_wallpaper(canvas)
+        _WALLPAPER_CACHE[key] = cached
+    canvas.surface.blit(cached, (0, 0))
 
 
 def draw_shadowed_rect(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     fill: tuple[int, int, int],
     *,
@@ -115,14 +113,14 @@ def draw_shadowed_rect(
 ) -> None:
     """Draw a rounded rectangle with a soft offset shadow."""
 
-    draw_shadow_rect(surface, rect.move(*shadow_offset), radius)
-    pygame.draw.rect(surface, fill, rect, border_radius=radius)
+    draw_shadow_rect(canvas, rect.move(*shadow_offset), radius)
+    canvas.rect(fill, rect, border_radius=radius)
     if border is not None:
-        pygame.draw.rect(surface, border, rect, 2, border_radius=radius)
+        canvas.rect(border, rect, 2, border_radius=radius)
 
 
 def draw_shadowed_polygon(
-    surface: pygame.Surface,
+    canvas: Canvas,
     points: list[tuple[int, int]],
     fill: tuple[int, int, int],
     *,
@@ -133,107 +131,73 @@ def draw_shadowed_polygon(
     """Draw a polygon that looks lifted from the wallpaper."""
 
     shadow_points = [(x + shadow_offset[0], y + shadow_offset[1]) for x, y in points]
-    draw_shadow_polygon(surface, shadow_points)
-    pygame.draw.polygon(surface, fill, points)
-    pygame.draw.polygon(surface, border, points, border_width)
+    draw_shadow_polygon(canvas, shadow_points)
+    canvas.polygon(fill, points)
+    canvas.polygon(border, points, border_width)
 
 
 def draw_shadow_rect(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     radius: int,
     color: tuple[int, int, int, int] = SHADOW,
 ) -> None:
-    """Blend a translucent rounded-rectangle shadow onto ``surface``.
+    """Blend a translucent rounded-rectangle shadow onto ``canvas``.
 
     Beginner note: ``pygame.draw`` ignores the alpha part of a colour when it
     draws straight onto an opaque surface such as the game window, so a
     "95/255 black" shadow would come out solid black. Drawing the shape on a
-    small transparent layer first and blitting that layer blends it instead.
+    small transparent layer first and laying that over the canvas blends it
+    instead (see ``Canvas.layer``).
     """
 
-    draw_translucent_rect(surface, rect, radius, color)
+    draw_translucent_rect(canvas, rect, radius, color)
 
 
 def draw_translucent_rect(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     radius: int,
     color: tuple[int, int, int, int],
 ) -> None:
-    """Blend a rounded rectangle of an RGBA ``color`` onto ``surface``.
+    """Blend a rounded rectangle of an RGBA ``color`` onto ``canvas``.
 
     Used for shadows and for see-through plates behind text on the wallpaper;
     see ``draw_shadow_rect`` for why the shape goes through a layer.
     """
 
-    # The layer depends only on the shape, not on where it is drawn, so one
-    # cached layer serves every rectangle of this size. Only a newly created
-    # (blank) layer needs the shape painted onto it.
-    key = ("rect", rect.size, radius, color)
-    fresh = key not in _SHADOW_CACHE
-    layer = _shadow_layer(key, rect.size)
-    if fresh:
-        pygame.draw.rect(layer, color, layer.get_rect(), border_radius=radius)
-    surface.blit(layer, rect.topleft)
+    with canvas.layer(rect) as layer:
+        layer.rect(color, rect, border_radius=radius)
 
 
 def draw_shadow_polygon(
-    surface: pygame.Surface,
+    canvas: Canvas,
     points: list[tuple[int, int]],
     color: tuple[int, int, int, int] = SHADOW,
 ) -> None:
-    """Blend a translucent polygon shadow onto ``surface`` (see ``draw_shadow_rect``)."""
+    """Blend a translucent polygon shadow onto ``canvas`` (see ``draw_shadow_rect``)."""
 
-    # Shift the points so the polygon's bounding box starts at (0, 0) on the
-    # layer; the layer is then blitted back at (left, top).
-    left = min(x for x, _ in points)
-    top = min(y for _, y in points)
-    local = tuple((x - left, y - top) for x, y in points)
-    size = (max(x for x, _ in local) + 1, max(y for _, y in local) + 1)
-    key = ("polygon", local, color)
-    fresh = key not in _SHADOW_CACHE
-    layer = _shadow_layer(key, size)
-    if fresh:
-        pygame.draw.polygon(layer, color, local)
-    surface.blit(layer, (left, top))
+    # The layer covers the polygon's bounding box. A polygon also paints the
+    # pixels of its last column and row, hence the + 1.
+    left, top = min(x for x, _ in points), min(y for _, y in points)
+    right, bottom = max(x for x, _ in points), max(y for _, y in points)
+    with canvas.layer(pygame.Rect(left, top, right - left + 1, bottom - top + 1)) as layer:
+        layer.polygon(color, points)
 
 
 def draw_shadow_ellipse(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     color: tuple[int, int, int, int] = PAWN_SHADOW,
 ) -> None:
-    """Blend a translucent oval shadow (under a pawn) onto ``surface``."""
+    """Blend a translucent oval shadow (under a pawn) onto ``canvas``."""
 
-    key = ("ellipse", rect.size, color)
-    fresh = key not in _SHADOW_CACHE
-    layer = _shadow_layer(key, rect.size)
-    if fresh:
-        pygame.draw.ellipse(layer, color, layer.get_rect())
-    surface.blit(layer, rect.topleft)
-
-
-def _shadow_layer(key: tuple, size: tuple[int, int]) -> pygame.Surface:
-    """Return the cached transparent layer for ``key``, creating a blank one if needed.
-
-    Beginner note: ``pygame.SRCALPHA`` gives the surface a per-pixel alpha
-    channel, so it starts fully transparent and keeps the alpha of whatever
-    is drawn on it; blitting it then blends with what is underneath. When the
-    cache reaches ``SHADOW_CACHE_LIMIT`` it is simply emptied and refilled.
-    """
-
-    layer = _SHADOW_CACHE.get(key)
-    if layer is None:
-        if len(_SHADOW_CACHE) >= SHADOW_CACHE_LIMIT:
-            _SHADOW_CACHE.clear()
-        layer = pygame.Surface((max(1, size[0]), max(1, size[1])), pygame.SRCALPHA)
-        _SHADOW_CACHE[key] = layer
-    return layer
+    with canvas.layer(rect) as layer:
+        layer.ellipse(color, rect)
 
 
 def draw_star(
-    surface: pygame.Surface,
+    canvas: Canvas,
     center: tuple[float, float],
     radius: int,
     color: tuple[int, int, int] = BOARD_EDGE,
@@ -253,12 +217,12 @@ def draw_star(
         active_radius = radius if index % 2 == 0 else radius * 0.45
         angle = -math.pi / 2 + index * math.pi / 5
         points.append((int(cx + math.cos(angle) * active_radius), int(cy + math.sin(angle) * active_radius)))
-    pygame.draw.polygon(surface, fill, points)
-    pygame.draw.polygon(surface, color, points, 2)
+    canvas.polygon(fill, points)
+    canvas.polygon(color, points, 2)
 
 
 def draw_arrow(
-    surface: pygame.Surface,
+    canvas: Canvas,
     center: tuple[float, float],
     angle: float,
     color: tuple[int, int, int],
@@ -283,16 +247,16 @@ def draw_arrow(
         tip[0] - math.cos(angle) * 9 + math.cos(angle - math.pi / 2) * 7,
         tip[1] - math.sin(angle) * 9 + math.sin(angle - math.pi / 2) * 7,
     )
-    pygame.draw.line(surface, color, _ipoint(tail), _ipoint(tip), 3)
-    pygame.draw.polygon(surface, color, [_ipoint(tip), _ipoint(left), _ipoint(right)])
+    canvas.line(color, _ipoint(tail), _ipoint(tip), 3)
+    canvas.polygon(color, [_ipoint(tip), _ipoint(left), _ipoint(right)])
 
 
 def draw_player_banner(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     color: tuple[int, int, int],
     text: str,
-    fonts: dict[str, pygame.font.Font],
+    fonts: dict[str, ScaledFont],
 ) -> None:
     """Draw the colored player tab used around the board and in the HUD.
 
@@ -300,20 +264,19 @@ def draw_player_banner(
     width, keeping ``BANNER_TEXT_PADDING`` clear at each end.
     """
 
-    draw_shadowed_rect(surface, rect, color, border=BOARD_EDGE, radius=8, shadow_offset=(0, 4))
+    draw_shadowed_rect(canvas, rect, color, border=BOARD_EDGE, radius=8, shadow_offset=(0, 4))
     text = ui.ellipsize(fonts["small"], text, rect.width - 2 * BANNER_TEXT_PADDING)
-    label = fonts["small"].render(text, True, readable_on(color))
-    surface.blit(label, label.get_rect(center=rect.center))
+    canvas.text(fonts["small"], text, rect.center, readable_on(color), center=True)
 
 
 def draw_token_pin(
-    surface: pygame.Surface,
+    canvas: Canvas,
     center: tuple[float, float],
     color: tuple[int, int, int],
     *,
     radius: int = 18,
     label: str | None = None,
-    fonts: dict[str, pygame.font.Font] | None = None,
+    fonts: dict[str, ScaledFont] | None = None,
 ) -> None:
     """Draw one glossy pawn shaped like a map pin.
 
@@ -325,25 +288,24 @@ def draw_token_pin(
     """
 
     cx, cy = int(center[0]), int(center[1])
-    draw_shadow_ellipse(surface, pygame.Rect(cx - radius, cy + radius // 2, radius * 2, radius))
+    draw_shadow_ellipse(canvas, pygame.Rect(cx - radius, cy + radius // 2, radius * 2, radius))
     pointer = [(cx, cy + radius + 13), (cx - radius + 5, cy + 6), (cx + radius - 5, cy + 6)]
-    pygame.draw.polygon(surface, darken(color, 35), pointer)
+    canvas.polygon(darken(color, 35), pointer)
     # Antialiased circles give the pawn's round head a smooth outline.
-    pygame.draw.aacircle(surface, WHITE, (cx, cy), radius + 4)
-    pygame.draw.aacircle(surface, darken(color, 20), (cx, cy), radius)
-    pygame.draw.aacircle(surface, color, (cx, cy - 2), radius - 4)
-    pygame.draw.aacircle(surface, brighten(color, 95), (cx - radius // 3, cy - radius // 3), max(4, radius // 4))
-    pygame.draw.aacircle(surface, BOARD_EDGE, (cx, cy), radius + 4, 2)
+    canvas.smooth_circle(WHITE, (cx, cy), radius + 4)
+    canvas.smooth_circle(darken(color, 20), (cx, cy), radius)
+    canvas.smooth_circle(color, (cx, cy - 2), radius - 4)
+    canvas.smooth_circle(brighten(color, 95), (cx - radius // 3, cy - radius // 3), max(4, radius // 4))
+    canvas.smooth_circle(BOARD_EDGE, (cx, cy), radius + 4, 2)
     if label and fonts is not None:
-        text = fonts["tiny"].render(label, True, readable_on(color))
-        surface.blit(text, text.get_rect(center=(cx, cy)))
+        canvas.text(fonts["tiny"], label, (cx, cy), readable_on(color), center=True)
 
 
 def draw_die_face(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     value: int | None,
-    fonts: dict[str, pygame.font.Font] | None = None,
+    fonts: dict[str, ScaledFont] | None = None,
 ) -> None:
     """Draw one rounded white die face showing ``value`` pips.
 
@@ -352,40 +314,39 @@ def draw_die_face(
     shared by the HUD tray and the radial board hub.
     """
 
-    pygame.draw.rect(surface, WHITE, rect, border_radius=10)
-    pygame.draw.rect(surface, BOARD_EDGE, rect, 3, border_radius=10)
+    canvas.rect(WHITE, rect, border_radius=10)
+    canvas.rect(BOARD_EDGE, rect, 3, border_radius=10)
     if value is None:
         if fonts is not None:
-            text = fonts["header"].render("-", True, BOARD_EDGE)
-            surface.blit(text, text.get_rect(center=rect.center))
+            canvas.text(fonts["header"], "-", rect.center, BOARD_EDGE, center=True)
         return
-    _draw_pips(surface, rect, value)
+    _draw_pips(canvas, rect, value)
 
 
 def draw_dice_tray(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     value: int | None,
-    fonts: dict[str, pygame.font.Font],
+    fonts: dict[str, ScaledFont],
     *,
     accent: tuple[int, int, int] = HUD_EDGE,
 ) -> None:
     """Draw the current die in a bright tray like a board-game control."""
 
-    draw_shadowed_rect(surface, rect, HUD_DARK, border=accent, radius=14, shadow_offset=(0, 5))
+    draw_shadowed_rect(canvas, rect, HUD_DARK, border=accent, radius=14, shadow_offset=(0, 5))
     # The die fills the tray's height, less a 9-pixel margin above and below,
     # but never more than a third of its width.
     die_size = min(rect.height - 18, rect.width // 3)
     die_rect = pygame.Rect(rect.x + 14, rect.centery - die_size // 2, die_size, die_size)
-    draw_die_face(surface, die_rect, value, fonts)
+    draw_die_face(canvas, die_rect, value, fonts)
 
 
 def draw_round_icon_button(
-    surface: pygame.Surface,
+    canvas: Canvas,
     rect: pygame.Rect,
     color: tuple[int, int, int],
     text: str,
-    fonts: dict[str, pygame.font.Font],
+    fonts: dict[str, ScaledFont],
 ) -> None:
     """Draw a compact pill button: Save, New and Sound on the play screen.
 
@@ -394,21 +355,20 @@ def draw_round_icon_button(
     """
 
     fill = darken(color, PILL_SHADE)
-    draw_shadowed_rect(surface, rect, fill, border=HUD_EDGE, radius=rect.height // 2)
-    image = fonts["button"].render(text, True, readable_on(fill))
-    surface.blit(image, image.get_rect(center=rect.center))
+    draw_shadowed_rect(canvas, rect, fill, border=HUD_EDGE, radius=rect.height // 2)
+    canvas.text(fonts["button"], text, rect.center, readable_on(fill), center=True)
 
 
-def _build_wallpaper(size: tuple[int, int]) -> pygame.Surface:
-    """Create a cached wallpaper surface for the requested window size.
+def _build_wallpaper(canvas: Canvas) -> pygame.Surface:
+    """Return a new wallpaper as large as the surface behind ``canvas``.
 
     The wallpaper is built in three layers: a vertical blue gradient, a
     checkerboard of faint mini-board stamps, and a soft glow on top. It is
     expensive to draw, so ``draw_ludo_wallpaper`` keeps the result for each
-    surface size and copies it from then on.
+    screen size and copies it from then on.
     """
 
-    width, height = size
+    size = width, height = canvas.surface.get_size()
     wallpaper = pygame.Surface(size)
     # Vertical gradient: one horizontal line per pixel row, blended from the
     # light blue at the top toward the deep blue at the bottom.
@@ -417,14 +377,17 @@ def _build_wallpaper(size: tuple[int, int]) -> pygame.Surface:
         color = _blend(WALLPAPER_BLUE, WALLPAPER_DEEP, amount * 0.88)
         pygame.draw.line(wallpaper, color, (0, y), (width, y))
 
-    # Faint mini-boards tiled in a checkerboard of two tints; the ranges start
-    # off-screen so partial stamps also fill the edges.
-    overlay = pygame.Surface(size, pygame.SRCALPHA)
-    for x in range(-180, width + 220, 240):
-        for y in range(-130, height + 180, 190):
+    # Faint mini-boards tiled in a checkerboard of two tints. They are placed
+    # in page coordinates, so they grow with the page, and they carry on
+    # beside it in fullscreen. Each range starts one whole tile before the
+    # visible area, so partial stamps also fill the edges.
+    overlay = Canvas(pygame.Surface(size, pygame.SRCALPHA), canvas.scale, canvas.offset)
+    area = canvas.visible_area()
+    for x in range(area.left // 240 * 240 - 180, area.right, 240):
+        for y in range(area.top // 190 * 190 - 130, area.bottom, 190):
             tint = WALLPAPER_TEAL if (x // 240 + y // 190) % 2 else (42, 85, 165)
             _draw_faint_board_stamp(overlay, (x, y), tint)
-    wallpaper.blit(overlay, (0, 0))
+    wallpaper.blit(overlay.surface, (0, 0))
     # The glow gets its own layer, blitted on top, so it tints the stamps
     # beneath it instead of replacing them (pygame.draw on an alpha surface
     # overwrites pixels rather than blending).
@@ -450,19 +413,19 @@ def _build_glow(size: tuple[int, int]) -> pygame.Surface:
     return layer
 
 
-def _draw_faint_board_stamp(surface: pygame.Surface, pos: tuple[int, int], color: tuple[int, int, int]) -> None:
+def _draw_faint_board_stamp(canvas: Canvas, pos: tuple[int, int], color: tuple[int, int, int]) -> None:
     """Draw a translucent mini Ludo board used as wallpaper texture."""
 
     x, y = pos
     board = pygame.Rect(x, y, 132, 132)
-    pygame.draw.rect(surface, (*darken(color, 30), 56), board, border_radius=10)
-    pygame.draw.rect(surface, (*brighten(color, 32), 34), board.inflate(-34, -34), border_radius=6)
+    canvas.rect((*darken(color, 30), 56), board, border_radius=10)
+    canvas.rect((*brighten(color, 32), 34), board.inflate(-34, -34), border_radius=6)
     for dx, dy in ((28, 28), (74, 28), (28, 74), (74, 74)):
-        pygame.draw.circle(surface, (*darken(color, 65), 58), (x + dx, y + dy), 14)
-    pygame.draw.rect(surface, (255, 255, 255, 30), (x + 42, y + 108, 48, 10), border_radius=3)
+        canvas.circle((*darken(color, 65), 58), (x + dx, y + dy), 14)
+    canvas.rect((255, 255, 255, 30), pygame.Rect(x + 42, y + 108, 48, 10), border_radius=3)
 
 
-def _draw_pips(surface: pygame.Surface, rect: pygame.Rect, value: int) -> None:
+def _draw_pips(canvas: Canvas, rect: pygame.Rect, value: int) -> None:
     """Draw standard die pips inside ``rect``.
 
     Each pip is listed as a (column, row) offset from the centre in quarter
@@ -481,7 +444,7 @@ def _draw_pips(surface: pygame.Surface, rect: pygame.Rect, value: int) -> None:
     pip_radius = max(3, rect.width // 11)
     for ox, oy in offsets[max(1, min(6, value))]:
         point = (rect.centerx + ox * rect.width // 4, rect.centery + oy * rect.height // 4)
-        pygame.draw.circle(surface, BOARD_EDGE, point, pip_radius)
+        canvas.circle(BOARD_EDGE, point, pip_radius)
 
 
 def _blend(a: tuple[int, int, int], b: tuple[int, int, int], amount: float) -> tuple[int, int, int]:

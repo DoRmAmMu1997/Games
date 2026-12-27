@@ -8,10 +8,14 @@ and lifetime stats under ``%APPDATA%\\Ludo``. It never decides a rule itself.
 The app has three screens, held in ``LudoApp.screen``: ``"setup"`` (choose
 players and house rules), ``"playing"`` and ``"over"`` (final ranking).
 
-Beginner note: everything is drawn onto a fixed 1280x900 "logical" canvas and
-then scaled to the real window. Layout constants below are therefore in
-logical pixels, and mouse positions are converted back into logical pixels
-before they are compared with buttons.
+Beginner note: everything is laid out on a fixed 1280x900 "logical" page.
+``canvas.Canvas`` draws that page at the window's (or, in fullscreen, the
+screen's) real resolution, so text stays sharp at any size. Layout constants
+below are therefore in logical pixels, and mouse positions are converted back
+into logical pixels before they are compared with buttons.
+
+F11, Alt+Enter or the setup screen's button switch between the window and the
+whole screen; the choice is saved as ``"fullscreen"`` in the stats file.
 
 Sound: ``audio.py`` synthesises every effect and the music; this shell plays
 them for the engine's events (``event_sounds``), token hops and buttons.
@@ -45,6 +49,7 @@ import ui
 import visual_theme as theme
 from board import BoardLayout
 from board_render import BoardRenderer
+from canvas import Canvas
 from game import LudoGame, LudoRules
 from models import Move
 from settings import (
@@ -154,6 +159,10 @@ SETUP_START_Y = SETUP_RESUME_Y + SETUP_ACTION_HEIGHT + SETUP_ACTION_BUTTON_GAP
 # the corner beside the "Setup" title. 136 px holds "Sound: Off" (117 px in
 # DejaVu Sans Bold, the widest font seen) with 9 px to spare each side.
 SETUP_SOUND_RECT = pygame.Rect(SCREEN_WIDTH - 168, 68, 136, 34)
+# The panel has no room left for the Fullscreen toggle, so it sits on the
+# wallpaper, centred under the board previews' captions. 216 px holds
+# "Fullscreen: Off" (177 px in DejaVu Sans Bold) and lines up with a preview.
+SETUP_FULLSCREEN_RECT = pygame.Rect(SETUP_TITLE_CENTER[0] - 108, 660, 216, 38)
 WINDOW_FIT_PADDING = 8
 PLAY_SAVE_RECT = pygame.Rect(34, 794, 136, 38)
 PLAY_PILL_HOVER_BRIGHTEN = 28  # a hovered Save/New pill lights up by this much
@@ -417,6 +426,54 @@ def _window_chrome_size() -> tuple[int, int]:
     return 0, 0
 
 
+def _display_scale() -> float:
+    """Return how much Windows enlarges this display (1.5 for "150%"), or 1.0 elsewhere.
+
+    Beginner note: on a high-resolution screen Windows shows everything
+    larger. A program that does not say it can cope is drawn small and then
+    blown up, which blurs it. ``main`` asks SDL to declare this game
+    "DPI aware", so it gets the real pixels and must do the enlarging itself.
+    96 dots per inch is what Windows calls 100%.
+    """
+
+    if sys.platform == "win32":
+        try:
+            return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+        except (AttributeError, OSError):
+            pass  # older than Windows 10: carry on unscaled
+    return 1.0
+
+
+def _window_size(
+    available_size: tuple[int, int],
+    chrome_size: tuple[int, int],
+    display_scale: float,
+) -> tuple[int, int]:
+    """Return the window size in real pixels: what ``_fit_window_size`` picks, times the display's scale.
+
+    The fit is worked out in Windows' enlarged units, so the window covers the
+    same part of the screen at any display scale and only gains detail.
+    """
+
+    def enlarged_units(size: tuple[int, int]) -> tuple[int, int]:
+        """Convert real pixels into the display's enlarged units."""
+
+        return int(size[0] / display_scale), int(size[1] / display_scale)
+
+    width, height = _fit_window_size(enlarged_units(available_size), enlarged_units(chrome_size))
+    return round(width * display_scale), round(height * display_scale)
+
+
+def _page_rect(surface_size: tuple[int, int]) -> pygame.Rect:
+    """Return where the page goes on a surface: as large as fits in its proportions, and centred."""
+
+    width, height = surface_size
+    scale = min(width / SCREEN_WIDTH, height / SCREEN_HEIGHT)
+    page = pygame.Rect(0, 0, round(SCREEN_WIDTH * scale), round(SCREEN_HEIGHT * scale))
+    page.center = (width // 2, height // 2)
+    return page
+
+
 def _log_error(error: Exception) -> None:
     """Write save/load failures to a small per-user error log.
 
@@ -471,14 +528,16 @@ def load_stats() -> dict:
     Returns a dict with ``games``, ``human_wins``, ``ai_wins``,
     ``turn_total``, ``by_player_count`` (games per board size, keyed by
     the strings "4", "5" and "6", because JSON object keys are always
-    strings) and ``sound`` (the player's sound on/off choice).
+    strings), and ``sound`` and ``fullscreen`` (the player's on/off choices).
 
     A missing or unreadable file simply gives the all-zero defaults. Values
     read from the file are merged over the defaults, so older files that
     lack a field still work, and every counter is passed through
     ``_stat_count`` so one damaged value is reset to 0 instead of crashing
     the game-over screen. ``sound`` stays on unless the file holds a real
-    JSON ``false``, so a damaged value can never silence the game.
+    JSON ``false``, and ``fullscreen`` stays off unless it holds a real JSON
+    ``true``, so a damaged value can neither silence the game nor take over
+    the screen.
     """
 
     defaults: dict[str, Any] = {
@@ -488,6 +547,7 @@ def load_stats() -> dict:
         "turn_total": 0,
         "by_player_count": {"4": 0, "5": 0, "6": 0},
         "sound": True,
+        "fullscreen": False,
     }
     try:
         data = json.loads(STATS_PATH.read_text(encoding="utf-8"))
@@ -508,6 +568,7 @@ def load_stats() -> dict:
     for key in buckets:
         buckets[key] = _stat_count(buckets[key], f"by_player_count[{key}]")
     defaults["sound"] = defaults["sound"] is not False
+    defaults["fullscreen"] = defaults["fullscreen"] is True
     return defaults
 
 
@@ -593,8 +654,11 @@ class LudoApp:
             drawn and which buttons exist.
         game / renderer: The active ``LudoGame`` and its ``BoardRenderer``,
             or ``None`` before the first game starts.
-        window: The fixed-size logical canvas everything is drawn on;
-            ``screen_surface`` is the real (possibly smaller) OS window.
+        window: The ``Canvas`` everything is drawn on, in logical pixels.
+        viewport: Where the logical page sits on the real window or screen.
+        fullscreen: True while the game covers the whole screen.
+        backdrop: The finished picture of the wallpaper and the empty board,
+            or ``None`` until a game draws it (see ``_draw_backdrop``).
         visible_moves: The human player's legal moves for the current roll,
             shared by highlights, move buttons, number keys and clicks.
         total_players, human_count, ai_profile_index, rule_*: The setup
@@ -604,7 +668,8 @@ class LudoApp:
         sounds: The ``audio.SoundBank`` of effects (silent without a mixer).
         music: The ``audio.MusicPlayer`` looping the folk tune.
         ai_timer: Milliseconds since the last AI action, used to pace AI turns.
-        stats: Lifetime stats loaded from disk, plus the ``"sound"`` setting.
+        stats: Lifetime stats loaded from disk, plus the ``"sound"`` and
+            ``"fullscreen"`` settings.
     """
 
     def __init__(self, persist: bool = True) -> None:
@@ -616,15 +681,13 @@ class LudoApp:
         """
 
         self.persist = persist
-        self.window_size = _fit_window_size(_desktop_work_area_size(), _window_chrome_size())
-        self.screen_surface = pygame.display.set_mode(self.window_size)
+        self.stats = load_stats()
+        self.preview_cache: dict[int, pygame.Surface] = {}
+        # The autotest (``persist=False``) must never take over the screen.
+        self._open_display(fullscreen=persist and self.stats["fullscreen"])
         pygame.display.set_caption(WINDOW_TITLE)
         pygame.display.set_icon(_load_icon())
-        # The logical canvas. ``convert()`` stores it in the window's pixel
-        # format, which makes copying it to the screen each frame faster.
-        self.window = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
         self.clock = pygame.time.Clock()
-        self.fonts = ui.make_fonts()
         self.running = True
         # Every effect is synthesised once here from the recipes in settings.
         self.sounds = audio.SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
@@ -652,7 +715,6 @@ class LudoApp:
         self.rule_home_bonus = True
         self.rule_three_sixes = True
 
-        self.stats = load_stats()
         # A saved "sound": false silences the bank and the music from the first frame.
         self._apply_sound_setting()
         self.stats_recorded = False
@@ -666,9 +728,46 @@ class LudoApp:
         # Per token, the pitch step of its next hop sound, or None while it
         # is sliding (to or from the yard) rather than hopping.
         self.token_hops: dict[tuple[int, int], int | None] = {}
-        self.preview_cache: dict[int, pygame.Surface] = {}
         self.message = "Choose a table and start the race."
         self.saved_turns_taken: int | None = None
+
+    def _open_display(self, fullscreen: bool) -> None:
+        """Open the window, or the whole screen, and fit the page and the fonts to it.
+
+        If the display refuses fullscreen, the game stays in its window: a
+        failed switch must never cost the player their game.
+        """
+
+        surface = None
+        if fullscreen:
+            try:
+                # (0, 0) means "the size the desktop already has", so the
+                # monitor never changes resolution and Alt+Tab stays instant.
+                surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            except pygame.error as error:
+                if self.persist:
+                    _log_error(error)
+        self.fullscreen = surface is not None
+        if surface is None:
+            surface = pygame.display.set_mode(
+                _window_size(_desktop_work_area_size(), _window_chrome_size(), _display_scale()))
+        self.viewport = _page_rect(surface.get_size())
+        scale = self.viewport.width / SCREEN_WIDTH
+        self.window = Canvas(surface, scale, self.viewport.topleft)
+        self.fonts = ui.make_fonts(scale)
+        # Pictures made for the old size are of no use any more.
+        self.backdrop: pygame.Surface | None = None  # see _draw_backdrop
+        self.preview_cache.clear()
+
+    def _toggle_fullscreen(self) -> None:
+        """Switch between the window and the whole screen, and remember the choice in stats.json."""
+
+        self._open_display(not self.fullscreen)
+        # Store what really happened, not what was asked for: the display may
+        # have refused.
+        self.stats["fullscreen"] = self.fullscreen
+        if self.persist:
+            save_stats(self.stats)
 
     @property
     def sound_on(self) -> bool:
@@ -712,9 +811,9 @@ class LudoApp:
 
         It contains the -/+ steppers for total and human players, the </>
         stepper for the AI profile, the four house-rule toggles, Start Game,
-        Resume Saved Game (disabled without a save), Quit and the Sound
-        toggle under it. Each button's
-        ``key`` is handled by ``_on_setup_button``.
+        Resume Saved Game (disabled without a save), Quit, the Sound toggle
+        under it and the Fullscreen toggle. Each button's ``key`` is handled
+        by ``_on_button`` or ``_on_setup_button``.
         """
 
         # The three option rows share one helper, so their buttons line up.
@@ -756,6 +855,7 @@ class LudoApp:
             ),
             ui.Button(pygame.Rect(SCREEN_WIDTH - 132, 24, 100, 36), "Quit", "quit"),
             ui.Button(SETUP_SOUND_RECT, _toggle_label("Sound", self.sound_on), "toggle_sound"),
+            ui.Button(SETUP_FULLSCREEN_RECT, _toggle_label("Fullscreen", self.fullscreen), "toggle_fullscreen"),
         ]
 
     def run(self, max_frames: int | None = None) -> None:
@@ -763,7 +863,7 @@ class LudoApp:
 
         Beginner note: a game loop repeats the same four steps about ``FPS``
         times a second: handle input events, update the state (timers, AI,
-        animation), draw the next picture off-screen, then ``flip`` it onto
+        animation), draw the next picture, then ``flip`` it onto
         the display. ``clock.tick(FPS)`` sleeps just long enough to keep that
         pace and remembers how long the frame took.
 
@@ -778,32 +878,24 @@ class LudoApp:
             for event in pygame.event.get():
                 # Pygame delivers every input event through this queue. The app
                 # translates those low-level events into game actions below.
-                if event.type == pygame.QUIT:
-                    self.running = False
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    self._handle_click(self._window_to_logical(event.pos))
-                elif event.type == pygame.KEYDOWN:
-                    self._handle_key(event)
+                self._handle_event(event)
 
             self._update(autotest)
             self._draw()
-            self._present()
             pygame.display.flip()
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 break
 
-    def _present(self) -> None:
-        """Scale the logical canvas onto the actual OS window.
+    def _handle_event(self, event: pygame.event.Event) -> None:
+        """Turn one pygame event into a click, a key press, or the end of the game."""
 
-        When the window is full size the canvas is copied as-is; otherwise
-        ``smoothscale`` shrinks it with filtering so text stays readable.
-        """
-
-        if self.window_size == (SCREEN_WIDTH, SCREEN_HEIGHT):
-            self.screen_surface.blit(self.window, (0, 0))
-        else:
-            pygame.transform.smoothscale(self.window, self.window_size, self.screen_surface)
+        if event.type == pygame.QUIT:
+            self.running = False
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._handle_click(self._window_to_logical(event.pos))
+        elif event.type == pygame.KEYDOWN:
+            self._handle_key(event)
 
     def _logical_mouse_pos(self) -> tuple[int, int]:
         """Return mouse position in the same coordinates used by buttons."""
@@ -811,9 +903,14 @@ class LudoApp:
         return self._window_to_logical(pygame.mouse.get_pos())
 
     def _window_to_logical(self, pos: tuple[int, int]) -> tuple[int, int]:
-        """Convert a real-window coordinate into the fixed logical layout."""
+        """Convert a real-window coordinate into the fixed logical layout.
 
-        return _window_to_logical_point(pos, self.window_size)
+        In fullscreen the page is centred, so its corner is not the screen's:
+        measure from the page's corner first, then undo the scale.
+        """
+
+        corner = self.viewport.topleft
+        return _window_to_logical_point((pos[0] - corner[0], pos[1] - corner[1]), self.viewport.size)
 
     def start_game(self, game: LudoGame) -> None:
         """Switch from setup into a playable game.
@@ -826,6 +923,7 @@ class LudoApp:
 
         self.game = game
         self.renderer = BoardRenderer(game.layout)
+        self.backdrop = None  # the new game may use another board
         self.screen = "playing"
         self.active_field = None
         self.stats_recorded = False
@@ -882,13 +980,17 @@ class LudoApp:
     def _handle_key(self, event: pygame.event.Event) -> None:
         """Route keyboard shortcuts for setup typing and human turns.
 
-        Ctrl+M switches sound off and on, on every screen (even while a
-        name field has focus, so plain M still types). Escape saves and
+        F11 or Alt+Enter switches fullscreen, and Ctrl+M switches sound off
+        and on, on every screen (even while a name field has focus, so plain
+        M and Enter keep their meaning there). Escape saves and
         returns to setup during a game, and quits from any other screen.
         While a setup name field has focus, keys type into it. On a human
         turn, R rolls and 1-4 pick the matching move button.
         """
 
+        if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
+            self._toggle_fullscreen()
+            return
         if event.key == pygame.K_m and event.mod & pygame.KMOD_CTRL:
             self._toggle_sound()
             return
@@ -937,12 +1039,14 @@ class LudoApp:
     def _on_button(self, key: str) -> None:
         """Dispatch a clicked button key to the active screen.
 
-        The Sound toggle works the same on every screen, so it is handled
-        here first.
+        The Sound and Fullscreen toggles do not depend on the screen, so they
+        are handled here first.
         """
 
         if key == "toggle_sound":
             self._toggle_sound()
+        elif key == "toggle_fullscreen":
+            self._toggle_fullscreen()
         elif self.screen == "setup":
             self._on_setup_button(key)
         elif self.screen == "playing":
@@ -1377,15 +1481,33 @@ class LudoApp:
             clear_saved_game()
 
     def _draw(self) -> None:
-        """Clear the window and draw whichever screen is active."""
+        """Paint the background, then draw whichever screen is active."""
 
+        if self.screen == "playing" and self.renderer is not None:
+            self._draw_backdrop(self.renderer)
+            self._draw_playing()
+            return
         theme.draw_ludo_wallpaper(self.window)
         if self.screen == "setup":
             self._draw_setup()
-        elif self.screen == "playing":
-            self._draw_playing()
         else:
             self._draw_game_over()
+
+    def _draw_backdrop(self, renderer: BoardRenderer) -> None:
+        """Draw what stays the same during a game: the wallpaper and the empty board.
+
+        Beginner note: these never change, yet they are most of the picture, so
+        they are drawn once and kept; every later frame just copies that
+        picture, which is much faster on a large screen. ``_open_display`` and
+        ``start_game`` forget it, because a new display needs it at a new size
+        and a new game may use another board.
+        """
+
+        if self.backdrop is None:
+            theme.draw_ludo_wallpaper(self.window)
+            renderer.draw_static(self.window)
+            self.backdrop = self.window.surface.copy()
+        self.window.surface.blit(self.backdrop, (0, 0))
 
     def _draw_setup(self) -> None:
         """Draw the setup screen, including preview boards and controls.
@@ -1427,8 +1549,8 @@ class LudoApp:
             # one gets a colored border so typing focus is visible.
             rect = _name_rect(index)
             color = seat_colors(self.total_players)[index]
-            pygame.draw.rect(self.window, PANEL_CARD, rect, border_radius=6)
-            pygame.draw.rect(self.window, color if self.active_field == index else PANEL_EDGE, rect, 2, border_radius=6)
+            self.window.rect(PANEL_CARD, rect, border_radius=6)
+            self.window.rect(color if self.active_field == index else PANEL_EDGE, rect, 2, border_radius=6)
             text_pos = (rect.x + SETUP_NAME_TEXT_PADDING, rect.y + 4)
             ui.draw_text(self.window, self.fonts["body"], self.name_fields[index], text_pos, WHITE)
 
@@ -1459,7 +1581,7 @@ class LudoApp:
         ui.draw_text(self.window, self.fonts["header"], value, row.value_center, WHITE, center=True)
 
     def _board_preview(self, total_players: int) -> pygame.Surface:
-        """Return a cached true-to-life thumbnail of one board shape.
+        """Return a cached true-to-life thumbnail of one board shape, at its real size on the screen.
 
         Beginner note: ``subsurface`` is a window onto part of a surface that
         shares its pixels; ``copy()`` makes it an independent image before it
@@ -1470,14 +1592,17 @@ class LudoApp:
         if cached is None:
             # Render the real board once at full logical size, then crop the
             # board area and shrink it. The preview is therefore always an
-            # honest picture of the layout the player is about to get.
-            canvas = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+            # honest picture of the layout the player is about to get. Even on
+            # a 4K screen a thumbnail (518 pixels) is smaller than the crop,
+            # so it is never stretched.
+            canvas = Canvas(pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)))
             theme.draw_ludo_wallpaper(canvas)
             renderer = BoardRenderer(BoardLayout.for_player_count(total_players))
             renderer.draw_static(canvas)
             crop = pygame.Rect(120, 90, 660, 660) if total_players == 4 else pygame.Rect(95, 55, 710, 710)
-            board = canvas.subsurface(crop).copy()
-            cached = pygame.transform.smoothscale(board, (PREVIEW_SIZE, PREVIEW_SIZE))
+            board = canvas.surface.subsurface(crop).copy()
+            size = round(PREVIEW_SIZE * self.window.scale)
+            cached = pygame.transform.smoothscale(board, (size, size))
             self.preview_cache[total_players] = cached
         return cached
 
@@ -1489,12 +1614,12 @@ class LudoApp:
         """
 
         for count, center in zip((4, 5, 6), PREVIEW_CENTERS, strict=True):
-            thumb = self._board_preview(count)
-            rect = thumb.get_rect(center=center)
-            self.window.blit(thumb, rect)
+            rect = pygame.Rect(0, 0, PREVIEW_SIZE, PREVIEW_SIZE)
+            rect.center = center
+            self.window.picture(self._board_preview(count), rect.topleft)
             selected = count == self.total_players
             border = GOLD if selected else PANEL_EDGE
-            pygame.draw.rect(self.window, border, rect.inflate(10, 10), 4 if selected else 2, border_radius=10)
+            self.window.rect(border, rect.inflate(10, 10), 4 if selected else 2, border_radius=10)
             ui.draw_text(
                 self.window,
                 self.fonts["small"],
@@ -1505,14 +1630,14 @@ class LudoApp:
             )
 
     def _draw_playing(self) -> None:
-        """Draw the board, themed HUD, action buttons, and legal highlights."""
+        """Draw the pawns and highlights on the board, the themed HUD and the action buttons."""
 
         if self.game is None or self.renderer is None:
             return
         # Recompute visible moves before drawing so the highlights and click
         # targets always match the latest engine state.
         self._refresh_visible_moves()
-        self.renderer.draw(self.window, self.game, self.fonts, self.visible_moves, self.token_pixels)
+        self.renderer.draw_live(self.window, self.game, self.fonts, self.visible_moves, self.token_pixels)
 
         self._draw_world_hud()
         self.buttons = self._buttons_for_screen()
@@ -1595,7 +1720,7 @@ class LudoApp:
             rect = _roster_chip_rect(index)
             border = player.color if index == self.game.current else PANEL_EDGE
             theme.draw_shadowed_rect(self.window, rect, theme.HUD_DARK, border=border, radius=12, shadow_offset=(0, 4))
-            pygame.draw.circle(self.window, player.color, (rect.x + 22, rect.centery), 12)
+            self.window.circle(player.color, (rect.x + 22, rect.centery), 12)
             text_x = rect.x + PLAY_ROSTER_TEXT_X
             text_right = rect.right - PLAY_ROSTER_TEXT_PADDING
             name_y = rect.centery - block_height // 2
@@ -1846,6 +1971,11 @@ def main() -> None:
     is always closed cleanly.
     """
 
+    # Ask for real pixels on a scaled Windows display (see ``_display_scale``).
+    # SDL reads this when pygame starts, and other systems ignore it. "system"
+    # rather than "permonitor": with the latter SDL resizes the window by
+    # itself whenever it is dragged to a screen with a different scale.
+    os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "system")
     audio.init_mixer()
     pygame.init()
     audio.reserve_channels()
