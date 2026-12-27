@@ -272,6 +272,23 @@ def _window_size(
     return round(width * display_scale), round(height * display_scale)
 
 
+def _window_scale(
+    available_size: tuple[int, int],
+    chrome_size: tuple[int, int],
+    display_scale: float,
+) -> float:
+    """Return how much larger than its layout size the window is drawn on this desktop.
+
+    That is the display's own scale. On a desktop so large that whole pages
+    fit into it more than once in both directions, such as a 4K screen without
+    display scaling, the page is doubled as well, or the window would look
+    lost there.
+    """
+    across = (available_size[0] - chrome_size[0]) / display_scale // SCREEN_WIDTH
+    down = (available_size[1] - chrome_size[1]) / display_scale // SCREEN_HEIGHT
+    return display_scale * max(1, min(across, down))
+
+
 def _page_rect(surface_size: tuple[int, int]) -> pygame.Rect:
     """Return where the page goes on a surface: as large as fits in its proportions, and centred."""
     width, height = surface_size
@@ -531,8 +548,9 @@ class MonopolyApp:
                     _log_error(error)
         self.fullscreen = surface is not None
         if surface is None:
+            desktop, chrome = _desktop_work_area_size(), _window_chrome_size()
             surface = pygame.display.set_mode(
-                _window_size(_desktop_work_area_size(), _window_chrome_size(), _display_scale()))
+                _window_size(desktop, chrome, _window_scale(desktop, chrome, _display_scale())))
         self.viewport = _page_rect(surface.get_size())
         scale = self.viewport.width / SCREEN_WIDTH
         self.window = Canvas(surface, scale, self.viewport.topleft)

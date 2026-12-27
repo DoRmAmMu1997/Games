@@ -320,6 +320,30 @@ class DisplayScaleTests(FullscreenTestCase):
         self.assertEqual(main._window_size((3840, 2100), (32, 80), 2.0), (2 * SCREEN_WIDTH, 2 * SCREEN_HEIGHT))
         self.assertEqual(main._display_scale(), 1.0)  # not Windows: nothing to correct
 
+    def test_a_very_large_desktop_gets_a_window_twice_the_size(self) -> None:
+        """Where two whole pages fit side by side and on top of each other, the window is doubled.
+
+        A 1280x880 window looks lost on a 4K screen that is not scaled.
+        """
+
+        for desktop, chrome, scale, expected in (
+            ((1920, 1040), (16, 39), 1.0, 1.0),
+            ((2560, 1400), (16, 39), 1.0, 1.0),  # wide enough for two, but not tall enough
+            ((3840, 2120), (16, 39), 1.0, 2.0),
+            ((3840, 2100), (24, 58), 1.5, 1.5),  # 2560x1400 in the display's enlarged units
+            ((1366, 728), (16, 39), 1.0, 1.0),
+        ):
+            with self.subTest(desktop=desktop, scale=scale):
+                self.assertEqual(main._window_scale(desktop, chrome, scale), expected)
+
+    def test_the_window_opens_at_that_size(self) -> None:
+        """The app really uses it, and the page fills the larger window."""
+
+        with mock.patch.object(main, "_desktop_work_area_size", return_value=(3840, 2120)):
+            app = main.MonopolyApp(persist=False)
+        self.assertEqual(self.modes[-1], ((2 * SCREEN_WIDTH, 2 * SCREEN_HEIGHT), 0))
+        self.assertEqual(app.window.scale, 2.0)
+
     def test_the_display_scale_is_read_from_windows(self) -> None:
         """144 dots per inch is 150%; a Windows too old for the call counts as 100%."""
 
