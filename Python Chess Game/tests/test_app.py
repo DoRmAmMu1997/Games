@@ -564,7 +564,7 @@ class DrawOfferTests(AppTestCase):
         app._draw()
         # A point just inside the button's corner is clear of its label, so the
         # pixel there shows the button's own colour.
-        corner = app.window._point((accept.rect.x + 12, accept.rect.y + 12))
+        corner = app.window.real_point((accept.rect.x + 12, accept.rect.y + 12))
         self.assertEqual(app.window.surface.get_at(corner)[:3], GOLD)
         self.press_button(app, "accept_draw")
         self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
@@ -1384,7 +1384,7 @@ class EvaluationBarTests(AppTestCase):
             app._draw()
             with self.subTest(flipped=flipped):
                 for y, colour in ((white_end, BAR_WHITE), (bar.centery, BAR_WHITE), (black_end, BAR_BLACK)):
-                    self.assertEqual(app.window.surface.get_at(app.window._point((bar.centerx, y)))[:3], colour)
+                    self.assertEqual(app.window.surface.get_at(app.window.real_point((bar.centerx, y)))[:3], colour)
 
     def test_scores_read_like_sentences(self) -> None:
         """Nobody should need to know what a centipawn is."""

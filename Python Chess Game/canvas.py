@@ -72,7 +72,7 @@ class Canvas:
         self.offset = offset
 
     # ------------------------------------------------------- page to pixels
-    def _point(self, point: Point) -> tuple[int, int]:
+    def real_point(self, point: Point) -> tuple[int, int]:
         """Return the real pixel of a page point."""
 
         return (self.offset[0] + round(point[0] * self.scale), self.offset[1] + round(point[1] * self.scale))
@@ -82,7 +82,7 @@ class Canvas:
 
         return max(1, round(length * self.scale)) if length else 0
 
-    def _rect(self, rect: pygame.Rect) -> pygame.Rect:
+    def real_rect(self, rect: pygame.Rect) -> pygame.Rect:
         """Return the real rectangle of a page rectangle.
 
         Both corners are rounded, not one corner and the size: two squares
@@ -90,8 +90,8 @@ class Canvas:
         no gap or overlap from rounding.
         """
 
-        left, top = self._point(rect.topleft)
-        right, bottom = self._point(rect.bottomright)
+        left, top = self.real_point(rect.topleft)
+        right, bottom = self.real_point(rect.bottomright)
         return pygame.Rect(left, top, right - left, bottom - top)
 
     # -------------------------------------------------------------- shapes
@@ -103,23 +103,23 @@ class Canvas:
     def rect(self, colour: Colour, rect: pygame.Rect, width: int = 0, border_radius: int = 0) -> None:
         """Draw a rectangle: filled, or an outline ``width`` thick."""
 
-        pygame.draw.rect(self.surface, colour, self._rect(rect), self._length(width),
+        pygame.draw.rect(self.surface, colour, self.real_rect(rect), self._length(width),
                          border_radius=self._length(border_radius))
 
     def circle(self, colour: Colour, centre: Point, radius: float, width: int = 0) -> None:
         """Draw a circle: filled, or a ring ``width`` thick."""
 
-        pygame.draw.circle(self.surface, colour, self._point(centre), self._length(radius), self._length(width))
+        pygame.draw.circle(self.surface, colour, self.real_point(centre), self._length(radius), self._length(width))
 
     def line(self, colour: Colour, start: Point, end: Point, width: int) -> None:
         """Draw a straight line."""
 
-        pygame.draw.line(self.surface, colour, self._point(start), self._point(end), self._length(width))
+        pygame.draw.line(self.surface, colour, self.real_point(start), self.real_point(end), self._length(width))
 
     def polygon(self, colour: Colour, points: Sequence[Point]) -> None:
         """Draw a filled polygon."""
 
-        pygame.draw.polygon(self.surface, colour, [self._point(point) for point in points])
+        pygame.draw.polygon(self.surface, colour, [self.real_point(point) for point in points])
 
     @contextlib.contextmanager
     def layer(self, rect: pygame.Rect) -> Iterator[Canvas]:
@@ -134,7 +134,7 @@ class Canvas:
         # The layer is only as big as ``rect``. Shifting its offset by the same
         # amount makes page coordinates land in the right place on the small
         # surface.
-        area = self._rect(rect)
+        area = self.real_rect(rect)
         overlay = pygame.Surface(area.size, pygame.SRCALPHA)
         yield Canvas(overlay, self.scale, (self.offset[0] - area.x, self.offset[1] - area.y))
         self.surface.blit(overlay, area)
@@ -143,7 +143,7 @@ class Canvas:
     def piece(self, piece: int, topleft: Point, size: int) -> None:
         """Draw a chess piece in the ``size`` x ``size`` box at ``topleft``, rendered at its real size."""
 
-        self.surface.blit(piece_surface(piece, self._length(size)), self._point(topleft))
+        self.surface.blit(piece_surface(piece, self._length(size)), self.real_point(topleft))
 
     def text(self, font: ScaledFont, text: str, pos: Point, colour: tuple[int, int, int], *,
              center: bool = False) -> None:
@@ -151,5 +151,5 @@ class Canvas:
 
         # The picture is already full size, so only its position is scaled.
         image = font.render(text, colour)
-        where = self._point(pos)
+        where = self.real_point(pos)
         self.surface.blit(image, image.get_rect(center=where) if center else image.get_rect(topleft=where))
