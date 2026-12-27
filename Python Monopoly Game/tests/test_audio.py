@@ -945,9 +945,9 @@ class SoundSettingTests(unittest.TestCase):
     def test_sound_is_on_without_a_saved_choice(self) -> None:
         """A missing options file, or one without the key, leaves sound on."""
 
-        self.assertEqual(main.load_options(), {"sound": True})
+        self.assertEqual(main.load_options(), {"sound": True, "fullscreen": False})
         self.write_options('{"other": 1}')
-        self.assertEqual(main.load_options(), {"sound": True})
+        self.assertEqual(main.load_options(), {"sound": True, "fullscreen": False})
 
     def test_only_a_real_false_turns_sound_off(self) -> None:
         """JSON false mutes; damaged values and files fall back to on (and damaged files are logged)."""
@@ -1024,11 +1024,11 @@ class SoundSettingTests(unittest.TestCase):
         self.assertFalse(app.sound_on)
 
     def test_other_keys_keep_their_jobs(self) -> None:
-        """F11 still toggles fullscreen and R still rolls on a human turn."""
+        """F11 only switches fullscreen, and R still rolls on a human turn."""
 
         app, _bank, _music = self.make_app()
         game = self.start_human_game(app)
-        with mock.patch.object(main.pygame.display, "toggle_fullscreen") as toggle:
+        with mock.patch.object(app, "_toggle_fullscreen") as toggle:
             self.press(app, pygame.K_F11)
         toggle.assert_called_once_with()
         self.press(app, pygame.K_r)
@@ -1086,10 +1086,10 @@ class SoundSettingTests(unittest.TestCase):
 
         app, _bank, _music = self.make_app(persist=True)
         self.press(app, pygame.K_m, ctrl=True)
-        self.assertEqual(json.loads(self.options_path.read_text(encoding="utf-8")), {"sound": False})
+        self.assertIs(json.loads(self.options_path.read_text(encoding="utf-8"))["sound"], False)
         self.assertTrue(main.MonopolyApp(persist=False).sounds.muted)
         self.press(app, pygame.K_m, ctrl=True)
-        self.assertEqual(json.loads(self.options_path.read_text(encoding="utf-8")), {"sound": True})
+        self.assertIs(json.loads(self.options_path.read_text(encoding="utf-8"))["sound"], True)
 
     def test_choice_leaves_the_stats_alone(self) -> None:
         """Saving the sound choice writes only options.json; stats.json keeps its fixed keys."""

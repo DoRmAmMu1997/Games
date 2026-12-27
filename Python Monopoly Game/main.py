@@ -15,17 +15,26 @@ them for the engine's events (``event_sounds``), token hops and button
 clicks, loops the swing tune, and ends each game with a win or lose jingle.
 Ctrl+M, or a Sound button, switches all sound off and on; the choice is
 saved as ``"sound"`` in options.json.
+
+Display: everything is laid out on a fixed 1280x880 page, and
+``canvas.Canvas`` draws that page at the window's (or, in fullscreen, the
+screen's) real resolution, so text stays sharp at any size. Mouse positions
+are converted back into page coordinates before anything looks at them. F11,
+Alt+Enter or the setup screen's button switch between the window and the
+whole screen; the choice is saved as ``"fullscreen"`` in options.json.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import random
 import sys
 import time
 from collections.abc import Callable
+from ctypes import wintypes
 from pathlib import Path
 from typing import Literal
 
@@ -36,6 +45,7 @@ import audio
 import board_render
 import ui
 from board_data import THEME_ORDER
+from canvas import Canvas
 from game import MonopolyGame, TradeOffer
 from settings import (
     AI_TURN_DELAY_MS,
@@ -54,6 +64,7 @@ from settings import (
     SFX_RECIPES,
     STATS_PATH,
     TOKEN_HOP_SPEED,
+    WINDOW_FIT_PADDING,
     WINDOW_TITLE,
     music_notes,
 )
@@ -143,6 +154,134 @@ def _resource_path(name: str) -> str:
 
 
 # --------------------------------------------------------------------------
+# Window size, and page positions on it
+# --------------------------------------------------------------------------
+def _fit_window_size(
+    available_size: tuple[int, int],
+    chrome_size: tuple[int, int] = (0, 0),
+) -> tuple[int, int]:
+    """Return the largest client size, in the canvas's proportions, that fits the desktop.
+    The game keeps drawing to a fixed ``SCREEN_WIDTH`` by ``SCREEN_HEIGHT``
+    canvas. This helper only decides how large the real OS window should be.
+    ``chrome_size`` accounts for the title bar and borders that live outside
+    Pygame's client area.
+    """
+    available_width, available_height = available_size
+    chrome_width, chrome_height = chrome_size
+    client_width = max(1, available_width - max(0, chrome_width))
+    client_height = max(1, available_height - max(0, chrome_height))
+    # The tighter of the two directions decides, so the whole canvas fits. The
+    # 1.0 means a big desktop never enlarges the window past its natural size.
+    scale = min(client_width / SCREEN_WIDTH, client_height / SCREEN_HEIGHT, 1.0)
+    return (
+        max(1, min(SCREEN_WIDTH, int(SCREEN_WIDTH * scale))),
+        max(1, min(SCREEN_HEIGHT, int(SCREEN_HEIGHT * scale))),
+    )
+
+
+def _window_to_logical_point(pos: tuple[int, int], window_size: tuple[int, int]) -> tuple[int, int]:
+    """Map a scaled OS-window point back into logical game coordinates.
+    For example, on a window drawn at half size a click at (100, 50) becomes
+    logical (200, 100). The result is clamped onto the canvas, so a click on
+    the very edge of the window can never land outside it.
+    """
+    width, height = max(1, window_size[0]), max(1, window_size[1])
+    logical_x = int(pos[0] * SCREEN_WIDTH / width)
+    logical_y = int(pos[1] * SCREEN_HEIGHT / height)
+    return (
+        max(0, min(SCREEN_WIDTH - 1, logical_x)),
+        max(0, min(SCREEN_HEIGHT - 1, logical_y)),
+    )
+
+
+def _desktop_work_area_size() -> tuple[int, int]:
+    """Return usable desktop size, preferring Windows' taskbar-aware value.
+    On Windows, ``SystemParametersInfoW(SPI_GETWORKAREA = 0x0030)`` reports the
+    desktop minus the taskbar. Everywhere else, or if that call fails, the
+    full screen size from pygame is used.
+    """
+    if sys.platform == "win32":
+        try:
+            rect = wintypes.RECT()
+            ok = ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+            if ok:
+                width = int(rect.right - rect.left)
+                height = int(rect.bottom - rect.top)
+                if width > 0 and height > 0:
+                    return width, height
+        except (AttributeError, OSError):
+            pass
+    info = pygame.display.Info()
+    return max(1, int(info.current_w or SCREEN_WIDTH)), max(1, int(info.current_h or SCREEN_HEIGHT))
+
+
+def _window_chrome_size() -> tuple[int, int]:
+    """Estimate non-client window chrome so the outer window stays visible.
+    Beginner note: "chrome" is the title bar and borders the operating
+    system adds around the area pygame draws in. On Windows the sizes come
+    from ``GetSystemMetrics``: 32/33 are the resizable frame width/height,
+    92 is the extra padded border, and 4 is the caption (title bar) height.
+    Other platforms report no chrome.
+    """
+    if sys.platform == "win32":
+        try:
+            user32 = ctypes.windll.user32
+            frame_x = int(user32.GetSystemMetrics(32))
+            frame_y = int(user32.GetSystemMetrics(33))
+            padded = int(user32.GetSystemMetrics(92))
+            caption = int(user32.GetSystemMetrics(4))
+            return (
+                max(0, 2 * (frame_x + padded) + WINDOW_FIT_PADDING),
+                max(0, caption + 2 * (frame_y + padded) + WINDOW_FIT_PADDING),
+            )
+        except (AttributeError, OSError):
+            pass
+    return 0, 0
+
+
+def _display_scale() -> float:
+    """Return how much Windows enlarges this display (1.5 for "150%"), or 1.0 elsewhere.
+    Beginner note: on a high-resolution screen Windows shows everything
+    larger. A program that does not say it can cope is drawn small and then
+    blown up, which blurs it. ``main`` asks SDL to declare this game
+    "DPI aware", so it gets the real pixels and must do the enlarging itself.
+    96 dots per inch is what Windows calls 100%.
+    """
+    if sys.platform == "win32":
+        try:
+            return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+        except (AttributeError, OSError):
+            pass  # older than Windows 10: carry on unscaled
+    return 1.0
+
+
+def _window_size(
+    available_size: tuple[int, int],
+    chrome_size: tuple[int, int],
+    display_scale: float,
+) -> tuple[int, int]:
+    """Return the window size in real pixels: what ``_fit_window_size`` picks, times the display's scale.
+    The fit is worked out in Windows' enlarged units, so the window covers the
+    same part of the screen at any display scale and only gains detail.
+    """
+    def enlarged_units(size: tuple[int, int]) -> tuple[int, int]:
+        """Convert real pixels into the display's enlarged units."""
+        return int(size[0] / display_scale), int(size[1] / display_scale)
+
+    width, height = _fit_window_size(enlarged_units(available_size), enlarged_units(chrome_size))
+    return round(width * display_scale), round(height * display_scale)
+
+
+def _page_rect(surface_size: tuple[int, int]) -> pygame.Rect:
+    """Return where the page goes on a surface: as large as fits in its proportions, and centred."""
+    width, height = surface_size
+    scale = min(width / SCREEN_WIDTH, height / SCREEN_HEIGHT)
+    page = pygame.Rect(0, 0, round(SCREEN_WIDTH * scale), round(SCREEN_HEIGHT * scale))
+    page.center = (width // 2, height // 2)
+    return page
+
+
+# --------------------------------------------------------------------------
 # Persistence: lifetime stats and the single saved game
 # --------------------------------------------------------------------------
 def _log_error(error: Exception) -> None:
@@ -197,21 +336,24 @@ def load_stats() -> dict:
 def load_options() -> dict:
     """Read the player's options, returning the defaults if none are saved yet.
 
-    Returns ``{"sound": bool}``. Sound stays on unless the file holds a
-    real JSON ``false``, so a damaged value can never silence the game; a
-    damaged file (not JSON, or not a JSON object) is logged and read as
-    the defaults instead of crashing the game.
+    Returns ``{"sound": bool, "fullscreen": bool}``. Sound stays on unless
+    the file holds a real JSON ``false``, and fullscreen stays off unless it
+    holds a real JSON ``true``, so a damaged value can neither silence the
+    game nor take over the screen. A damaged file (not JSON, or not a JSON
+    object) is logged and read as the defaults instead of crashing the game.
     """
+    defaults = {"sound": True, "fullscreen": False}
     try:
         data = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("options.json is not a JSON object")
     except FileNotFoundError:
-        return {"sound": True}
+        return defaults
     except (OSError, ValueError) as error:
         _log_error(error)
-        return {"sound": True}
-    return {"sound": data.get("sound", True) is not False}
+        return defaults
+    return {"sound": data.get("sound", True) is not False,
+            "fullscreen": data.get("fullscreen") is True}
 
 
 def save_game(game: MonopolyGame) -> None:
@@ -274,7 +416,11 @@ class MonopolyApp:
     - `sounds`: the `audio.SoundBank` of effects (silent without a mixer).
     - `music`: the `audio.MusicPlayer` looping the swing tune.
     - `persist`: False in the self-test, so nothing is written to disk.
-    - `options`: the saved player options (`"sound"` on or off).
+    - `options`: the saved player options (`"sound"` and `"fullscreen"`,
+      each on or off).
+    - `window`: the `Canvas` everything is drawn on, in page coordinates.
+    - `viewport`: where the page sits on the real window or screen.
+    - `fullscreen`: True while the game covers the whole screen.
     """
 
     def __init__(self, persist: bool = True) -> None:
@@ -284,17 +430,11 @@ class MonopolyApp:
         or deletes the player's saved game or lifetime stats.
         """
         self.persist = persist
-        # `SCALED` lets pygame stretch our logical 1280x880 surface to fit the
-        # physical screen when we toggle into fullscreen (with letterboxing
-        # for aspect-ratio mismatch). It also makes `event.pos` and
-        # `pygame.mouse.get_pos()` keep reporting logical 1280x880
-        # coordinates in BOTH windowed and fullscreen modes, so the existing
-        # hit-detection just works on either.
-        self.window = pygame.display.set_mode(
-            (SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SCALED)
+        self.options = load_options()
+        # The self-test (`persist` False) must never take over the screen.
+        self._open_display(fullscreen=persist and self.options["fullscreen"])
         pygame.display.set_caption(WINDOW_TITLE)
         self.clock = pygame.time.Clock()
-        self.fonts = ui.make_fonts()
         self.running = True
         # Every effect is synthesised once here from the recipes in settings.
         self.sounds = audio.SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
@@ -329,7 +469,6 @@ class MonopolyApp:
         self.fast_forward = False   # spectator: run the AI with no delay
         self.message = ""
         self.stats = load_stats()
-        self.options = load_options()
         # A saved "sound": false silences the bank and the music from the first frame.
         self._apply_sound_setting()
         self.buttons: list = []
@@ -355,7 +494,6 @@ class MonopolyApp:
         """Switch to the playing screen with `game`."""
         self.game = game
         self.renderer = board_render.BoardRenderer(game.board)
-        self.renderer.build_base(self.fonts)
         self.screen = "playing"
         self.mode = "normal"
         self.asset_position = None
@@ -373,6 +511,58 @@ class MonopolyApp:
         # Autosave baseline: a save fires when the turn (current player) moves.
         self._autosave_current = game.current
 
+    # ------------------------------------------------------------------
+    # Window and fullscreen
+    # ------------------------------------------------------------------
+    def _open_display(self, fullscreen: bool) -> None:
+        """Open the window, or the whole screen, and fit the page and the fonts to it.
+
+        If the display refuses fullscreen, the game stays in its window: a
+        failed switch must never cost the player their game.
+        """
+        surface = None
+        if fullscreen:
+            try:
+                # (0, 0) means "the size the desktop already has", so the
+                # monitor never changes resolution and Alt+Tab stays instant.
+                surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            except pygame.error as error:
+                if self.persist:
+                    _log_error(error)
+        self.fullscreen = surface is not None
+        if surface is None:
+            surface = pygame.display.set_mode(
+                _window_size(_desktop_work_area_size(), _window_chrome_size(), _display_scale()))
+        self.viewport = _page_rect(surface.get_size())
+        scale = self.viewport.width / SCREEN_WIDTH
+        self.window = Canvas(surface, scale, self.viewport.topleft)
+        self.fonts = ui.make_fonts(scale)
+
+    def _toggle_fullscreen(self) -> None:
+        """Switch between the window and the whole screen, and remember the choice in options.json."""
+        self._open_display(not self.fullscreen)
+        # Store what really happened, not what was asked for: the display may
+        # have refused.
+        self.options["fullscreen"] = self.fullscreen
+        if self.persist:
+            _atomic_write(OPTIONS_PATH, self.options)
+
+    def _logical_mouse_pos(self) -> tuple[int, int]:
+        """Return mouse position in the same coordinates used by buttons."""
+        return self._window_to_logical(pygame.mouse.get_pos())
+
+    def _window_to_logical(self, pos: tuple[int, int]) -> tuple[int, int]:
+        """Convert a real-window coordinate into the fixed logical layout.
+
+        In fullscreen the page is centred, so its corner is not the screen's:
+        measure from the page's corner first, then undo the scale.
+        """
+        corner = self.viewport.topleft
+        return _window_to_logical_point((pos[0] - corner[0], pos[1] - corner[1]), self.viewport.size)
+
+    # ------------------------------------------------------------------
+    # Sound setting
+    # ------------------------------------------------------------------
     @property
     def sound_on(self) -> bool:
         """True unless the player has switched sound off (Ctrl+M or a Sound button)."""
@@ -451,17 +641,7 @@ class MonopolyApp:
         while self.running:
             self.clock.tick(FPS)
             for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    self.running = False
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    self._handle_click(event.pos)
-                elif event.type == pygame.KEYDOWN:
-                    self._handle_keydown(event)
-                elif (event.type == pygame.MOUSEWHEEL
-                      and self.mode == "trade" and self.trade is not None):
-                    # Scroll whichever side of the trade dialog the cursor
-                    # is over. event.y > 0 means the wheel rolled up.
-                    self._scroll_trade(pygame.mouse.get_pos(), event.y)
+                self._handle_event(event)
             self._update(autotest)
             self._draw()
             pygame.display.flip()
@@ -629,27 +809,39 @@ class MonopolyApp:
     # ------------------------------------------------------------------
     # Input
     # ------------------------------------------------------------------
-    def _handle_keydown(self, event: pygame.event.Event) -> None:
-        """Route one key press: Ctrl+M, F11, turn shortcuts or name typing.
+    def _handle_event(self, event: pygame.event.Event) -> None:
+        """Turn one pygame event into a click, a key press, a scroll or the end of the game."""
+        if event.type == pygame.QUIT:
+            self.running = False
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._handle_click(self._window_to_logical(event.pos))
+        elif event.type == pygame.KEYDOWN:
+            self._handle_keydown(event)
+        elif (event.type == pygame.MOUSEWHEEL
+              and self.mode == "trade" and self.trade is not None):
+            # Scroll whichever side of the trade dialog the cursor
+            # is over. event.y > 0 means the wheel rolled up.
+            self._scroll_trade(self._logical_mouse_pos(), event.y)
 
-        Ctrl+M switches sound off and on, on every screen (even while a
-        name box has focus, so plain M still types there and still means
-        Mortgage on a turn).
+    def _handle_keydown(self, event: pygame.event.Event) -> None:
+        """Route one key press: fullscreen, Ctrl+M, turn shortcuts or name typing.
+
+        F11 or Alt+Enter switches fullscreen, and Ctrl+M switches sound off
+        and on, on every screen (even while a name box has focus, so plain M
+        still types there and still means Mortgage on a turn).
 
         Beginner note:
         - `event.mod` is a bit mask of the modifier keys held down with the
           key. `& pygame.KMOD_CTRL` is non-zero when either Ctrl key is held,
           so the test reads "M pressed while Ctrl is down".
-        - Ctrl+M is checked first so it wins over the screen-specific
-          handlers below, which would otherwise treat it as a plain M.
+        - These combinations are checked first so they win over the
+          screen-specific handlers below, which would otherwise treat them as
+          a plain M or Enter.
         """
-        if event.key == pygame.K_m and event.mod & pygame.KMOD_CTRL:
+        if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
+            self._toggle_fullscreen()
+        elif event.key == pygame.K_m and event.mod & pygame.KMOD_CTRL:
             self._toggle_sound()
-        elif event.key == pygame.K_F11:
-            # F11 toggles fullscreen. The SCALED flag set at startup
-            # keeps logical coordinates intact, so we don't need to
-            # remap anything ourselves.
-            pygame.display.toggle_fullscreen()
         elif self.screen == "playing":
             self._handle_shortcut(event.key)
         elif (self.screen == "setup" and self.active_field is not None
@@ -767,12 +959,15 @@ class MonopolyApp:
         The button keys form disjoint families (setup screen, turn actions,
         the asset manager, and the trade dialog), so each family lives in its
         own handler and the first one that recognises the key wins. Quit and
-        New Game come first (after the Sound toggle, which works on every
-        screen): they also appear with no game in progress (the setup
-        screen), where the game-dependent handlers cannot run.
+        New Game come first (after the Sound and Fullscreen toggles, which do
+        not depend on the screen): they also appear with no game in progress
+        (the setup screen), where the game-dependent handlers cannot run.
         """
         if key == "toggle_sound":
             self._toggle_sound()
+            return
+        if key == "toggle_fullscreen":
+            self._toggle_fullscreen()
             return
         if key == "new_game":
             self.screen = "setup"
@@ -1157,7 +1352,7 @@ class MonopolyApp:
         The buttons are rebuilt from the game's state first, and the same list is
         then used for drawing and for testing clicks, so the two always agree.
         """
-        mouse = pygame.mouse.get_pos()
+        mouse = self._logical_mouse_pos()
         self.buttons = self._build_buttons()
         if self.screen == "setup":
             theme = THEME_ORDER[self.theme_index]
@@ -1296,7 +1491,7 @@ class MonopolyApp:
         if self.screen == "setup":
             if self.confirm_new_game:
                 return ui.confirm_buttons()
-            return ui.setup_buttons(has_saved_game(), self.sound_on)
+            return ui.setup_buttons(has_saved_game(), self.sound_on, self.fullscreen)
         if self.screen == "over":
             return [
                 ui.Button((SCREEN_WIDTH // 2 - 220, 540, 200, 52), "New Game",
@@ -1523,6 +1718,11 @@ def main() -> None:
       stops `find_channel` from handing it to a sound effect, so an effect
       can never cut off the music.
     """
+    # Ask for real pixels on a scaled Windows display (see ``_display_scale``).
+    # SDL reads this when pygame starts, and other systems ignore it. "system"
+    # rather than "permonitor": with the latter SDL resizes the window by
+    # itself whenever it is dragged to a screen with a different scale.
+    os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "system")
     audio.init_mixer()
     pygame.init()
     audio.reserve_channels()
