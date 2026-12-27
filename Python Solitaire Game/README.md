@@ -80,6 +80,9 @@ foundation is built up in a single suit, from Ace to King.
 - **New Game button** or **Ctrl+N**: deal a fresh game.
 - **Sound button** (at the right end of the status line) or **Ctrl+M**:
   switch all sound and music off or back on.
+- **Fullscreen button** (beside Sound), **F11** or **Alt+Enter**: fill the
+  whole screen, with larger cards and text, or go back to the window. **Esc**
+  goes back too. The choice is remembered.
 - **Help button**: open an in-game rules and controls reference.
 
 ## Features
@@ -136,8 +139,8 @@ Only pygame's mixer is used; tkinter keeps the window.
 
 ## Save Data
 
-The high score, lifetime win/loss counts and the sound on/off choice are
-saved to:
+The high score, lifetime win/loss counts and the sound and fullscreen choices
+are saved to:
 
 ```
 %APPDATA%\Klondike Solitaire\solitaire_high_score.json

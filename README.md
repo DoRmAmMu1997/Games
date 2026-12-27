@@ -22,8 +22,9 @@ features and build notes.
 Each game has its own `requirements.txt` with `pygame-ce` (Solitaire draws
 with tkinter and uses pygame-ce only for sound; without it, it runs silently).
 Every game has procedural sound effects and music: press Ctrl+M to switch
-sound off or on, and the choice is remembered. Install the deps once and
-start playing:
+sound off or on. Every game also plays in fullscreen: press F11 or Alt+Enter,
+or use the Fullscreen button on its first screen. Both choices are remembered.
+Install the deps once and start playing:
 
 ```bash
 cd "Python Ludo Game"              # or another game's folder
@@ -76,12 +77,14 @@ See each game's README for the exact filename and per-game notes.
 Every game stores progress in its own per-user folder so nothing is lost
 when the `.exe` is moved or rebuilt:
 
-- `%APPDATA%\Orbital Orchard\save_data.json` — high score, games played, best tier, sound setting.
-- `%APPDATA%\Klondike Solitaire\solitaire_high_score.json` — high score, lifetime wins / losses, sound setting.
+- `%APPDATA%\Orbital Orchard\save_data.json` — high score, games played, best tier, sound and fullscreen settings.
+- `%APPDATA%\Klondike Solitaire\solitaire_high_score.json` — high score, lifetime wins / losses, sound and
+  fullscreen settings.
 - `%APPDATA%\Monopoly\stats.json` — lifetime games / wins.
 - `%APPDATA%\Monopoly\savegame.json` — one in-progress saved Monopoly game.
-- `%APPDATA%\Monopoly\options.json` — sound setting.
-- `%APPDATA%\Ludo\stats.json` — lifetime games, wins, player-count mix, average turns, sound setting.
+- `%APPDATA%\Monopoly\options.json` — sound and fullscreen settings.
+- `%APPDATA%\Ludo\stats.json` — lifetime games, wins, player-count mix, average turns, sound and
+  fullscreen settings.
 - `%APPDATA%\Ludo\savegame.json` — one in-progress saved Ludo game.
 - `%APPDATA%\Chess\stats.json` — results per level, the Final Boss unlock, lessons read, puzzles solved,
   your last choices, sound and fullscreen settings.

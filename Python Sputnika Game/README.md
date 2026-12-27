@@ -24,7 +24,7 @@ Orbital Orchard is a desktop Python puzzle game built with `pygame-ce`. You drop
 
 - Start with `game.py`: it calls every other file in the right order. Each file opens with a short note on what it does, and the docstrings and comments explain the less obvious parts.
 - `settings.py` is the place to experiment: change one number, start the game, and see what happens.
-- `save_data.json` holds four fields: `high_score`, `games_played`, `best_tier`, and `muted` (the sound setting). It has no comments, because JSON does not allow any. It lives in your user profile, not next to the source (see "Run" below).
+- `save_data.json` holds five fields: `high_score`, `games_played`, `best_tier`, `muted` (the sound setting), and `fullscreen`. It has no comments, because JSON does not allow any. It lives in your user profile, not next to the source (see "Run" below).
 
 ## Install
 
@@ -97,6 +97,9 @@ The spec file produces a single-file, windowed executable and bundles the window
 - `R`: restart the current run
 - `M`: return to the main menu
 - `Ctrl+M`: sound on / off (also the `Sound` button in the sidebar and under the main menu)
+- `F11` or `Alt+Enter`: fullscreen on / off (also the `Fullscreen` button under the main menu; the `Quit` button beside it closes the game)
+
+The game keeps its tall shape in fullscreen: on a wide screen the night sky simply carries on at both sides. The choice is remembered.
 
 ## Sound
 
