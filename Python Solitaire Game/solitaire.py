@@ -25,6 +25,7 @@ Beginner note: Klondike vocabulary used throughout the code.
 """
 
 import contextlib
+import ctypes
 import json
 import math
 import os
@@ -69,10 +70,13 @@ TABLEAU_Y = TOP_BAND_HEIGHT + DIVIDER_HEIGHT + 10
 
 # One font for every header label and button, so the whole row fits.
 HEADER_FONT = ("Arial", 11, "bold")
+# The one-line message under the header.
+STATUS_FONT = ("Arial", 10)
 # Gap after each header label; kept small so long-term stats still fit.
 HEADER_LABEL_GAP = 10
 
-# Window and canvas sizes.
+# Window and canvas sizes, in layout pixels. In fullscreen, and on a scaled
+# Windows display, everything is drawn larger (see `SolitaireApp.fit_board`).
 WINDOW_WIDTH = 860
 WINDOW_HEIGHT = 860
 CANVAS_HEIGHT = 760
@@ -526,6 +530,39 @@ def _resource_path(name: str) -> str:
     return os.path.join(base_dir, name)
 
 
+def _ask_for_real_pixels() -> None:
+    """Tell Windows, before the first window opens, that this game handles display scaling itself.
+
+    Beginner note: on a high-resolution screen Windows shows everything
+    larger. A program that does not say it can cope is drawn small and then
+    blown up, which blurs it. After this call the game gets the real pixels,
+    and `_display_scale` says how much larger it has to draw. The 1 means
+    "one scale for all screens, read at the start".
+    """
+    if sys.platform == "win32":
+        with contextlib.suppress(AttributeError, OSError):  # older than Windows 8.1
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+
+
+def _display_scale() -> float:
+    """Return how much Windows enlarges this display (1.5 for "150%"), or 1.0 elsewhere.
+
+    96 dots per inch is what Windows calls 100%.
+    """
+    if sys.platform == "win32":
+        try:
+            return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+        except (AttributeError, OSError):
+            pass  # older than Windows 10: carry on unscaled
+    return 1.0
+
+
+def _scaled_font(font: tuple, scale: float) -> tuple:
+    """Return a tkinter font such as ("Arial", 11, "bold") with its size multiplied by `scale`."""
+    family, size, *style = font
+    return (family, max(1, round(size * scale)), *style)
+
+
 def _log_error(error: Exception, save_dir: Path) -> None:
     """Write save/load failures to a small per-user error log.
 
@@ -633,8 +670,9 @@ class KlondikeGame:
       and the last item is the uncovered card at its front.
     - `score`, `high_score`, `wins`, `losses`: scoring and statistics; the
       last three are saved to JSON at `high_score_path`.
-    - `sound_muted`: the player's sound on/off choice. It is saved in the
-      same JSON file but is not part of the game, so Undo never touches it.
+    - `sound_muted`, `fullscreen`: the player's two settings. They are saved
+      in the same JSON file but are not part of the game, so Undo never
+      touches them.
     - `won`, `lost`: set by the app when a game ends; they freeze input.
     - `rng`: the random generator used to shuffle (seedable for tests).
     - `_seen_positions`: every board this deal has left behind, used by
@@ -671,6 +709,7 @@ class KlondikeGame:
         self.wins = saved_data["wins"]
         self.losses = saved_data["losses"]
         self.sound_muted = saved_data["muted"]
+        self.fullscreen = saved_data["fullscreen"]
 
         # These values are reset for each new deal.
         self.score = 0
@@ -735,12 +774,12 @@ class KlondikeGame:
         """Read saved high score and statistics from JSON, if possible.
 
         Returns a dict with the integer keys "high_score", "wins" and
-        "losses", plus the boolean "muted" (the sound setting). The method
+        "losses", plus the booleans "muted" and "fullscreen". The method
         never raises: a missing, unreadable or malformed file, or a field
         that is not a usable number, simply reads as 0, and negative numbers
         are clamped up to 0. That way a damaged save costs the player their
-        statistics, never the game. Only a real JSON `true` mutes the sound;
-        anything else leaves it on.
+        statistics, never the game. Only a real JSON `true` mutes the sound or
+        starts in fullscreen; anything else leaves both alone.
         """
         try:
             with open(self.high_score_path, encoding="utf-8") as file:
@@ -770,10 +809,11 @@ class KlondikeGame:
             "wins": safe_int("wins"),
             "losses": safe_int("losses"),
             "muted": data.get("muted") is True,
+            "fullscreen": data.get("fullscreen") is True,
         }
 
     def save_high_score(self) -> None:
-        """Write best score, win/loss counts and the sound setting with a crash-safe atomic write.
+        """Write best score, win/loss counts and the two settings with a crash-safe atomic write.
 
         Beginner note: an "atomic" write means other code (or the next run of
         the game) sees either the complete old file or the complete new file,
@@ -785,6 +825,7 @@ class KlondikeGame:
             "wins": self.wins,
             "losses": self.losses,
             "muted": self.sound_muted,
+            "fullscreen": self.fullscreen,
         }
         try:
             os.makedirs(os.path.dirname(self.high_score_path), exist_ok=True)
@@ -2122,6 +2163,14 @@ class SolitaireApp:
       `SilentAudio` when there is no sound. The class-level default is
       silent, so an app built without `__init__` still runs every handler.
       Ctrl+M or the Sound button mutes it (`toggle_sound`).
+    - `fullscreen`: True while the game covers the whole screen.
+    - `scale`, `board_x`: how much larger than its layout size the board is
+      drawn, and where its left edge is on the canvas (see `fit_board`).
+    - `window_scale`: `scale` in the ordinary window: 1.0, or more on a
+      scaled Windows display.
+    - `canvas_size`: the canvas's real width and height.
+    - `window_place`: where the window goes when fullscreen ends, such as
+      "+300+80". At first it is "", which leaves that to the system.
 
     Beginner note: tkinter is event driven. After `root.mainloop()` starts,
     the program only runs code when something happens: a click calls a
@@ -2133,6 +2182,13 @@ class SolitaireApp:
     """
 
     audio: SolitaireAudio | SilentAudio = SilentAudio()
+    # An ordinary window, until the player or the display says otherwise.
+    fullscreen = False
+    window_scale = 1.0
+    scale = 1.0
+    board_x = 0.0
+    canvas_size = (WINDOW_WIDTH, CANVAS_HEIGHT)
+    window_place = ""
 
     def __init__(self, root: tk.Tk) -> None:
         """Create the window, game model, and all UI state.
@@ -2144,7 +2200,13 @@ class SolitaireApp:
         """
         self.root = root
         self.root.title("Klondike Solitaire")
-        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}")
+        self.window_scale = self.scale = _display_scale()
+        if self.window_scale != 1.0:
+            # Font sizes are in points, and tkinter would enlarge those for
+            # the display by itself. Pin it to 96 dots per inch, or the text
+            # would grow twice.
+            self.root.tk.call("tk", "scaling", 96 / 72)
+        self.size_window()
         self.root.resizable(False, False)
         self.root.configure(bg=BACKGROUND_COLOR)
 
@@ -2185,6 +2247,7 @@ class SolitaireApp:
             value="Click a face-up card to select it, then click a destination pile."
         )
         self.sound_var = tk.StringVar()
+        self.fullscreen_var = tk.StringVar()
 
         # Apply the saved sound choice before anything can play, then ask
         # for the music (a muted player simply waits until it is unmuted).
@@ -2210,6 +2273,9 @@ class SolitaireApp:
         # never changes a setting.
         self.root.bind("<Control-m>", self.toggle_sound)
         self.root.bind("<Control-M>", self.toggle_sound)
+        self.bind_fullscreen_keys()
+        # Open as the player left the game last time.
+        self.show_fullscreen(self.game.fullscreen)
         self.refresh_header_labels()
         self.redraw()
         self.audio.play("deal")
@@ -2222,15 +2288,145 @@ class SolitaireApp:
         self.audio.close()
         self.root.destroy()
 
+    # -----------------------------------------------------------------------
+    # Fullscreen, and the size everything is drawn at
+    # -----------------------------------------------------------------------
+    def size_window(self) -> None:
+        """Give the ordinary window its size, the layout size times the display's scale, and its old place."""
+        width, height = round(WINDOW_WIDTH * self.window_scale), round(WINDOW_HEIGHT * self.window_scale)
+        self.root.geometry(f"{width}x{height}{self.window_place}")
+
+    def bind_fullscreen_keys(self) -> None:
+        """Connect F11 and Alt+Enter (switch) and Esc (leave)."""
+        self.root.bind("<F11>", self.toggle_fullscreen)
+        self.root.bind("<Alt-Return>", self.toggle_fullscreen)
+        self.root.bind("<Escape>", self.leave_fullscreen)
+
+    def toggle_fullscreen(self, event: tk.Event | None = None) -> None:
+        """Switch between the window and the whole screen, and save the choice with the statistics.
+
+        Called by the Fullscreen button (no argument) and by the keys (with
+        the key event, which is ignored). Like the sound setting it is not a
+        move: it works at any time and never enters the Undo history.
+        """
+        self.show_fullscreen(not self.fullscreen)
+        # Store what really happened, not what was asked for: the display may
+        # have refused.
+        self.game.fullscreen = self.fullscreen
+        self.game.save_high_score()
+        self.redraw()
+
+    def leave_fullscreen(self, event: tk.Event | None = None) -> None:
+        """Go back to the window (Esc); in the window the key does nothing."""
+        if self.fullscreen:
+            self.toggle_fullscreen()
+
+    def show_fullscreen(self, fullscreen: bool) -> None:
+        """Cover the whole screen, or show the ordinary window, and fit the text and the board to it.
+
+        If the display refuses fullscreen, the game stays in its window: a
+        failed switch must never cost the player their game.
+        """
+        if fullscreen:
+            # Remember where the window is. A game that starts in fullscreen
+            # has none yet, and gets it in the middle of the screen later.
+            x, y = self.root.winfo_x(), self.root.winfo_y()
+            if not self.root.winfo_viewable():
+                x = round(self.root.winfo_screenwidth() - WINDOW_WIDTH * self.window_scale) // 2
+                y = max(0, round(self.root.winfo_screenheight() - WINDOW_HEIGHT * self.window_scale) // 2)
+            # tkinter really expects "+-40" for a place beyond the left or
+            # upper edge.
+            self.window_place = f"+{x}+{y}"
+            try:
+                # A window with a fixed size may not grow, not even to the
+                # whole screen, so it is made resizable first.
+                self.root.resizable(True, True)
+                self.root.attributes("-fullscreen", True)
+            except tk.TclError as error:
+                _log_error(error, Path(self.game.high_score_path).parent)
+                fullscreen = False
+                self.root.resizable(False, False)
+        elif self.fullscreen:
+            self.root.attributes("-fullscreen", False)
+            self.size_window()
+            self.root.resizable(False, False)
+        self.fullscreen = fullscreen
+        self.fullscreen_var.set("Fullscreen: On" if fullscreen else "Fullscreen: Off")
+        self.fit_text()
+        self.fit_board()
+
+    def fit_text(self) -> None:
+        """Give the header and status row the font sizes that suit the window or the screen."""
+        scale = self.window_scale
+        if self.fullscreen:
+            scale = min(self.root.winfo_screenwidth() / WINDOW_WIDTH, self.root.winfo_screenheight() / WINDOW_HEIGHT)
+        for widget, font in self.text_widgets:
+            widget.configure(font=_scaled_font(font, scale))
+
+    def fit_board(self) -> None:
+        """Work out how large the board is drawn, and where its left edge is.
+
+        In fullscreen the board is as large as fits on the canvas without
+        changing its shape, and centred. In the window it keeps its fixed size.
+        """
+        self.scale, self.board_x = self.window_scale, 0.0
+        if self.fullscreen:
+            width, height = self.canvas_size
+            self.scale = min(width / WINDOW_WIDTH, height / CANVAS_HEIGHT)
+            self.board_x = (width - WINDOW_WIDTH * self.scale) / 2
+
+    def on_canvas_resize(self, event: tk.Event) -> None:
+        """Fit the board again after the canvas has changed its size.
+
+        Beginner note: switching to fullscreen is only a request. The system
+        resizes the window a moment later, and tkinter then sends this
+        `<Configure>` event with the canvas's new size.
+        """
+        self.canvas_size = (event.width, event.height)
+        before = (self.scale, self.board_x)
+        self.fit_board()
+        if (self.scale, self.board_x) != before:
+            self.redraw()
+
+    def layout_point(self, event: tk.Event) -> tuple[float, float]:
+        """Return where a mouse event is in layout pixels, the ones the board is laid out in."""
+        return (event.x - self.board_x) / self.scale, event.y / self.scale
+
+    def place_on_canvas(self, tag: str) -> None:
+        """Enlarge the items marked `tag` to the board's real size, and centre them.
+
+        Beginner note: a tkinter Canvas remembers its shapes, so the whole
+        board can be drawn in simple layout pixels first and then be enlarged
+        in one go. The shapes are drawn anew at their final size, so nothing
+        gets blurry. Only positions and sizes change, though: font sizes and
+        line widths are scaled where they are set (`font` and `line`).
+        """
+        if (self.scale, self.board_x) != (1.0, 0.0):
+            self.canvas.scale(tag, 0, 0, self.scale, self.scale)
+            self.canvas.move(tag, self.board_x, 0)
+
+    def font(self, size: int, *style: str) -> tuple:
+        """Return the board's font at `size`, enlarged like the board."""
+        return _scaled_font(("Arial", size, *style), self.scale)
+
+    def line(self, width: float) -> float:
+        """Return a line width, enlarged like the board."""
+        return width * self.scale
+
+    def dashes(self, *lengths: int) -> tuple[int, ...]:
+        """Return a dash pattern (drawn, gap, ...), enlarged like the board; tkinter wants whole pixels."""
+        return tuple(max(1, round(length * self.scale)) for length in lengths)
+
     def build_ui(self) -> None:
         """Create the labels, buttons, status text, and drawing canvas.
 
         The window is built from top to bottom: a header row (score, high
         score, clock and statistics on the left; Undo, Hint, New Game and
-        Help on the right), then a one-line status bar with the Sound toggle
-        at its right end, then the canvas that fills the rest. Single and
-        double left-clicks on the canvas are bound to `on_canvas_click` and
-        `on_canvas_double_click`.
+        Help on the right), then a one-line status bar with the Sound and
+        Fullscreen toggles at its right end, then the canvas that fills the
+        rest. Single and double left-clicks on the canvas are bound to
+        `on_canvas_click` and `on_canvas_double_click`. Every widget with text
+        is remembered in `text_widgets`, because `fit_text` changes its font.
 
         Beginner note: `pack` is one of tkinter's layout managers. Each
         `pack(side=...)` call pushes a widget against one side of the space
@@ -2255,73 +2451,55 @@ class SolitaireApp:
             "font": HEADER_FONT,
         }
 
-        label_gap = (0, HEADER_LABEL_GAP)
-        tk.Label(top_frame, textvariable=self.score_var, **label_style).pack(side="left", padx=label_gap)
-        tk.Label(top_frame, textvariable=self.high_score_var, **label_style).pack(side="left", padx=label_gap)
-        tk.Label(top_frame, textvariable=self.time_var, **label_style).pack(side="left", padx=label_gap)
-        tk.Label(top_frame, textvariable=self.stats_var, **label_style).pack(side="left")
+        header_labels = [
+            tk.Label(top_frame, textvariable=variable, **label_style)
+            for variable in (self.score_var, self.high_score_var, self.time_var, self.stats_var)
+        ]
+        for label in header_labels:
+            # The last label needs no gap after it.
+            label.pack(side="left", padx=(0, 0 if label is header_labels[-1] else HEADER_LABEL_GAP))
 
         # Four near-identical buttons, packed from left to right.
-        tk.Button(
-            button_frame,
-            text="Undo",
-            command=self.undo_last_action,
-            font=HEADER_FONT,
-            padx=12,
-            pady=4,
-        ).pack(side="left", padx=(0, 8))
+        header_buttons = []
+        for text, command in (
+            ("Undo", self.undo_last_action),
+            ("Hint", self.show_hint),
+            ("New Game", self.start_new_game),
+            ("Help", self.show_help),
+        ):
+            button = tk.Button(button_frame, text=text, command=command, font=HEADER_FONT, padx=12, pady=4)
+            button.pack(side="left", padx=(0, 0 if text == "Help" else 8))
+            header_buttons.append(button)
 
-        tk.Button(
-            button_frame,
-            text="Hint",
-            command=self.show_hint,
-            font=HEADER_FONT,
-            padx=12,
-            pady=4,
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Button(
-            button_frame,
-            text="New Game",
-            command=self.start_new_game,
-            font=HEADER_FONT,
-            padx=12,
-            pady=4,
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Button(
-            button_frame,
-            text="Help",
-            command=self.show_help,
-            font=HEADER_FONT,
-            padx=12,
-            pady=4,
-        ).pack(side="left")
-
-        # The status row: the message on the left and the Sound toggle on the
-        # right, under the header buttons. The header row has no room for a
-        # fifth button once the statistics grow, so the toggle lives here.
-        # Like the header, the button is packed first so it keeps its width.
+        # The status row: the message on the left and the Sound and Fullscreen
+        # toggles on the right, under the header buttons. The header row has no
+        # room for more buttons once the statistics grow, so they live here.
+        # Like the header, the buttons are packed first so they keep their width.
         status_frame = tk.Frame(self.root, bg=BACKGROUND_COLOR)
         status_frame.pack(fill="x")
-        # The Sound toggle's label follows `sound_var` ("Sound: On" / "Sound: Off").
-        tk.Button(
-            status_frame,
-            textvariable=self.sound_var,
-            command=self.toggle_sound,
-            font=HEADER_FONT,
-            padx=12,
-            pady=0,
-        ).pack(side="right", padx=(0, 12))
-        tk.Label(
+        # Each label follows its variable ("Sound: On" / "Sound: Off").
+        sound_button = tk.Button(
+            status_frame, textvariable=self.sound_var, command=self.toggle_sound, font=HEADER_FONT, padx=12, pady=0)
+        sound_button.pack(side="right", padx=(0, 12))
+        fullscreen_button = tk.Button(
+            status_frame, textvariable=self.fullscreen_var, command=self.toggle_fullscreen, font=HEADER_FONT, padx=12,
+            pady=0)
+        fullscreen_button.pack(side="right", padx=(0, 8))
+        status_label = tk.Label(
             status_frame,
             textvariable=self.status_var,
             bg=BACKGROUND_COLOR,
             fg="white",
             anchor="w",
             padx=14,
-            font=("Arial", 10),
-        ).pack(side="left", fill="x", expand=True)
+            font=STATUS_FONT,
+        )
+        status_label.pack(side="left", fill="x", expand=True)
+
+        # Each widget with the font it has in the ordinary window.
+        self.text_widgets: list[tuple[tk.Label | tk.Button, tuple]] = [(status_label, STATUS_FONT)]
+        self.text_widgets += [(label, HEADER_FONT) for label in header_labels]
+        self.text_widgets += [(button, HEADER_FONT) for button in (*header_buttons, sound_button, fullscreen_button)]
 
         self.canvas = tk.Canvas(
             self.root,
@@ -2333,6 +2511,7 @@ class SolitaireApp:
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Button-1>", self.on_canvas_click)
         self.canvas.bind("<Double-Button-1>", self.on_canvas_double_click)
+        self.canvas.bind("<Configure>", self.on_canvas_resize)
 
     def show_help(self) -> None:
         """Show a dialog explaining the objective, controls, and scoring.
@@ -2358,7 +2537,9 @@ class SolitaireApp:
             "Undo button or Ctrl+Z  -  take back the last move\n"
             "Hint button  -  highlight a useful move\n"
             "New Game button  -  deal a fresh game\n"
-            "Sound button or Ctrl+M  -  switch sound and music on or off\n\n"
+            "Sound button or Ctrl+M  -  switch sound and music on or off\n"
+            "Fullscreen button, F11 or Alt+Enter  -  fill the screen or go "
+            "back to the window (Esc also goes back)\n\n"
             "Scoring\n"
             "+10 for every card sent to a foundation, +5 for revealing a "
             "face-down card, plus a time bonus and a 100-point win bonus for "
@@ -2546,7 +2727,7 @@ class SolitaireApp:
             self.status_var.set("No more productive moves remain. Click New Game to try again.")
             return
 
-        x, y = event.x, event.y
+        x, y = self.layout_point(event)
 
         if self.point_in_rect(x, y, self.stock_rect()):
             # Clicking the stock draws a card or recycles the waste pile.
@@ -2610,7 +2791,7 @@ class SolitaireApp:
             self.on_canvas_click(event)
             return
 
-        selection = self._selection_under_point(event.x, event.y)
+        selection = self._selection_under_point(*self.layout_point(event))
         # Only a single face-up card can ever move onto a foundation.
         if selection is None or len(selection.cards) != 1:
             self.on_canvas_click(event)
@@ -2633,7 +2814,7 @@ class SolitaireApp:
         # No foundation fits, so treat the second press as an ordinary click.
         self.on_canvas_click(event)
 
-    def _selection_under_point(self, x: int, y: int) -> Selection | None:
+    def _selection_under_point(self, x: float, y: float) -> Selection | None:
         """Return a Selection for the card under a click, or None if there is none.
 
         Used by the double-click shortcut to find which card was clicked. Only
@@ -3125,9 +3306,11 @@ class SolitaireApp:
         # Confetti is purely cosmetic, so it uses the module-level `random`
         # rather than the game's seeded `rng`; deals stay reproducible.
         # Pieces start above the canvas (negative y) so they fall into view.
+        # In fullscreen they rain over the felt beside the board as well.
+        margin = round(self.board_x / self.scale)
         pieces = []
         for _ in range(60):
-            piece_x = random.randint(0, WINDOW_WIDTH)
+            piece_x = random.randint(-margin, WINDOW_WIDTH + margin)
             piece_y = random.randint(-CANVAS_HEIGHT, 0)
             size = random.randint(6, 13)
             item = self.canvas.create_rectangle(
@@ -3158,7 +3341,7 @@ class SolitaireApp:
             WIN_PLATE_RADIUS,
             fill=WIN_PLATE_COLOR,
             outline=HIGHLIGHT_COLOR,
-            width=WIN_PLATE_RIM_WIDTH,
+            width=self.line(WIN_PLATE_RIM_WIDTH),
             tags="celebration",
         )
         self.canvas.create_text(
@@ -3166,9 +3349,10 @@ class SolitaireApp:
             banner_y,
             text="YOU WIN!",
             fill="#FFD24D",
-            font=("Arial", 56, "bold"),
+            font=self.font(56, "bold"),
             tags="celebration",
         )
+        self.place_on_canvas("celebration")
 
         # A one-item list so the nested `step` function can change the counter.
         # 96 frames at ANIMATION_DELAY_MS (16 ms) each is roughly 1.5 seconds.
@@ -3181,7 +3365,7 @@ class SolitaireApp:
                 # stale "You Win!" dialog pops up over the fresh deal.
                 return
             for piece in pieces:
-                self.canvas.move(piece["item"], piece["vx"], piece["vy"])
+                self.canvas.move(piece["item"], piece["vx"] * self.scale, piece["vy"] * self.scale)
             frames_left[0] -= 1
             if frames_left[0] > 0:
                 self.root.after(ANIMATION_DELAY_MS, step)
@@ -3231,7 +3415,8 @@ class SolitaireApp:
         Deleting "all" and drawing everything again, back to front (felt,
         labels, piles, then any moving cards), is simpler and less bug-prone
         than updating individual items, and this board is small enough for
-        a full repaint to be quick.
+        a full repaint to be quick. Everything is drawn in layout pixels;
+        `place_on_canvas` then gives it its real size.
         """
         self.canvas.delete("all")
         self.draw_table_surface()
@@ -3242,19 +3427,23 @@ class SolitaireApp:
         self.draw_tableau()
         if self.animation is not None:
             self.draw_animation()
+        self.place_on_canvas("all")
 
     def draw_table_surface(self) -> None:
         """Paint the green table background and a few simple accents.
 
         The felt ovals are painted first so the top band and its divider
-        line are drawn over them and stay one clean, even colour.
+        line are drawn over them and stay one clean, even colour. In fullscreen
+        the felt, the band and the line reach past the board to both edges of
+        the screen.
         """
+        margin = self.board_x / self.scale
         # The plain green felt, over the whole canvas. Shapes are given by two
         # opposite corners: left, top, right, bottom.
         self.canvas.create_rectangle(
+            -margin,
             0,
-            0,
-            WINDOW_WIDTH,
+            WINDOW_WIDTH + margin,
             CANVAS_HEIGHT,
             fill=BACKGROUND_COLOR,
             outline="",
@@ -3280,17 +3469,17 @@ class SolitaireApp:
         # The lighter band behind the top row of piles, and the thin line that
         # closes it.
         self.canvas.create_rectangle(
+            -margin,
             0,
-            0,
-            WINDOW_WIDTH,
+            WINDOW_WIDTH + margin,
             TOP_BAND_HEIGHT,
             fill=TABLE_TOP_COLOR,
             outline="",
         )
         self.canvas.create_rectangle(
-            0,
+            -margin,
             TOP_BAND_HEIGHT,
-            WINDOW_WIDTH,
+            WINDOW_WIDTH + margin,
             TOP_BAND_HEIGHT + DIVIDER_HEIGHT,
             fill="#0A6246",
             outline="",
@@ -3308,14 +3497,14 @@ class SolitaireApp:
             TOP_ROW_Y - PILE_LABEL_OFFSET,
             text="Stock",
             fill="white",
-            font=("Arial", 10, "bold"),
+            font=self.font(10, "bold"),
         )
         self.canvas.create_text(
             self.waste_rect()[0] + CARD_WIDTH / 2,
             TOP_ROW_Y - PILE_LABEL_OFFSET,
             text="Waste",
             fill="white",
-            font=("Arial", 10, "bold"),
+            font=self.font(10, "bold"),
         )
 
         for foundation_index, suit in enumerate(FOUNDATION_SUITS):
@@ -3325,7 +3514,7 @@ class SolitaireApp:
                 TOP_ROW_Y - PILE_LABEL_OFFSET,
                 text=f"{SUIT_SYMBOLS[suit]} Foundation",
                 fill="white",
-                font=("Arial", 10, "bold"),
+                font=self.font(10, "bold"),
             )
 
     def draw_stock(self) -> None:
@@ -3342,7 +3531,7 @@ class SolitaireApp:
                 rect[3] + PILE_COUNT_OFFSET,
                 text=f"{len(self.game.stock)} cards",
                 fill="white",
-                font=("Arial", 10),
+                font=self.font(10),
             )
         else:
             self.draw_empty_pile(rect[0], rect[1], "Reset", font_size=EMPTY_PILE_WORD_FONT_SIZE)
@@ -3362,7 +3551,7 @@ class SolitaireApp:
                 rect[3] + PILE_COUNT_OFFSET,
                 text=f"{len(self.game.waste)} cards",
                 fill="white",
-                font=("Arial", 10),
+                font=self.font(10),
             )
         else:
             self.draw_empty_pile(rect[0], rect[1], "Waste", font_size=EMPTY_PILE_WORD_FONT_SIZE)
@@ -3481,9 +3670,9 @@ class SolitaireApp:
         one consistent "put it here" marker whether the pile is empty or not.
         """
         outline_options: dict[str, Any] = (
-            {"outline": HINT_COLOR, "width": HIGHLIGHT_OUTLINE_WIDTH}
+            {"outline": HINT_COLOR, "width": self.line(HIGHLIGHT_OUTLINE_WIDTH)}
             if highlighted
-            else {"outline": EMPTY_OUTLINE, "width": 2, "dash": (6, 3)}
+            else {"outline": EMPTY_OUTLINE, "width": self.line(2), "dash": self.dashes(6, 3)}
         )
         self.rounded_rect(
             x,
@@ -3500,7 +3689,7 @@ class SolitaireApp:
                 y + CARD_HEIGHT / 2,
                 text=text,
                 fill=EMPTY_OUTLINE,
-                font=("Arial", font_size, "bold"),
+                font=self.font(font_size, "bold"),
             )
 
     def draw_card(
@@ -3541,7 +3730,7 @@ class SolitaireApp:
                 10,
                 fill=CARD_FILL,
                 outline=outline_color,
-                width=outline_width,
+                width=self.line(outline_width),
             )
 
             # Inner border adds a little visual polish (no fill, just an edge).
@@ -3553,7 +3742,7 @@ class SolitaireApp:
                 7,
                 fill="",
                 outline="#EFE7D9",
-                width=1,
+                width=self.line(1),
             )
 
             text_color = SUIT_COLORS[card.suit]
@@ -3569,7 +3758,7 @@ class SolitaireApp:
                 text=label,
                 anchor="nw",
                 fill=text_color,
-                font=("Arial", 13, "bold"),
+                font=self.font(13, "bold"),
             )
 
             # Large centered suit symbol.
@@ -3578,7 +3767,7 @@ class SolitaireApp:
                 y + CARD_HEIGHT / 2,
                 text=suit_symbol,
                 fill=text_color,
-                font=("Arial", 28, "bold"),
+                font=self.font(28, "bold"),
             )
 
             # Bottom-right corner index: the same rank and suit, mirrored so
@@ -3589,7 +3778,7 @@ class SolitaireApp:
                 text=label,
                 anchor="se",
                 fill=text_color,
-                font=("Arial", 13, "bold"),
+                font=self.font(13, "bold"),
             )
             return
 
@@ -3602,7 +3791,7 @@ class SolitaireApp:
             10,
             fill=CARD_BACK_COLOR,
             outline=outline_color,
-            width=outline_width,
+            width=self.line(outline_width),
         )
         self.rounded_rect(
             x + 5,
@@ -3612,7 +3801,7 @@ class SolitaireApp:
             7,
             fill="",
             outline=CARD_BACK_ACCENT,
-            width=1,
+            width=self.line(1),
         )
 
         # Decorative diagonal lines make the card back easier to distinguish.
@@ -3623,7 +3812,7 @@ class SolitaireApp:
             y + CARD_HEIGHT / 2,
             text="SOL",
             fill="white",
-            font=("Arial", 14, "bold"),
+            font=self.font(14, "bold"),
         )
 
     def draw_card_shadow(self, x: float, y: float) -> None:
@@ -3667,7 +3856,7 @@ class SolitaireApp:
                 left + start_u + length,
                 top + start_v + length,
                 fill=CARD_BACK_ACCENT,
-                width=2,
+                width=self.line(2),
             )
 
     def draw_animation(self) -> None:
@@ -3796,7 +3985,7 @@ class SolitaireApp:
 
         return [(x, start_y + FACE_UP_SPACING * offset) for offset in range(len(cards))]
 
-    def point_in_rect(self, x: int, y: int, rect: tuple[int, int, int, int]) -> bool:
+    def point_in_rect(self, x: float, y: float, rect: tuple[int, int, int, int]) -> bool:
         """Basic hit-test helper for rectangular areas."""
         x1, y1, x2, y2 = rect
         return x1 <= x <= x2 and y1 <= y <= y2
@@ -3841,7 +4030,7 @@ class SolitaireApp:
             y += FACE_UP_SPACING if card.face_up else FACE_DOWN_SPACING
         return y_positions
 
-    def find_tableau_hit(self, x: int, y: int) -> tuple[int | None, int | None]:
+    def find_tableau_hit(self, x: float, y: float) -> tuple[int | None, int | None]:
         """
         Figure out which tableau column/card a mouse click landed on.
 
@@ -3907,6 +4096,7 @@ class SolitaireApp:
 
 def main() -> None:
     """Start the tkinter application."""
+    _ask_for_real_pixels()
     root = tk.Tk()
     SolitaireApp(root)
     root.mainloop()

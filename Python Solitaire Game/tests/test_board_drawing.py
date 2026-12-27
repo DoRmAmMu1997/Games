@@ -77,6 +77,7 @@ def make_app(tmp_dir: str) -> SolitaireApp:
     app.stats_var = FakeVar()  # type: ignore[assignment]
     app.status_var = FakeVar()  # type: ignore[assignment]
     app.sound_var = FakeVar()  # type: ignore[assignment]
+    app.fullscreen_var = FakeVar()  # type: ignore[assignment]
     app.started_at = 0.0
     app.elapsed_seconds = 0
     # A mock sound wrapper records which sounds the handlers ask for.
@@ -144,8 +145,8 @@ class HeaderTests(DrawingTestCase):
         self.assertEqual(len(button_fonts), 1)
         self.assertEqual(header_label_fonts, button_fonts)
 
-    def test_sound_toggle_sits_in_the_status_row(self) -> None:
-        """The header keeps its four buttons; the Sound toggle ends the status row and shows the setting."""
+    def test_both_toggles_sit_in_the_status_row(self) -> None:
+        """The header keeps its four buttons; Sound and Fullscreen end the status row and show their settings."""
 
         created: list[tuple[str, object, dict, mock.Mock]] = []
 
@@ -177,11 +178,14 @@ class HeaderTests(DrawingTestCase):
         self.assertEqual(header, ["Undo", "Hint", "New Game", "Help"])
         status_buttons = [(kwargs, widget) for kind, parent, kwargs, widget in created
                           if kind == "Button" and parent is status_frame]
-        self.assertEqual(len(status_buttons), 1)
-        sound, sound_widget = status_buttons[0]
-        self.assertIs(sound["textvariable"], self.app.sound_var)
-        self.assertEqual(sound["command"], self.app.toggle_sound)
-        self.assertEqual(sound_widget.pack.call_args.kwargs["side"], "right")
+        self.assertEqual(len(status_buttons), 2)
+        for (options, widget), variable, command in (
+            (status_buttons[0], self.app.sound_var, self.app.toggle_sound),
+            (status_buttons[1], self.app.fullscreen_var, self.app.toggle_fullscreen),
+        ):
+            self.assertIs(options["textvariable"], variable)
+            self.assertEqual(options["command"], command)
+            self.assertEqual(widget.pack.call_args.kwargs["side"], "right")
         status_label = next(widget for kind, parent, _, widget in created if kind == "Label" and parent is status_frame)
         self.assertEqual(status_label.pack.call_args.kwargs["side"], "left")
 
