@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -314,6 +315,61 @@ class SideSkyTests(FullscreenTestCase):
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=real))
         game._handle_events()
         self.assertEqual(game.scene, "playing")
+
+
+class MouseBesideThePageTests(FullscreenTestCase):
+    """During a run the whole screen aims and launches, not only the page in its middle."""
+
+    def setUp(self) -> None:
+        """Start a run in fullscreen; the page covers x = 528 to 1391 of 1920."""
+
+        super().setUp()
+        self.game = self.fullscreen_game()
+        self.game.start_round()
+        pygame.event.clear()
+
+    def send(self, kind: int, **values: Any) -> None:
+        """Send one mouse event through the game."""
+
+        pygame.event.post(pygame.event.Event(kind, **values))
+        self.game._handle_events()
+
+    def test_the_launcher_follows_the_mouse_past_the_page(self) -> None:
+        """Left of the page means as far left as the launcher can go, and the same on the right."""
+
+        radius = game_module.TIERS[self.game.current_tier].radius
+        leftmost, rightmost = self.game.world.allowed_spawn_x(radius)
+        for x, expected in ((100, leftmost), (1800, rightmost)):
+            with self.subTest(mouse=x), mock.patch.object(pygame.mouse, "get_pos", return_value=(x, 300)):
+                self.game._update_spawn_aim(0.016)
+                self.assertEqual(self.game.spawn_x, expected)
+
+    def test_a_click_beside_the_page_launches(self) -> None:
+        """The player aims with the mouse there, so the click must count too."""
+
+        self.send(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 300))
+        self.assertEqual(len(self.game.bodies), 1)
+
+    def test_a_right_drag_keeps_turning_the_aim_beyond_the_page(self) -> None:
+        """Dragging out to the side carries on, and may even start there."""
+
+        self.send(pygame.MOUSEBUTTONDOWN, button=3, pos=(960, 700))
+        self.send(pygame.MOUSEMOTION, pos=(100, 700), rel=(-860, 0), buttons=(0, 0, 1))
+        far_left = self.game.launch_angle
+        self.assertLess(far_left, -20)
+        self.send(pygame.MOUSEBUTTONUP, button=3, pos=(100, 700))
+        self.send(pygame.MOUSEBUTTONDOWN, button=3, pos=(1800, 700))
+        self.assertTrue(self.game.angle_dragging)
+        self.assertGreater(self.game.launch_angle, 20)
+
+    def test_outside_a_run_a_click_beside_the_page_does_nothing(self) -> None:
+        """Only buttons can be clicked in the menus, and those are all on the page."""
+
+        for scene in ("menu", "paused", "game_over"):
+            self.game.scene = scene
+            self.send(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 300))
+            with self.subTest(scene=scene):
+                self.assertEqual((self.game.scene, self.game.bodies), (scene, []))
 
 
 class DisplayScaleTests(FullscreenTestCase):

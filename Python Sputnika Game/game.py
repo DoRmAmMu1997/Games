@@ -381,6 +381,11 @@ class OrbitalOrchardGame:
         `_update_spawn_aim()`, because events only report the moment a key
         goes down.
 
+        During a run the whole screen aims and launches: a mouse position
+        beside the canvas counts as the nearest point on its edge. In
+        fullscreen there is a lot of sky there, and a player aiming at the
+        bubble's far left easily ends up in it.
+
         Beginner note:
         - `pygame.event.get()` empties the event queue. If a game stops
           calling it, the operating system decides the window is frozen.
@@ -419,16 +424,16 @@ class OrbitalOrchardGame:
             if event.type == pygame.MOUSEMOTION and self.scene == "playing" and self.angle_dragging:
                 # While the right mouse button is held, mouse motion continuously
                 # updates the current launcher angle.
-                logical_pos = self._window_to_canvas(event.pos)
+                logical_pos = self._window_to_canvas(event.pos, keep_inside=True)
                 if logical_pos is not None:
                     self._set_launch_angle_from_point(logical_pos)
                 continue
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 # Convert from actual window pixels into internal canvas coordinates.
-                logical_pos = self._window_to_canvas(event.pos)
+                logical_pos = self._window_to_canvas(event.pos, keep_inside=self.scene == "playing")
                 if logical_pos is None:
-                    # Ignore clicks that happened outside the letterboxed game area.
+                    # Outside a run, ignore clicks beside the letterboxed game area.
                     continue
 
                 # UI buttons get first chance to consume the click.
@@ -442,7 +447,7 @@ class OrbitalOrchardGame:
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3 and self.scene == "playing":
                 # Right click begins angle-drag aiming.
-                logical_pos = self._window_to_canvas(event.pos)
+                logical_pos = self._window_to_canvas(event.pos, keep_inside=True)
                 if logical_pos is not None:
                     self.angle_dragging = True
                     self._set_launch_angle_from_point(logical_pos)
@@ -841,8 +846,8 @@ class OrbitalOrchardGame:
         """Update launcher position and angle from mouse/keyboard input.
 
         The launcher column follows the mouse only while the cursor is near
-        the top of the canvas (at most 34 px below `SPAWN_Y`) and the player
-        is not right-dragging the aim. A/D or Left/Right move it at
+        the top of the canvas (at most 34 px below `SPAWN_Y`), or beside it at
+        that height, and the player is not right-dragging the aim. A/D or Left/Right move it at
         `KEYBOARD_AIM_SPEED`, and W/S or Up/Down turn it at
         `ANGLE_AIM_SPEED`, both scaled by `dt` so held keys move smoothly.
         The column is always clamped to the span where the current body fits.
@@ -853,7 +858,7 @@ class OrbitalOrchardGame:
         radius = TIERS[self.current_tier].radius
         min_x, max_x = self.world.allowed_spawn_x(radius)
 
-        logical_mouse = self._current_canvas_mouse(clamp=False)
+        logical_mouse = self._current_canvas_mouse()
         if logical_mouse is not None and not self.angle_dragging and logical_mouse[1] <= SPAWN_Y + 34:
             # Horizontal launcher movement only follows the mouse near the top
             # so regular gameplay mouse movement does not constantly yank it around.
