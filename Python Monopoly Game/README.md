@@ -20,6 +20,8 @@ soundtrack that is synthesised in code.
   and trade proposal + evaluation.
 - `board_render.py` -- procedural drawing of the board, tokens, and buildings.
 - `ui.py` -- screens, panels, dice, buttons, and dialogs.
+- `canvas.py` -- draws the 1280x880 layout at the screen's real resolution, so
+  the small print on the board stays sharp in fullscreen.
 - `audio.py` -- the procedural synthesizer, sound-effect bank, and music
   looper (its core is shared word for word with the other games in this
   repository).
@@ -117,7 +119,10 @@ the board, buying properties, and trying to bankrupt everyone else.
 - **Sound:** `Ctrl+M` switches sound on / off on every screen (plain `M` is
   still Mortgage). The setup screen has a `Sound` button under Quit, and the
   action bar's bottom-right button does the same during play, AI turns
-  included. `F11` toggles fullscreen.
+  included.
+- **Fullscreen:** `F11` or `Alt+Enter` switches between the window and the
+  whole screen, at any time. The setup screen has a `Fullscreen` button too,
+  and the choice is remembered.
 
 ## Sound
 
@@ -196,7 +201,7 @@ Lifetime stats, the in-progress save and your options live in:
 %APPDATA%\Monopoly\
     stats.json       lifetime games played and human wins
     savegame.json    one in-progress autosave / saved game
-    options.json     the sound on/off setting
+    options.json     the sound and fullscreen settings
 ```
 
 This per-user location is used whether you run the script or a compiled

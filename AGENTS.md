@@ -78,8 +78,9 @@ games and their analysis), `stockfish.py` (the UCI adapter) and
 `calibrate.py` (seeded strength matches, a dev tool). `lessons.py` and
 `puzzles.py` hold the Learn screen's lessons and the tactic puzzles (plus
 `PuzzleRun`, which checks the player's moves). `pieces.py` draws the pieces,
-`canvas.py` maps the 1280x900 page onto the real screen, `review_screen.py`
-draws the two review screens, and `wording.py` names the levels and endings.
+`review_screen.py` draws the two review screens, and `wording.py` names the
+levels and endings. Chess, Ludo and Monopoly each have a `canvas.py`, which
+maps the page their layout is written for onto the real screen.
 
 ## 4. Architecture pattern (all five games)
 
@@ -120,12 +121,26 @@ animation state, and persistence. Keep it that way:
   `calibrate.py`; re-run it after changing the engine or a level's knobs,
   and run its Stockfish matches on an otherwise idle machine (Stockfish
   thinks for a fixed time, so a busy CPU weakens it and inflates our score).
-- Chess drawing: everything goes through `canvas.Canvas`, in 1280x900 page
-  coordinates; it draws at the screen's real resolution, windowed or
-  fullscreen. Never draw on the display surface directly, and never measure
-  text with a raw `pygame.font.Font`: use `ScaledFont`, whose sizes are page
-  pixels. The background and the empty board are drawn once per window size
-  and copied each frame.
+- Chess, Ludo and Monopoly drawing: everything goes through `canvas.Canvas`,
+  in page coordinates (1280x900; Monopoly 1280x880); it draws at the screen's
+  real resolution, windowed or fullscreen. Never draw on the display surface
+  directly, and never measure text with a raw `pygame.font.Font`: use
+  `ScaledFont`, whose sizes are page pixels. The background and the empty
+  board are drawn once per window size and copied each frame.
+- Fullscreen: every game switches with F11, Alt+Enter and a button, saves the
+  choice beside the sound setting, and falls back to its window if the display
+  refuses. In the pygame games `_open_display` is the only place that opens a
+  window; whatever is cached for one screen size must be dropped there, or
+  carry that size in its key. Orbital Orchard
+  still draws a fixed 1024x1280 canvas and scales it in `_present`;
+  `AssetLibrary.build_side_sky` continues the sky beside it, so a change to
+  the background must work outside the page too. Solitaire draws in layout
+  pixels and then enlarges the canvas items (`place_on_canvas`); font sizes,
+  line widths and dashes must go through `font`, `line` and `dashes`, and
+  mouse positions through `layout_point`.
+- Windows display scaling: each game asks for real pixels before its first
+  window opens and multiplies its window size by `_display_scale()`, but never
+  beyond what fits on the desktop without the taskbar.
 - Chess resigning and draws: `bot.should_resign`, `accepts_draw` and
   `should_offer_draw` are pure rules over the bot's own scores (centipawns,
   the bot's view; None for a move it did not have to think about). Neither
@@ -143,7 +158,8 @@ animation state, and persistence. Keep it that way:
   shell drains it once per frame and maps events to sounds, so AI turns are
   heard too. Ctrl+M toggles sound in every game, and the choice is saved
   (Ludo and Chess `stats.json`, Monopoly `options.json`, Orbital
-  `save_data.json`, Solitaire's score file); `persist=False` never writes it.
+  `save_data.json`, Solitaire's score file); `persist=False` never writes it,
+  and always opens a window.
 
 ## 5. Coding conventions
 
@@ -151,9 +167,9 @@ animation state, and persistence. Keep it that way:
   (`X | None`, pep585 builtins). Line length 120 (ruff enforces).
 - **Self-contained games.** Never import across game folders and never
   create a shared package. Small helpers (`_atomic_write`, `_log_error`,
-  `_resource_path`, window scaling) are deliberately duplicated per game so
-  each folder builds into a standalone exe; keep the copies textually
-  consistent when you touch one. (Solitaire's `_log_error(error, save_dir)`
+  `_resource_path`, window scaling, `canvas.py`) are deliberately duplicated
+  per game so each folder builds into a standalone exe; keep the copies
+  textually consistent when you touch one. (Solitaire's `_log_error(error, save_dir)`
   takes its folder as a parameter, because `KlondikeGame`'s save path is
   injectable; otherwise it matches the others.) The block between
   `# ---- shared audio core ----` and `# ---- end shared audio core ----` in

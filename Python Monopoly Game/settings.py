@@ -27,6 +27,7 @@ WINDOW_TITLE = "Monopoly"
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 880
 FPS = 60
+WINDOW_FIT_PADDING = 8  # spare pixels kept around the window when it is fitted to the desktop
 
 # The board is a square drawn on the left; an information panel sits to its
 # right. These values are derived once so the rest of the UI lines up.
@@ -108,6 +109,7 @@ PANEL_CARD = (30, 46, 39)
 INK = (24, 27, 30)                  # near-black text / outlines
 WHITE = (248, 248, 244)
 SOFT = (170, 186, 178)              # muted text
+DIM_LEVEL = 105                      # how bright the screen behind a dialog stays, out of 255
 GOLD = (224, 188, 92)
 SHADOW = (0, 0, 0)
 

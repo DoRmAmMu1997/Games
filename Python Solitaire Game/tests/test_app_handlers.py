@@ -72,6 +72,7 @@ def make_app(tmp_dir: str, seed: int = 7) -> SolitaireApp:
     app.stats_var = FakeVar()  # type: ignore[assignment]
     app.status_var = FakeVar()  # type: ignore[assignment]
     app.sound_var = FakeVar()  # type: ignore[assignment]
+    app.fullscreen_var = FakeVar()  # type: ignore[assignment]
     app.started_at = 0.0
     app.elapsed_seconds = 0
     # A mock sound wrapper records which sounds the handlers ask for.

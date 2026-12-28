@@ -46,6 +46,11 @@ DANGER_LABEL_ROWS = 4
 
 # The main menu dims the scene behind it a little less than pause does.
 MENU_VEIL = (4, 8, 16, 120)
+PAUSE_VEIL = (4, 8, 16, 150)
+GAME_OVER_VEIL = (6, 10, 18, 165)
+# Which veil lies over which scene. In fullscreen the sky beside the page is
+# dimmed with it.
+SCENE_VEILS = {"menu": MENU_VEIL, "paused": PAUSE_VEIL, "game_over": GAME_OVER_VEIL}
 
 # Overlay modals. Every button and text line is placed relative to these.
 # The main menu has no sidebar beside it, so it is centred on the screen. The
@@ -64,6 +69,11 @@ SOUND_BUTTON_HUD = pygame.Rect(790, 1116, 188, 58)
 SOUND_BUTTON_MENU = pygame.Rect(0, MENU_MODAL.bottom + 52, 220, 56)
 SOUND_BUTTON_MENU.centerx = MENU_MODAL.centerx
 SOUND_HINT = "Ctrl+M"
+# The main menu's row under its modal: Fullscreen, Sound and Quit, all the same
+# size. The glow of each button reaches 14 px, so the gaps are twice that.
+FULLSCREEN_BUTTON_MENU = SOUND_BUTTON_MENU.move(-(SOUND_BUTTON_MENU.width + 28), 0)
+QUIT_BUTTON_MENU = SOUND_BUTTON_MENU.move(SOUND_BUTTON_MENU.width + 28, 0)
+FULLSCREEN_HINT = "F11"
 # Gap between the button's glow and the hint below it.
 SOUND_HINT_GAP = 16
 
@@ -342,12 +352,18 @@ def sound_label(muted: bool) -> str:
     return "Sound: Off" if muted else "Sound: On"
 
 
-def sound_hint_layout(assets, button: Button) -> tuple[pygame.Surface, pygame.Rect]:
-    """Render the toggle's shortcut hint and place it centred below `button`.
+def fullscreen_label(fullscreen: bool) -> str:
+    """Return the fullscreen toggle's label for the current display."""
+    return "Fullscreen: On" if fullscreen else "Fullscreen: Off"
+
+
+def sound_hint_layout(assets, button: Button, text: str = SOUND_HINT) -> tuple[pygame.Surface, pygame.Rect]:
+    """Render a toggle's shortcut hint and place it centred below `button`.
 
     The hint starts below the button's 14 px glow, plus `SOUND_HINT_GAP`.
+    `text` is Sound's shortcut unless another toggle passes its own.
     """
-    hint = assets.tiny_font.render(SOUND_HINT, True, SOFT_WHITE)
+    hint = assets.tiny_font.render(text, True, SOFT_WHITE)
     return hint, hint.get_rect(midtop=(button.rect.centerx, button.rect.bottom + 14 + SOUND_HINT_GAP))
 
 
@@ -366,6 +382,20 @@ def draw_sound_toggle(
     button.label = sound_label(muted)
     button.draw(surface, assets, mouse_pos)
     hint, rect = sound_hint_layout(assets, button)
+    surface.blit(hint, rect)
+
+
+def draw_fullscreen_toggle(
+    surface: pygame.Surface,
+    assets,
+    button: Button,
+    fullscreen: bool,
+    mouse_pos: tuple[int, int],
+) -> None:
+    """Draw the fullscreen toggle and its shortcut hint, like `draw_sound_toggle` does for sound."""
+    button.label = fullscreen_label(fullscreen)
+    button.draw(surface, assets, mouse_pos)
+    hint, rect = sound_hint_layout(assets, button, FULLSCREEN_HINT)
     surface.blit(hint, rect)
 
 
@@ -703,7 +733,7 @@ def draw_pause_overlay(
     veil = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
 
     # The dark veil dims gameplay behind the modal so the pause state is readable.
-    veil.fill((4, 8, 16, 150))
+    veil.fill(PAUSE_VEIL)
     surface.blit(veil, (0, 0))
     draw_panel(surface, PAUSE_MODAL, (10, 18, 42, 236), (108, 148, 238), radius=34)
     for text, rect in pause_texts(assets):
@@ -764,7 +794,7 @@ def draw_game_over_overlay(
 ) -> None:
     """Draw the game-over overlay with final score and retry actions."""
     veil = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-    veil.fill((6, 10, 18, 165))
+    veil.fill(GAME_OVER_VEIL)
     surface.blit(veil, (0, 0))
     draw_panel(surface, GAME_OVER_MODAL, (10, 18, 42, 240), (255, 140, 140), radius=34)
     for text, rect in game_over_texts(assets, score, high_score, new_record, games_played, best_tier_name):

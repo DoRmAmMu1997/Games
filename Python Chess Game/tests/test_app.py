@@ -47,6 +47,7 @@ from settings import (
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     STOCKFISH_RESIGN_CP,
+    WINDOW_FIT_PADDING,
 )
 
 MATE_IN_ONE = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"  # Qg7#
@@ -564,7 +565,7 @@ class DrawOfferTests(AppTestCase):
         app._draw()
         # A point just inside the button's corner is clear of its label, so the
         # pixel there shows the button's own colour.
-        corner = app.window._point((accept.rect.x + 12, accept.rect.y + 12))
+        corner = app.window.real_point((accept.rect.x + 12, accept.rect.y + 12))
         self.assertEqual(app.window.surface.get_at(corner)[:3], GOLD)
         self.press_button(app, "accept_draw")
         self.assertEqual((app.screen, app._status_text()), ("over", "Draw - by agreement."))
@@ -1055,7 +1056,6 @@ class DrawingAndWindowTests(AppTestCase):
         # pixel or two away.
         self.assertLessEqual(abs(back[0] - 640) + abs(back[1] - 450), 4)
         self.assertEqual(main._window_to_logical_point((-5, 99999), (width, height)), (0, SCREEN_HEIGHT - 1))
-        self.assertEqual(main._window_chrome_size(), (0, 0))
         self.assertGreater(main._desktop_work_area_size()[0], 0)
 
     def test_the_icon_loads_or_falls_back(self) -> None:
@@ -1384,7 +1384,7 @@ class EvaluationBarTests(AppTestCase):
             app._draw()
             with self.subTest(flipped=flipped):
                 for y, colour in ((white_end, BAR_WHITE), (bar.centery, BAR_WHITE), (black_end, BAR_BLACK)):
-                    self.assertEqual(app.window.surface.get_at(app.window._point((bar.centerx, y)))[:3], colour)
+                    self.assertEqual(app.window.surface.get_at(app.window.real_point((bar.centerx, y)))[:3], colour)
 
     def test_scores_read_like_sentences(self) -> None:
         """Nobody should need to know what a centipawn is."""
@@ -1546,6 +1546,23 @@ class FullscreenTests(AppTestCase):
         self.assertEqual(sharp, (round(plain[0] * 1.5), round(plain[1] * 1.5)))
         self.assertEqual(main._window_size((3840, 2100), (32, 80), 2.0), (2 * SCREEN_WIDTH, 2 * SCREEN_HEIGHT))
         self.assertEqual(main._display_scale(), 1.0)  # not Windows: nothing to correct
+
+    def test_the_window_border_size_is_read_from_windows(self) -> None:
+        """Windows reports its borders and title bar; other systems, and a failed call, count as none."""
+
+        # GetSystemMetrics numbers: 32/33 frame width/height, 92 padded border, 4 title bar.
+        user32 = mock.Mock()
+        user32.GetSystemMetrics.side_effect = {32: 5, 33: 6, 92: 3, 4: 20}.__getitem__
+        with mock.patch.object(main.sys, "platform", "win32"):
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=user32))):
+                # Both sides of the frame, plus the title bar on top, plus the spare margin.
+                self.assertEqual(main._window_chrome_size(),
+                                 (2 * (5 + 3) + WINDOW_FIT_PADDING, 20 + 2 * (6 + 3) + WINDOW_FIT_PADDING))
+            with mock.patch.object(main, "ctypes", mock.Mock(windll=mock.Mock(user32=object()))):
+                self.assertEqual(main._window_chrome_size(), (0, 0))
+        # The platform is pinned here too, so this also holds when the tests run on Windows.
+        with mock.patch.object(main.sys, "platform", "linux"):
+            self.assertEqual(main._window_chrome_size(), (0, 0))
 
     def test_the_display_scale_is_read_from_windows(self) -> None:
         """144 dots per inch is 150%; a Windows too old for the call counts as 100%."""

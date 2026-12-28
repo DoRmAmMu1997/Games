@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import pygame
 
 import visual_theme as theme
+from canvas import Canvas, ScaledFont
 from models import Move
 from settings import (
     GOLD,
@@ -211,16 +212,16 @@ class BoardRenderer:
 
     def draw(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         game,
-        fonts: dict[str, pygame.font.Font],
+        fonts: dict[str, ScaledFont],
         legal_moves: list[Move] | None = None,
         animated_positions: dict[tuple[int, int], tuple[float, float]] | None = None,
     ) -> None:
         """Draw the complete board for the current animation frame.
 
         Args:
-            surface: The pygame surface (usually the window) to paint on.
+            canvas: The page (usually the window's) to paint on.
             game: The ``LudoGame`` whose tokens and names are shown.
             fonts: The shell's font table, used for banners and pawn numbers.
             legal_moves: Moves to highlight: a white ring on each movable pawn
@@ -228,23 +229,33 @@ class BoardRenderer:
             animated_positions: In-flight pixels for pawns still hopping.
 
         Beginner note: pygame paints like layers of paper, so later calls
-        cover earlier ones. The order below (table, yards, track, lanes,
-        centre, highlights, pawns) keeps pawns on top of everything else.
+        cover earlier ones. The empty board comes first, and the pawns last,
+        on top of everything else.
         """
 
-        legal_moves = legal_moves or []
-        animated_positions = animated_positions or {}
-        self._draw_table(surface)
-        if self.layout.total_players == 4:
-            self._draw_square_homes(surface, game, fonts)
-        else:
-            self._draw_radial_homes(surface, game, fonts)
-        self._draw_track(surface)
-        self._draw_home_lanes(surface)
-        self._draw_center_home(surface, game)
+        self.draw_static(canvas)
+        self.draw_live(canvas, game, fonts, legal_moves, animated_positions)
+
+    def draw_live(
+        self,
+        canvas: Canvas,
+        game,
+        fonts: dict[str, ScaledFont],
+        legal_moves: list[Move] | None = None,
+        animated_positions: dict[tuple[int, int], tuple[float, float]] | None = None,
+    ) -> None:
+        """Draw what changes during a game, on top of ``draw_static``'s board.
+
+        That is the name banners, the die in a radial board's hub, the move
+        highlights and the pawns. The arguments are those of ``draw``.
+        """
+
+        self._draw_banners(canvas, game, fonts)
+        if self.layout.total_players != 4:
+            self._draw_hub_die(canvas, game.last_roll)
         pins = self.token_pins(game, animated_positions)
-        self._draw_move_highlights(surface, legal_moves, pins)
-        self._draw_tokens(surface, game, fonts, pins)
+        self._draw_move_highlights(canvas, legal_moves or [], pins)
+        self._draw_tokens(canvas, game, fonts, pins)
 
     def token_pins(
         self,
@@ -370,39 +381,40 @@ class BoardRenderer:
             return self.display.center
         return self.display.home_lanes[player_index][lane_index]
 
-    def _draw_table(self, surface: pygame.Surface) -> None:
+    def _draw_table(self, canvas: Canvas) -> None:
         """Draw the raised board base that sits on the wallpaper."""
 
         if self.layout.total_players == 4:
             board = pygame.Rect(SQUARE_LEFT - 6, SQUARE_TOP - 6, SQUARE_SIZE + 12, SQUARE_SIZE + 12)
-            theme.draw_shadowed_rect(surface, board, theme.CREAM, border=theme.BOARD_EDGE, radius=8)
+            theme.draw_shadowed_rect(canvas, board, theme.CREAM, border=theme.BOARD_EDGE, radius=8)
             return
 
         # One convex cream slab behind the whole radial board, so the arms and
         # yard wedges read as a single physical game board.
         theme.draw_shadowed_polygon(
-            surface,
+            canvas,
             [_ipoint(point) for point in self.display.silhouette],
             theme.CREAM,
             border=theme.BOARD_EDGE,
             border_width=4,
         )
 
-    def draw_static(self, surface: pygame.Surface) -> None:
+    def draw_static(self, canvas: Canvas) -> None:
         """Draw the empty board without tokens, banners, or highlights.
 
-        The setup screen uses this to render true-to-life preview thumbnails
-        of each board shape before a game exists.
+        It never changes during a game, so the play screen draws it once and
+        keeps the picture. The setup screen uses it to render true-to-life
+        preview thumbnails of each board shape before a game exists.
         """
 
-        self._draw_table(surface)
+        self._draw_table(canvas)
         if self.layout.total_players == 4:
-            self._draw_square_yards(surface)
+            self._draw_square_yards(canvas)
         else:
-            self._draw_radial_yards(surface)
-        self._draw_track(surface)
-        self._draw_home_lanes(surface)
-        self._draw_center_home(surface, None)
+            self._draw_radial_yards(canvas)
+        self._draw_track(canvas)
+        self._draw_home_lanes(canvas)
+        self._draw_center_home(canvas)
 
     def banner_rects(self) -> list[pygame.Rect]:
         """Return every seat's name-banner rectangle, in seat order.
@@ -427,38 +439,26 @@ class BoardRenderer:
             rects.append(rect)
         return rects
 
-    def _draw_banners(self, surface: pygame.Surface, game, fonts: dict[str, pygame.font.Font]) -> None:
+    def _draw_banners(self, canvas: Canvas, game, fonts: dict[str, ScaledFont]) -> None:
         """Draw every player's name banner at its ``banner_rects`` slot."""
 
         for player_index, rect in enumerate(self.banner_rects()):
             color = self.display.seat_colors[player_index]
-            theme.draw_player_banner(surface, rect, color, game.players[player_index].name, fonts)
+            theme.draw_player_banner(canvas, rect, color, game.players[player_index].name, fonts)
 
-    def _draw_square_homes(self, surface: pygame.Surface, game, fonts: dict[str, pygame.font.Font]) -> None:
-        """Draw the four square yards plus each player's name banner."""
-
-        self._draw_square_yards(surface)
-        self._draw_banners(surface, game, fonts)
-
-    def _draw_square_yards(self, surface: pygame.Surface) -> None:
+    def _draw_square_yards(self, canvas: Canvas) -> None:
         """Draw four large square home yards like a classic Ludo board."""
 
         for player_index, yard in enumerate(_square_home_rects()):
             positions = self.display.yard_positions[player_index]
             color = self.display.seat_colors[player_index]
-            theme.draw_shadowed_rect(surface, yard, color, border=theme.BOARD_EDGE, radius=8)
+            theme.draw_shadowed_rect(canvas, yard, color, border=theme.BOARD_EDGE, radius=8)
             inner = yard.inflate(-92, -92)
-            pygame.draw.rect(surface, WHITE, inner, border_radius=5)
-            pygame.draw.rect(surface, theme.BOARD_EDGE, inner, 2, border_radius=5)
-            self._draw_yard_slots(surface, positions, color)
+            canvas.rect(WHITE, inner, border_radius=5)
+            canvas.rect(theme.BOARD_EDGE, inner, 2, border_radius=5)
+            self._draw_yard_slots(canvas, positions, color)
 
-    def _draw_radial_homes(self, surface: pygame.Surface, game, fonts: dict[str, pygame.font.Font]) -> None:
-        """Draw the radial yard wedges plus each player's name banner."""
-
-        self._draw_radial_yards(surface)
-        self._draw_banners(surface, game, fonts)
-
-    def _draw_radial_yards(self, surface: pygame.Surface) -> None:
+    def _draw_radial_yards(self, canvas: Canvas) -> None:
         """Draw the triangular yard wedges between the radial board arms.
 
         Each seat's yard is drawn in three layers: the coloured triangle from
@@ -476,7 +476,7 @@ class BoardRenderer:
             color = self.display.seat_colors[player_index]
             frame = self.display.yard_frames[player_index]
             theme.draw_shadowed_polygon(
-                surface,
+                canvas,
                 [_ipoint(point) for point in frame],
                 color,
                 border=theme.BOARD_EDGE,
@@ -494,13 +494,13 @@ class BoardRenderer:
                 )
                 for point in frame
             ]
-            pygame.draw.polygon(surface, WHITE, inner)
-            pygame.draw.polygon(surface, theme.BOARD_EDGE, inner, 2)
-            self._draw_yard_slots(surface, positions, color)
+            canvas.polygon(WHITE, inner)
+            canvas.polygon(theme.BOARD_EDGE, inner, 2)
+            self._draw_yard_slots(canvas, positions, color)
 
     def _draw_yard_slots(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         positions: tuple[tuple[float, float], ...],
         color: tuple[int, int, int],
     ) -> None:
@@ -509,11 +509,11 @@ class BoardRenderer:
         for point in positions:
             center = _ipoint(point)
             # Antialiased circles keep the round parking spots smooth-edged.
-            pygame.draw.aacircle(surface, theme.darken(color, YARD_RING_DARKEN), center, YARD_SLOT_RADIUS)
-            pygame.draw.aacircle(surface, WHITE, center, YARD_SLOT_INNER_RADIUS)
-            pygame.draw.aacircle(surface, theme.BOARD_EDGE, center, YARD_SLOT_INNER_RADIUS, YARD_SLOT_EDGE_WIDTH)
+            canvas.smooth_circle(theme.darken(color, YARD_RING_DARKEN), center, YARD_SLOT_RADIUS)
+            canvas.smooth_circle(WHITE, center, YARD_SLOT_INNER_RADIUS)
+            canvas.smooth_circle(theme.BOARD_EDGE, center, YARD_SLOT_INNER_RADIUS, YARD_SLOT_EDGE_WIDTH)
 
-    def _draw_track(self, surface: pygame.Surface) -> None:
+    def _draw_track(self, canvas: Canvas) -> None:
         """Draw the shared track: white cells, coloured start squares, stars and arrows.
 
         A cell is a rotated polygon on the radial boards and a plain square on the
@@ -528,19 +528,19 @@ class BoardRenderer:
             if owner is not None:
                 fill = theme.brighten(self.display.seat_colors[owner], START_CELL_BRIGHTEN)
             if self.display.track_cells:
-                self._draw_display_cell(surface, self.display.track_cells[index], fill, border)
+                self._draw_display_cell(canvas, self.display.track_cells[index], fill, border)
             else:
                 rect = _cell_rect(point, self.cell_radius)
-                pygame.draw.rect(surface, fill, rect, border_radius=2)
-                pygame.draw.rect(surface, border, rect, 2, border_radius=2)
+                canvas.rect(fill, rect, border_radius=2)
+                canvas.rect(border, rect, 2, border_radius=2)
             if index in self.layout.safe_indices:
-                theme.draw_star(surface, point, 13, theme.BOARD_EDGE, fill=WHITE)
+                theme.draw_star(canvas, point, 13, theme.BOARD_EDGE, fill=WHITE)
             if owner is not None:
-                self._draw_start_arrow(surface, owner, point, fill)
+                self._draw_start_arrow(canvas, owner, point, fill)
 
     def _draw_start_arrow(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         player_index: int,
         point: tuple[float, float],
         cell_fill: tuple[int, int, int],
@@ -555,9 +555,9 @@ class BoardRenderer:
         next_index = (self.layout.start_indices[player_index] + 1) % self.layout.track_length
         next_point = self.display.track_positions[next_index]
         angle = math.atan2(next_point[1] - point[1], next_point[0] - point[0])
-        theme.draw_arrow(surface, point, angle, theme.readable_on(cell_fill), length=22)
+        theme.draw_arrow(canvas, point, angle, theme.readable_on(cell_fill), length=22)
 
-    def _draw_home_lanes(self, surface: pygame.Surface) -> None:
+    def _draw_home_lanes(self, canvas: Canvas) -> None:
         """Draw each player's private path into the centre, in a light tint of their colour.
 
         As on the track, radial boards have rotated cells and the four-player board
@@ -569,19 +569,19 @@ class BoardRenderer:
             for lane_index, point in enumerate(lane):
                 if self.display.home_lane_cells:
                     self._draw_display_cell(
-                        surface,
+                        canvas,
                         self.display.home_lane_cells[player_index][lane_index],
                         theme.brighten(color, 22),
                         theme.BOARD_EDGE,
                     )
                 else:
                     rect = _cell_rect(point, self.cell_radius)
-                    pygame.draw.rect(surface, theme.brighten(color, 22), rect, border_radius=2)
-                    pygame.draw.rect(surface, theme.BOARD_EDGE, rect, 2, border_radius=2)
+                    canvas.rect(theme.brighten(color, 22), rect, border_radius=2)
+                    canvas.rect(theme.BOARD_EDGE, rect, 2, border_radius=2)
 
     def _draw_display_cell(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         cell: DisplayCell,
         fill: tuple[int, int, int],
         border: tuple[int, int, int],
@@ -589,26 +589,26 @@ class BoardRenderer:
         """Draw one rotated radial board cell."""
 
         points = [_ipoint(point) for point in cell.corners]
-        pygame.draw.polygon(surface, fill, points)
-        pygame.draw.polygon(surface, border, points, 2)
+        canvas.polygon(fill, points)
+        canvas.polygon(border, points, 2)
 
-    def _draw_center_home(self, surface: pygame.Surface, game=None) -> None:
+    def _draw_center_home(self, canvas: Canvas) -> None:
         """Draw the multicolor finish area in the board center.
 
-        ``game`` may be ``None`` for static preview renders; the hub die then
-        shows a blank face instead of the last roll.
+        A radial board's hub gets a blank die here; ``draw_live`` paints the
+        last roll over it.
         """
 
         if self.layout.total_players == 4:
-            self._draw_square_center_home(surface)
+            self._draw_square_center_home(canvas)
             return
 
         # Radial hub: one coloured wedge per seat, each facing the arm whose
-        # home column ends on that hub edge, with the live die on top.
+        # home column ends on that hub edge, with the die on top.
         hub = self.display.hub_polygon
         center = _ipoint(self.display.center)
         shadow = [(x + 0, y + 6) for x, y in (_ipoint(point) for point in hub)]
-        theme.draw_shadow_polygon(surface, shadow)
+        theme.draw_shadow_polygon(canvas, shadow)
         for seat in range(self.layout.total_players):
             # Wedge ``seat`` spans hub corners ``seat - 1`` and ``seat``; for
             # seat 0, Python's ``hub[-1]`` wraps around to the last corner.
@@ -617,14 +617,19 @@ class BoardRenderer:
                 _ipoint(hub[seat - 1]),
                 _ipoint(hub[seat]),
             ]
-            pygame.draw.polygon(surface, self.display.seat_colors[seat], wedge)
-        pygame.draw.polygon(surface, theme.BOARD_EDGE, [_ipoint(point) for point in hub], 3)
+            canvas.polygon(self.display.seat_colors[seat], wedge)
+        canvas.polygon(theme.BOARD_EDGE, [_ipoint(point) for point in hub], 3)
+        self._draw_hub_die(canvas, None)
+
+    def _draw_hub_die(self, canvas: Canvas, value: int | None) -> None:
+        """Draw the die in the middle of a radial board: ``value`` pips, or a blank face for None."""
+
         die_size = 44
         die_rect = pygame.Rect(0, 0, die_size, die_size)
-        die_rect.center = center
-        theme.draw_die_face(surface, die_rect, game.last_roll if game is not None else None)
+        die_rect.center = _ipoint(self.display.center)
+        theme.draw_die_face(canvas, die_rect, value)
 
-    def _draw_square_center_home(self, surface: pygame.Surface) -> None:
+    def _draw_square_center_home(self, canvas: Canvas) -> None:
         """Draw the four colored triangles in the classic square board center."""
 
         center_rect = _square_center_rect()
@@ -639,15 +644,15 @@ class BoardRenderer:
             [center_rect.topright, center_rect.bottomright, (cx, cy)],
         ]
         for player_index, points in enumerate(wedges):
-            pygame.draw.polygon(surface, self.display.seat_colors[player_index], points)
-            pygame.draw.polygon(surface, theme.BOARD_EDGE, points, 2)
-        pygame.draw.circle(surface, theme.HUD_DARK, (cx, cy), 24)
-        pygame.draw.circle(surface, theme.WALLPAPER_BLUE, (cx, cy), 17)
-        pygame.draw.circle(surface, WHITE, (cx, cy), 5)
+            canvas.polygon(self.display.seat_colors[player_index], points)
+            canvas.polygon(theme.BOARD_EDGE, points, 2)
+        canvas.circle(theme.HUD_DARK, (cx, cy), 24)
+        canvas.circle(theme.WALLPAPER_BLUE, (cx, cy), 17)
+        canvas.circle(WHITE, (cx, cy), 5)
 
     def _draw_move_highlights(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         moves: list[Move],
         pins: dict[TokenKey, tuple[Point, int]],
     ) -> None:
@@ -655,22 +660,22 @@ class BoardRenderer:
 
         for move in moves:
             start, _radius = pins[(move.player_index, move.token_index)]
-            _draw_edged_ring(surface, start, MOVE_RING_RADIUS, WHITE)
+            _draw_edged_ring(canvas, start, MOVE_RING_RADIUS, WHITE)
             landing = self.position_for(move.player_index, move.to_steps, move.token_index)
-            _draw_edged_ring(surface, landing, LANDING_RING_RADIUS, GOLD)
+            _draw_edged_ring(canvas, landing, LANDING_RING_RADIUS, GOLD)
 
     def _draw_tokens(
         self,
-        surface: pygame.Surface,
+        canvas: Canvas,
         game,
-        fonts: dict[str, pygame.font.Font],
+        fonts: dict[str, ScaledFont],
         pins: dict[TokenKey, tuple[Point, int]],
     ) -> None:
         """Draw all player pawns as glossy pin-shaped tokens at their pins."""
 
         for (player_index, token_index), (center, radius) in pins.items():
             color = game.players[player_index].color
-            theme.draw_token_pin(surface, center, color, radius=radius, label=str(token_index + 1), fonts=fonts)
+            theme.draw_token_pin(canvas, center, color, radius=radius, label=str(token_index + 1), fonts=fonts)
 
 
 def _display_layout_for(layout) -> DisplayLayout:
@@ -1100,18 +1105,18 @@ def _offset_point(base: Point, outward: Point, tangent: Point, along: float, acr
     )
 
 
-def _draw_edged_ring(surface: pygame.Surface, center: Point, radius: int, color: Color) -> None:
+def _draw_edged_ring(canvas: Canvas, center: Point, radius: int, color: Color) -> None:
     """Draw a highlight ring band of ``color`` with a dark edge on both sides.
 
-    Beginner note: ``pygame.draw.circle`` with a width paints a band inward
+    Beginner note: a circle drawn with a width paints a band inward
     from ``radius``. Painting a wider dark band first and the coloured band on
     top leaves ``HIGHLIGHT_EDGE_WIDTH`` pixels of dark edge outside and inside.
     """
 
     point = _ipoint(center)
     edge_width = HIGHLIGHT_RING_WIDTH + 2 * HIGHLIGHT_EDGE_WIDTH
-    pygame.draw.circle(surface, theme.BOARD_EDGE, point, radius + HIGHLIGHT_EDGE_WIDTH, edge_width)
-    pygame.draw.circle(surface, color, point, radius, HIGHLIGHT_RING_WIDTH)
+    canvas.circle(theme.BOARD_EDGE, point, radius + HIGHLIGHT_EDGE_WIDTH, edge_width)
+    canvas.circle(color, point, radius, HIGHLIGHT_RING_WIDTH)
 
 
 def _stack_offset(slot: int, count: int, across: Point | None = None) -> Point:

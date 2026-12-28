@@ -201,7 +201,7 @@ class ProgressSanitizingTests(unittest.TestCase):
     def test_good_data_passes_through(self) -> None:
         """Valid fields are kept as integers."""
 
-        data = {"high_score": 120, "games_played": 4, "best_tier": 3, "muted": True}
+        data = {"high_score": 120, "games_played": 4, "best_tier": 3, "muted": True, "fullscreen": True}
         self.assertEqual(rules.sanitize_progress(data), data)
 
     def test_missing_fields_default_to_zero(self) -> None:
@@ -209,14 +209,14 @@ class ProgressSanitizingTests(unittest.TestCase):
 
         self.assertEqual(
             rules.sanitize_progress({}),
-            {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False},
+            {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False, "fullscreen": False},
         )
 
     def test_negative_values_are_clamped_to_zero(self) -> None:
         """Counters and scores cannot be negative."""
 
         cleaned = rules.sanitize_progress({"high_score": -5, "games_played": -1, "best_tier": -3})
-        self.assertEqual(cleaned, {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False})
+        self.assertEqual([cleaned[key] for key in ("high_score", "games_played", "best_tier")], [0, 0, 0])
 
     def test_best_tier_is_clamped_to_the_ladder(self) -> None:
         """A best tier past the top of the ladder becomes the top tier."""

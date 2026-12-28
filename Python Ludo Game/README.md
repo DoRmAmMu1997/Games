@@ -18,6 +18,8 @@ that is synthesised in code.
 - `ai.py` - heuristic AI profiles and move scoring.
 - `board_render.py` - procedural board and token drawing.
 - `ui.py` - buttons, labels, panels, wrapped text, and dice drawing.
+- `canvas.py` - draws the 1280x900 layout at the screen's real resolution, so
+  it stays sharp in a window of any size and in fullscreen.
 - `audio.py` - the procedural synthesizer, sound-effect bank, and music looper
   (its core is shared word for word with the other games in this repository).
 - `simulation.py` - seeded all-AI runs for tuning.
@@ -74,6 +76,8 @@ Classic competitive rules are enabled by default:
 - **After rolling:** click a highlighted token, press `1` to `4`, or use the
   move buttons.
 - **Esc:** save and return to setup during play, or quit from setup.
+- **F11** or **Alt+Enter:** fullscreen on / off, on every screen (also the
+  `Fullscreen` button on the setup screen). The choice is remembered.
 - **Ctrl+M:** sound on / off, on every screen (also the `Sound` button under
   Quit on the setup screen, and the `Sound` pill beside the dice tray).
 - **Save & Quit:** writes the in-progress game to `%APPDATA%\Ludo\savegame.json`.
@@ -123,7 +127,7 @@ The game stores data in:
 ```text
 %APPDATA%\Ludo\
     stats.json       lifetime games, wins, player-count mix, average turns,
-                     and the sound on/off setting
+                     and the sound and fullscreen settings
     savegame.json    one in-progress autosave / saved game
 ```
 

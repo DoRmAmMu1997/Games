@@ -392,7 +392,7 @@ class NoPersistTests(GameTestCase):
 class CorruptSaveTests(GameTestCase):
     """A damaged save file loads as fresh progress instead of crashing startup."""
 
-    DEFAULTS = {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False}
+    DEFAULTS = {"high_score": 0, "games_played": 0, "best_tier": 0, "muted": False, "fullscreen": False}
 
     def _load_text(self, text: str) -> dict:
         """Write ``text`` as the save file and return what the game loads from it."""

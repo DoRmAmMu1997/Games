@@ -176,9 +176,15 @@ class HudTextFitTests(unittest.TestCase):
         pygame.quit()
 
     def setUp(self) -> None:
-        """Create an app with a game in progress for each test."""
+        """Create an app in a full-size window, with a game in progress, for each test.
 
-        self.app = main.LudoApp()
+        These tests leave spare room for other fonts, measured at the layout's
+        own size. On a small desktop the window shrinks and text sizes are
+        rounded up; ``ScaledTextTests`` covers that.
+        """
+
+        with mock.patch.object(main, "_desktop_work_area_size", return_value=(1920, 1080)):
+            self.app = main.LudoApp(persist=False)
         self.addCleanup(setattr, self.app, "running", False)
         self.game = make_game(4)
         self.app.start_game(self.game)

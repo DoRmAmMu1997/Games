@@ -2,7 +2,7 @@
 
 Nothing here decides rules -- it only turns the engine's state into pixels.
 The static parts of the board (tile faces, colour bands, names, prices) are
-drawn once into a cached surface; only the changing parts (ownership marks,
+drawn once and kept as a picture; only the changing parts (ownership marks,
 houses, tokens) are redrawn every frame.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pygame
 
+from canvas import Canvas, ScaledFont
 from settings import (
     BOARD_FACE,
     BOARD_MARGIN,
@@ -122,72 +123,80 @@ class BoardRenderer:
     """Draws the board. Builds the static layer once, then reuses it.
 
     Drawing 40 tiles with their wrapped, rotated labels every frame would be
-    slow, and those never change during a game. So `build_base` draws them
-    once into the cached surface `_base`. Each frame `draw` copies that
-    picture to the screen, then adds what does change: ownership borders,
-    mortgage shading, highlight rings, buildings and tokens.
+    slow, and those never change during a game. So `draw_base` draws them once
+    and keeps the picture in `_base`. Each frame `draw` copies that picture to
+    the screen, then adds what does change: ownership borders, mortgage
+    shading, highlight rings, buildings and tokens.
 
     Beginner note:
-    - A pygame `Surface` is an image in memory. Drawing onto one off-screen
-      and then "blitting" (copying) it to the window is a standard way to
-      avoid redoing expensive drawing.
+    - A pygame `Surface` is an image in memory. Drawing something once,
+      keeping it, and then "blitting" (copying) it to the window is a
+      standard way to avoid redoing expensive drawing.
     """
 
     def __init__(self, board: list):
-        """Remember the themed `board` (40 spaces); the cache is built later.
+        """Remember the themed `board` (40 spaces); the picture is drawn later.
 
-        The cached surface needs fonts, which only exist after pygame has
-        started, so `build_base` is called separately (or by the first
-        `draw`).
+        The cached picture needs the fonts and the size of the screen, so
+        `draw` makes it the first time it is called.
         """
         self.board = board
         self._base: pygame.Surface | None = None
+        # The screen size and page position that `_base` was drawn for.
+        self._base_place: tuple | None = None
 
     # ------------------------------------------------------------------
     # Static layer
     # ------------------------------------------------------------------
-    def build_base(self, fonts: dict) -> None:
-        """Render the unchanging board image into a cached surface."""
-        surface = pygame.Surface((BOARD_SIZE, BOARD_SIZE))
-        surface.fill(BOARD_FACE)
-        # The empty middle of the board. (It uses the same colour as the
-        # fill above, so this changes no pixels; it just names the region.)
-        inner = pygame.Rect(_OX + _C - BOARD_MARGIN, _OY + _C - BOARD_MARGIN,
-                            BOARD_SIZE - 2 * _C, BOARD_SIZE - 2 * _C)
-        pygame.draw.rect(surface, BOARD_FACE, inner)
+    def draw_base(self, canvas: Canvas, fonts: dict) -> None:
+        """Draw the unchanging board: its face, the 40 tiles and the title.
 
+        The drawing is slow, so the finished picture is kept, and later calls
+        only copy it. It is drawn again when the canvas has changed, which
+        happens when the player switches fullscreen on or off.
+        """
+        area = canvas.real_rect(pygame.Rect(_OX, _OY, BOARD_SIZE, BOARD_SIZE))
+        place = (canvas.surface.get_size(), canvas.scale, canvas.offset)
+        if self._base is None or self._base_place != place:
+            self._draw_empty_board(canvas, fonts)
+            self._base = canvas.surface.subsurface(area).copy()
+            self._base_place = place
+        canvas.surface.blit(self._base, area)
+
+    def _draw_empty_board(self, canvas: Canvas, fonts: dict) -> None:
+        """Draw the board's face, every tile with its label, and the title."""
+        canvas.rect(BOARD_FACE, pygame.Rect(_OX, _OY, BOARD_SIZE, BOARD_SIZE))
         for position, space in enumerate(self.board):
-            self._draw_space(surface, position, space, fonts)
+            self._draw_space(canvas, position, space, fonts)
 
-        # A diagonal title across the centre of the board.
-        title = fonts["title"].render("MONOPOLY", True, INK)
-        title = pygame.transform.rotate(title, 45)
-        centre = (BOARD_SIZE // 2 - _OX, BOARD_SIZE // 2 - _OY)
-        surface.blit(title, title.get_rect(center=centre))
-        self._base = surface
+        # A diagonal title across the centre of the board. The turned picture
+        # already has its real size, so half of it is divided by the scale to
+        # find its top-left corner on the page.
+        title = pygame.transform.rotate(fonts["title"].render("MONOPOLY", INK), 45)
+        canvas.picture(title, (BOARD_SIZE // 2 - title.get_width() // 2 / canvas.scale,
+                               BOARD_SIZE // 2 - title.get_height() // 2 / canvas.scale))
 
-    def _draw_space(self, surface: pygame.Surface, position: int, space,
+    def _draw_space(self, canvas: Canvas, position: int, space,
                     fonts: dict) -> None:
-        """Draw one board space onto the static surface."""
-        # The cached surface has its own origin, so shift the screen rect back.
-        rect = space_rect(position).move(-_OX, -_OY)
-        pygame.draw.rect(surface, TILE_FACE, rect)
-        pygame.draw.rect(surface, INK, rect, 2)
+        """Draw one empty board space: tile, coloured band and label."""
+        rect = space_rect(position)
+        canvas.rect(TILE_FACE, rect)
+        canvas.rect(INK, rect, 2)
 
         edge = _edge_of(position)
         if space.kind == "street":
-            self._draw_band(surface, rect, edge, GROUP_COLORS[space.group])
+            self._draw_band(canvas, rect, edge, GROUP_COLORS[space.group])
         elif space.kind == "railroad":
-            self._draw_band(surface, rect, edge, RAIL_COLOR)
+            self._draw_band(canvas, rect, edge, RAIL_COLOR)
         elif space.kind == "utility":
-            self._draw_band(surface, rect, edge, UTILITY_COLOR)
+            self._draw_band(canvas, rect, edge, UTILITY_COLOR)
         elif space.kind in ("tax", "chance", "chest"):
-            self._draw_band(surface, rect, edge, TAX_COLOR)
+            self._draw_band(canvas, rect, edge, TAX_COLOR)
 
         # The space label (and price), rotated to suit the board side.
-        self._draw_label(surface, rect, edge, space, fonts)
+        self._draw_label(canvas, rect, edge, space, fonts)
 
-    def _draw_band(self, surface, rect, edge, color) -> None:
+    def _draw_band(self, canvas, rect, edge, color) -> None:
         """Draw the coloured strip along a tile's inner edge."""
         if edge == "bottom":
             band = pygame.Rect(rect.x, rect.y, rect.width, _BAND)
@@ -197,10 +206,10 @@ class BoardRenderer:
             band = pygame.Rect(rect.right - _BAND, rect.y, _BAND, rect.height)
         else:  # right
             band = pygame.Rect(rect.x, rect.y, _BAND, rect.height)
-        pygame.draw.rect(surface, color, band)
-        pygame.draw.rect(surface, INK, band, 1)
+        canvas.rect(color, band)
+        canvas.rect(INK, band, 1)
 
-    def _draw_label(self, surface, rect, edge, space, fonts) -> None:
+    def _draw_label(self, canvas, rect, edge, space, fonts) -> None:
         """Draw a tile's text, rotated so it reads correctly for its side.
 
         The lines come from `tile_label`, already fitted to the tile, and
@@ -209,34 +218,39 @@ class BoardRenderer:
         font, lines = tile_label(fonts, space)
         width, _depth = label_room(space.position)
         pitch = label_pitch(font)
-        text = pygame.Surface((width, len(lines) * pitch), pygame.SRCALPHA)
+        # `box` is the block on the page. `text` is the same block in real
+        # pixels: it is drawn upright on a see-through layer of its own, and
+        # then turned as a whole.
+        box = pygame.Rect(0, 0, width, len(lines) * pitch)
+        text = Canvas(pygame.Surface(canvas.real_rect(box).size, pygame.SRCALPHA), canvas.scale)
         for i, line in enumerate(lines):
-            glyph = font.render(line, True, INK)
-            text.blit(glyph, glyph.get_rect(midtop=(width // 2, i * pitch)))
+            glyph = font.render(line, INK)
+            text.surface.blit(glyph, glyph.get_rect(midtop=text.real_point((width // 2, i * pitch))))
         # pygame rotates anticlockwise for positive angles: -90 turns the
         # left edge's text clockwise, +90 turns the right edge's the other way.
-        if edge == "left":
-            text = pygame.transform.rotate(text, -90)
-        elif edge == "right":
-            text = pygame.transform.rotate(text, 90)
+        image = text.surface
+        if edge in ("left", "right"):
+            image = pygame.transform.rotate(image, -90 if edge == "left" else 90)
+            box.size = box.height, box.width
         # Place the text beside the coloured band (or the edge, on a corner).
         gap = _label_offset(space.position)
         if edge == "bottom":
-            surface.blit(text, text.get_rect(midtop=(rect.centerx, rect.y + gap)))
+            box.midtop = (rect.centerx, rect.y + gap)
         elif edge == "top":
-            surface.blit(text, text.get_rect(midbottom=(rect.centerx, rect.bottom - gap)))
+            box.midbottom = (rect.centerx, rect.bottom - gap)
         elif edge == "left":
-            surface.blit(text, text.get_rect(midright=(rect.right - gap, rect.centery)))
+            box.midright = (rect.right - gap, rect.centery)
         else:
-            surface.blit(text, text.get_rect(midleft=(rect.x + gap, rect.centery)))
+            box.midleft = (rect.x + gap, rect.centery)
+        canvas.picture(image, box.topleft)
 
     # ------------------------------------------------------------------
     # Dynamic layer -- drawn fresh every frame
     # ------------------------------------------------------------------
-    def draw(self, target: pygame.Surface, game, fonts: dict,
+    def draw(self, canvas: Canvas, game, fonts: dict,
              token_pixels: dict | None = None,
              highlight_positions=()) -> None:
-        """Blit the cached board, then the live ownership, houses and tokens.
+        """Copy the cached board, then draw the live ownership, houses and tokens.
 
         `token_pixels` lets the caller animate token movement: if given, each
         player's token is drawn at that exact pixel instead of snapping to the
@@ -244,32 +258,27 @@ class BoardRenderer:
         each listed space -- used while the human is choosing somewhere to
         build a house or to mortgage.
         """
-        if self._base is None:
-            self.build_base(fonts)
-        assert self._base is not None  # build_base always fills the cache
-        target.blit(self._base, (_OX, _OY))
+        self.draw_base(canvas, fonts)
 
         # Ownership: a thin border in the owner's colour, plus mortgage shading.
         for position, owner_index in game.owners.items():
             rect = space_rect(position)
-            pygame.draw.rect(target, TOKEN_COLORS[owner_index], rect, 4)
+            canvas.rect(TOKEN_COLORS[owner_index], rect, 4)
             if position in game.mortgaged:
-                # A dark, semi-transparent sheet over the tile. SRCALPHA gives
-                # the surface an alpha channel, and alpha 120 of 255 lets about
-                # half of the tile show through.
-                veil = pygame.Surface(rect.size, pygame.SRCALPHA)
-                veil.fill((20, 20, 20, 120))
-                target.blit(veil, rect.topleft)
+                # A dark, semi-transparent sheet over the tile: alpha 120 of
+                # 255 lets about half of the tile show through.
+                with canvas.layer(rect) as veil:
+                    veil.fill((20, 20, 20, 120))
 
         # Spaces the player can act on right now: a bright ring drawn on top.
         for position in highlight_positions:
             ring = space_rect(position).inflate(-2, -2)
-            pygame.draw.rect(target, HIGHLIGHT, ring, 4, border_radius=4)
+            canvas.rect(HIGHLIGHT, ring, 4, border_radius=4)
 
-        self._draw_buildings(target, game)
-        self._draw_tokens(target, game, fonts, pixel_overrides=token_pixels)
+        self._draw_buildings(canvas, game)
+        self._draw_tokens(canvas, game, fonts, pixel_overrides=token_pixels)
 
-    def _draw_buildings(self, target, game) -> None:
+    def _draw_buildings(self, canvas, game) -> None:
         """Draw houses (green squares) and hotels (a wider red block) on developed streets.
 
         They stand on the coloured band, spread evenly along it.
@@ -283,15 +292,14 @@ class BoardRenderer:
                 # A single hotel.
                 size = 16
                 spot = self._building_slots(rect, edge, 1)[0]
-                pygame.draw.rect(target, HOTEL_COLOR,
-                                 (spot[0] - size // 2, spot[1] - 7, size, 14))
-                pygame.draw.rect(target, INK,
-                                 (spot[0] - size // 2, spot[1] - 7, size, 14), 1)
+                hotel = pygame.Rect(spot[0] - size // 2, spot[1] - 7, size, 14)
+                canvas.rect(HOTEL_COLOR, hotel)
+                canvas.rect(INK, hotel, 1)
             else:
                 for spot in self._building_slots(rect, edge, level):
-                    pygame.draw.rect(target, HOUSE_COLOR,
-                                     (spot[0] - 5, spot[1] - 5, 10, 10))
-                    pygame.draw.rect(target, INK, (spot[0] - 5, spot[1] - 5, 10, 10), 1)
+                    house = pygame.Rect(spot[0] - 5, spot[1] - 5, 10, 10)
+                    canvas.rect(HOUSE_COLOR, house)
+                    canvas.rect(INK, house, 1)
 
     def _building_slots(self, rect, edge, count) -> list:
         """Return `count` evenly spaced points along a tile's coloured band.
@@ -314,7 +322,7 @@ class BoardRenderer:
                 slots.append((rect.x + _BAND // 2, rect.y + int(rect.height * frac)))
         return slots
 
-    def _draw_tokens(self, target, game, fonts, pixel_overrides=None) -> None:
+    def _draw_tokens(self, canvas, game, fonts, pixel_overrides=None) -> None:
         """Draw each non-bankrupt player's token.
 
         Each player always uses their own slot in the 2x2 grid on a space, so
@@ -331,11 +339,10 @@ class BoardRenderer:
             else:
                 cx, cy = token_center(player.position, player.index)
             # Antialiased discs: a white rim, the player's colour, a dark edge.
-            pygame.draw.aacircle(target, WHITE, (cx, cy), TOKEN_RADIUS)
-            pygame.draw.aacircle(target, player.token_color, (cx, cy), TOKEN_RADIUS - 2)
-            pygame.draw.aacircle(target, INK, (cx, cy), TOKEN_RADIUS, 2)
-            label = fonts["tile"].render(str(player.index + 1), True, WHITE)
-            target.blit(label, label.get_rect(center=(cx, cy)))
+            canvas.smooth_circle(WHITE, (cx, cy), TOKEN_RADIUS)
+            canvas.smooth_circle(player.token_color, (cx, cy), TOKEN_RADIUS - 2)
+            canvas.smooth_circle(INK, (cx, cy), TOKEN_RADIUS, 2)
+            canvas.text(fonts["tile"], str(player.index + 1), (cx, cy), WHITE, center=True)
 
 
 def label_room(position: int) -> tuple[int, int]:
@@ -361,12 +368,12 @@ def _label_offset(position: int) -> int:
     return TILE_LABEL_INSET if position % 10 == 0 else _BAND + _LABEL_BAND_GAP
 
 
-def label_pitch(font: pygame.font.Font) -> int:
+def label_pitch(font: ScaledFont) -> int:
     """Pixels from one label line to the next: the font's height plus 2 px of air."""
     return font.get_height() + 2
 
 
-def _split_word(font: pygame.font.Font, word: str, width: int) -> list[str]:
+def _split_word(font: ScaledFont, word: str, width: int) -> list[str]:
     """Break a word wider than `width` into hyphenated pieces that each fit.
 
     Each piece takes as many letters as fit with its hyphen, but leaves at
@@ -385,7 +392,7 @@ def _split_word(font: pygame.font.Font, word: str, width: int) -> list[str]:
     return pieces
 
 
-def _wrap_label(font: pygame.font.Font, text: str, width: int) -> tuple[list[str], bool]:
+def _wrap_label(font: ScaledFont, text: str, width: int) -> tuple[list[str], bool]:
     """Wrap `text` into lines no wider than `width` pixels, by measurement.
 
     Returns the lines and whether any word had to be hyphenated to fit.
@@ -409,7 +416,7 @@ def _wrap_label(font: pygame.font.Font, text: str, width: int) -> tuple[list[str
     return lines, hyphenated
 
 
-def tile_label(fonts: dict, space) -> tuple[pygame.font.Font, list[str]]:
+def tile_label(fonts: dict, space) -> tuple[ScaledFont, list[str]]:
     """Choose the font and the wrapped lines for one tile's name and price.
 
     The largest label font that needs no hyphenation and fits the tile's

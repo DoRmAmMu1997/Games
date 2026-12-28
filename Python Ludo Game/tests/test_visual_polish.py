@@ -34,6 +34,7 @@ from board_render import (
     BoardRenderer,
     _square_home_rects,
 )
+from canvas import Canvas, ScaledFont
 from game import LudoGame, LudoRules
 from settings import GOLD, LABEL_CONTRAST_TARGET, MIN_LABEL_CONTRAST, SCREEN_HEIGHT, SCREEN_WIDTH, WHITE, seat_colors
 
@@ -120,14 +121,18 @@ class SetupPanelTests(unittest.TestCase):
         pygame.quit()
 
     def test_six_human_setup_fits_inside_the_panel(self) -> None:
-        """Every setup button and name field sits at least 8 px inside the panel."""
+        """Every setup button and name field sits at least 8 px inside the panel.
+
+        Only the Fullscreen toggle lives elsewhere, on the wallpaper (see
+        ``test_fullscreen.py``).
+        """
 
         app = main.LudoApp(persist=False)
         self.addCleanup(setattr, app, "running", False)
         app.total_players = 6
         app.human_count = 6
         inner = main.SETUP_PANEL_RECT.inflate(-16, -16)
-        rects = [(button.key, button.rect) for button in app.setup_buttons()]
+        rects = [(button.key, button.rect) for button in app.setup_buttons() if button.key != "toggle_fullscreen"]
         rects += [(f"name {index + 1}", main._name_rect(index)) for index in range(6)]
         for name, rect in rects:
             with self.subTest(control=name):
@@ -165,21 +170,21 @@ class SetupPanelTests(unittest.TestCase):
 
 
 class RecordingFont:
-    """Wrap a pygame font and remember the colour of every ``render`` call."""
+    """Wrap a font and remember the colour of every ``render`` call."""
 
-    def __init__(self, font: pygame.font.Font) -> None:
+    def __init__(self, font: ScaledFont) -> None:
         """Keep the real font and start with no recorded colours."""
 
         self.font = font
         self.colors: list[tuple[int, int, int]] = []
         self.texts: list[str] = []
 
-    def render(self, text: str, antialias: bool, color, *args) -> pygame.Surface:
-        """Record ``text`` and ``color`` (as an RGB triple), then render with the real font."""
+    def render(self, text: str, color: tuple[int, int, int]) -> pygame.Surface:
+        """Record ``text`` and ``color``, then render with the real font."""
 
-        self.colors.append((color[0], color[1], color[2]))
+        self.colors.append(color)
         self.texts.append(text)
-        return self.font.render(text, antialias, color, *args)
+        return self.font.render(text, color)
 
     def size(self, text: str) -> tuple[int, int]:
         """Measure ``text`` with the real font."""
@@ -193,6 +198,12 @@ def rgb(color: pygame.Color) -> tuple[int, int, int]:
     return (color.r, color.g, color.b)
 
 
+def page_pixel(app: main.LudoApp, point: tuple[int, int]) -> tuple[int, int, int]:
+    """Return the colour drawn at a page point, wherever that is in the app's (scaled) window."""
+
+    return rgb(app.window.surface.get_at(main._logical_to_window_point(point, app.viewport.size)))
+
+
 def luminance(color) -> float:
     """Return perceived brightness of an RGB colour, 0 (black) to 255 (white)."""
 
@@ -202,7 +213,7 @@ def luminance(color) -> float:
 class ButtonStateTests(unittest.TestCase):
     """A disabled button reads as switched off: darker and dimmer than an idle one."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -222,7 +233,7 @@ class ButtonStateTests(unittest.TestCase):
 
         surface = pygame.Surface((300, 80))
         rect = pygame.Rect(20, 20, 246, 34)
-        ui.Button(rect, "Resume Saved Game", "resume", enabled=enabled).draw(surface, self.fonts, (0, 0))
+        ui.Button(rect, "Resume Saved Game", "resume", enabled=enabled).draw(Canvas(surface), self.fonts, (0, 0))
         return surface, rect
 
     def test_disabled_fill_is_darker_than_an_enabled_fill(self) -> None:
@@ -259,9 +270,15 @@ class RosterChipTests(unittest.TestCase):
         pygame.quit()
 
     def test_roster_text_fits_inside_each_chip(self) -> None:
-        """Long names and big counters are fitted to the chip, never drawn past it."""
+        """Long names and big counters are fitted to the chip, never drawn past it.
 
-        app = main.LudoApp(persist=False)
+        The window has its full size here: the margin checked below is spare
+        room for other fonts, measured at the layout's own size.
+        ``ScaledTextTests`` covers smaller and larger windows.
+        """
+
+        with mock.patch.object(main, "_desktop_work_area_size", return_value=(1920, 1080)):
+            app = main.LudoApp(persist=False)
         self.addCleanup(setattr, app, "running", False)
         players = [("W" * 18, True)] + [(f"AI {seat} (Purple)", False) for seat in range(1, 6)]
         game = LudoGame(players, LudoRules(total_players=6), seed=1, ai_profile="aggressive")
@@ -298,7 +315,7 @@ class RosterChipTests(unittest.TestCase):
 class StackReadabilityTests(unittest.TestCase):
     """Every pawn number in a stack stays visible above the pawns drawn after it."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -316,7 +333,7 @@ class StackReadabilityTests(unittest.TestCase):
     def label_ink(self, label: str, centre: tuple[float, float]) -> pygame.Rect:
         """Return the screen rect of a pawn label's actual ink, drawn centred on ``centre``."""
 
-        image = self.fonts["tiny"].render(label, True, (255, 255, 255))
+        image = self.fonts["tiny"].render(label, (255, 255, 255))
         full = image.get_rect(center=(int(centre[0]), int(centre[1])))
         return image.get_bounding_rect().move(full.topleft)
 
@@ -402,7 +419,7 @@ class AdjacentPairTests(StackReadabilityTests):
 class SeatMarkingContrastTests(unittest.TestCase):
     """Markings drawn on seat colours (arrows, pawn numbers, names) are readable."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -450,7 +467,7 @@ class SeatMarkingContrastTests(unittest.TestCase):
         for count in (4, 5, 6):
             surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
             renderer = BoardRenderer(make_game(count).layout)
-            renderer.draw_static(surface)
+            renderer.draw_static(Canvas(surface))
             for seat, start in enumerate(renderer.layout.start_indices):
                 with self.subTest(total_players=count, seat=seat):
                     x, y = renderer.display.track_positions[start]
@@ -465,8 +482,9 @@ class SeatMarkingContrastTests(unittest.TestCase):
         for color in self.all_seat_colors():
             with self.subTest(color=color):
                 recorder = RecordingFont(self.fonts["tiny"])
-                fonts = {"tiny": cast(pygame.font.Font, recorder)}
-                theme.draw_token_pin(pygame.Surface((80, 80)), (40, 36), color, radius=15, label="4", fonts=fonts)
+                fonts = {"tiny": cast(ScaledFont, recorder)}
+                canvas = Canvas(pygame.Surface((80, 80)))
+                theme.draw_token_pin(canvas, (40, 36), color, radius=15, label="4", fonts=fonts)
                 self.assertEqual(recorder.colors, [theme.readable_on(color)])
 
     def test_rendered_pawn_numbers_clear_the_contrast_floor(self) -> None:
@@ -479,8 +497,8 @@ class SeatMarkingContrastTests(unittest.TestCase):
         for color in self.all_seat_colors():
             with self.subTest(color=color):
                 surface = pygame.Surface((80, 80))
-                theme.draw_token_pin(surface, (40, 36), color, radius=15, label="4", fonts=self.fonts)
-                image = self.fonts["tiny"].render("4", True, (255, 255, 255))
+                theme.draw_token_pin(Canvas(surface), (40, 36), color, radius=15, label="4", fonts=self.fonts)
+                image = self.fonts["tiny"].render("4", (255, 255, 255))
                 ink = image.get_bounding_rect().move(image.get_rect(center=(40, 36)).topleft)
                 best = max(
                     theme.contrast_ratio(rgb(surface.get_at((x, y))), color)
@@ -528,7 +546,7 @@ class GameOverLayoutTests(unittest.TestCase):
         winner = app.game.players[0]
         plaque, text = app._winner_plaque(winner)
         self.assertEqual(text, "Player 1 wins!")
-        self.assertEqual(rgb(app.window.get_at((plaque.x + 8, plaque.centery))), winner.color)
+        self.assertEqual(page_pixel(app, (plaque.x + 8, plaque.centery)), winner.color)
         label = theme.readable_on(winner.color)
         self.assertGreaterEqual(theme.contrast_ratio(label, winner.color), LABEL_CONTRAST_TARGET)
 
@@ -643,7 +661,7 @@ class MoveHighlightTests(unittest.TestCase):
         for name, centre, color in (("token ring", start, WHITE), ("landing ring", landing, GOLD)):
             surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
             surface.fill(theme.CREAM)
-            renderer._draw_move_highlights(surface, moves, pins)
+            renderer._draw_move_highlights(Canvas(surface), moves, pins)
             # Walk outwards from the pawn in eight directions and look at every
             # pixel on the way: the ring's colour and its dark edge must both
             # turn up.
@@ -694,21 +712,22 @@ class BlendedShadowTests(unittest.TestCase):
         """The strip below a shadowed rect is a translucent shade."""
 
         surface = self.canvas()
-        theme.draw_shadowed_rect(surface, pygame.Rect(40, 40, 100, 60), (90, 90, 200), radius=8, shadow_offset=(0, 6))
+        box = pygame.Rect(40, 40, 100, 60)
+        theme.draw_shadowed_rect(Canvas(surface), box, (90, 90, 200), radius=8, shadow_offset=(0, 6))
         self.assert_blended(surface.get_at((90, 103)))
 
     def test_polygon_shadow_is_blended(self) -> None:
         """The strip below a shadowed polygon is a translucent shade."""
 
         surface = self.canvas()
-        theme.draw_shadowed_polygon(surface, [(40, 40), (160, 40), (160, 120), (40, 120)], (90, 90, 200))
+        theme.draw_shadowed_polygon(Canvas(surface), [(40, 40), (160, 40), (160, 120), (40, 120)], (90, 90, 200))
         self.assert_blended(surface.get_at((100, 124)))
 
     def test_pawn_shadow_is_blended(self) -> None:
         """The oval under a pawn, beside its pointer, is a translucent shade."""
 
         surface = self.canvas()
-        theme.draw_token_pin(surface, (100, 80), (200, 60, 60), radius=15)
+        theme.draw_token_pin(Canvas(surface), (100, 80), (200, 60, 60), radius=15)
         self.assert_blended(surface.get_at((87, 95)))
 
     def test_radial_hub_shadow_is_blended(self) -> None:
@@ -717,7 +736,7 @@ class BlendedShadowTests(unittest.TestCase):
         surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
         surface.fill(self.BACKGROUND)
         renderer = BoardRenderer(make_game(6).layout)
-        renderer._draw_center_home(surface, None)
+        renderer._draw_center_home(Canvas(surface))
         hub = renderer.display.hub_polygon
         lowest = max(hub, key=lambda point: point[1])
         self.assert_blended(surface.get_at((int(lowest[0]), int(lowest[1]) + 4)))
@@ -731,7 +750,7 @@ class WallpaperGlowTests(unittest.TestCase):
         """Build the full-size wallpaper once for the glow checks."""
 
         pygame.init()
-        cls.wallpaper = theme._build_wallpaper((SCREEN_WIDTH, SCREEN_HEIGHT))
+        cls.wallpaper = theme._build_wallpaper(Canvas(pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))))
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -794,7 +813,7 @@ class SetupIntroTests(unittest.TestCase):
         """The intro colour reaches the 4.5:1 target against the plate actually drawn."""
 
         plate, _lines = self.app._setup_intro_layout()
-        behind = rgb(self.app.window.get_at((plate.x + 6, plate.centery)))
+        behind = page_pixel(self.app, (plate.x + 6, plate.centery))
         self.assertGreaterEqual(theme.contrast_ratio(main.SETUP_INTRO_COLOR, behind), LABEL_CONTRAST_TARGET)
 
     def test_plate_holds_every_line_and_clears_the_title_and_previews(self) -> None:
@@ -818,7 +837,7 @@ class SetupIntroTests(unittest.TestCase):
 class PillButtonTests(unittest.TestCase):
     """Save/New pill labels contrast with the pill they sit on, light or dark."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -843,7 +862,8 @@ class PillButtonTests(unittest.TestCase):
                 surface = pygame.Surface((200, 80))
                 rect = pygame.Rect(20, 20, 136, 38)
                 recorder = RecordingFont(self.fonts["button"])
-                theme.draw_round_icon_button(surface, rect, color, "Save", {"button": cast(pygame.font.Font, recorder)})
+                fonts = {"button": cast(ScaledFont, recorder)}
+                theme.draw_round_icon_button(Canvas(surface), rect, color, "Save", fonts)
                 fill = rgb(surface.get_at((rect.x + 10, rect.centery)))
                 self.assertEqual(len(recorder.colors), 1)
                 self.assertGreaterEqual(theme.contrast_ratio(recorder.colors[0], fill), LABEL_CONTRAST_TARGET)
@@ -887,7 +907,7 @@ class AntialiasedCircleTests(unittest.TestCase):
 
         surface = pygame.Surface((100, 100))
         surface.fill((0, 0, 0))
-        theme.draw_token_pin(surface, (50, 40), (46, 101, 218), radius=15)
+        theme.draw_token_pin(Canvas(surface), (50, 40), (46, 101, 218), radius=15)
         self.assertTrue(self.edge_has_blend(surface, (50, 40), 15 + PIN_RING_WIDTH, (255, 255, 255), (0, 0, 0)))
 
     def test_yard_parking_rings_are_antialiased(self) -> None:
@@ -897,7 +917,7 @@ class AntialiasedCircleTests(unittest.TestCase):
         surface = pygame.Surface((100, 100))
         surface.fill(color)
         renderer = BoardRenderer(make_game(4).layout)
-        renderer._draw_yard_slots(surface, ((50.0, 50.0),), color)
+        renderer._draw_yard_slots(Canvas(surface), ((50.0, 50.0),), color)
         ring = theme.darken(color, YARD_RING_DARKEN)
         self.assertTrue(self.edge_has_blend(surface, (50, 50), YARD_SLOT_RADIUS, ring, color))
 
@@ -905,7 +925,7 @@ class AntialiasedCircleTests(unittest.TestCase):
 class BannerNameFitTests(unittest.TestCase):
     """Player names on banners are fitted to the banner by rendered width."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -924,8 +944,8 @@ class BannerNameFitTests(unittest.TestCase):
         """Draw a banner for ``name`` and return the text it actually rendered."""
 
         recorder = RecordingFont(self.fonts["small"])
-        fonts = {"small": cast(pygame.font.Font, recorder)}
-        theme.draw_player_banner(pygame.Surface((400, 100)), rect, (46, 101, 218), name, fonts)
+        fonts = {"small": cast(ScaledFont, recorder)}
+        theme.draw_player_banner(Canvas(pygame.Surface((400, 100))), rect, (46, 101, 218), name, fonts)
         self.assertEqual(len(recorder.texts), 1)
         return recorder.texts[0]
 
@@ -948,7 +968,7 @@ class BannerNameFitTests(unittest.TestCase):
 class StepperSymbolTests(unittest.TestCase):
     """Setup stepper symbols (-, +, <, >) are large and centred in their buttons."""
 
-    fonts: dict[str, pygame.font.Font]
+    fonts: dict[str, ScaledFont]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -970,7 +990,7 @@ class StepperSymbolTests(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 surface = pygame.Surface((120, 80))
                 rect = pygame.Rect(30, 20, 46, 38)
-                ui.Button(rect, symbol, "stepper").draw(surface, self.fonts, (0, 0))
+                ui.Button(rect, symbol, "stepper").draw(Canvas(surface), self.fonts, (0, 0))
                 fill = luminance(rgb(surface.get_at((rect.x + 5, rect.y + 5))))
                 # The symbol is white on a darker button. Anything brighter
                 # than half way between the two counts as ink.

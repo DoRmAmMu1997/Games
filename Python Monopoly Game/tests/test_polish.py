@@ -27,6 +27,7 @@ import board_data
 import board_render
 import cards
 import ui
+from canvas import Canvas
 from game import MonopolyGame
 from main import MonopolyApp
 from settings import (
@@ -38,6 +39,8 @@ from settings import (
     PANEL_BG,
     PANEL_CARD,
     PANEL_CARD_CURRENT,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
     WHITE,
 )
 
@@ -168,7 +171,8 @@ class BoardLabelTests(ShellTestCase):
         fonts = ui.make_fonts()
         for theme in board_data.THEME_ORDER:
             with self.subTest(theme=theme):
-                board_render.BoardRenderer(board_data.build_board(theme)).build_base(fonts)
+                canvas = Canvas(pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)))
+                board_render.BoardRenderer(board_data.build_board(theme)).draw_base(canvas, fonts)
 
 
 class ActionBarSpacingTests(ShellTestCase):
@@ -444,7 +448,7 @@ class SmoothEdgeTests(ShellTestCase):
         board = pygame.Surface((880, 880))
         board.fill(BOARD_FACE)
         board_render.BoardRenderer(game.board)._draw_tokens(
-            board, game, fonts, pixel_overrides={0: (300, 300), 1: (500, 300), 2: (700, 300)})
+            Canvas(board), game, fonts, pixel_overrides={0: (300, 300), 1: (500, 300), 2: (700, 300)})
         self.assertGreater(
             rim_blend(board, (300, 300), board_render.TOKEN_RADIUS,
                       {BOARD_FACE, INK, WHITE, player.token_color}), 0)
@@ -452,14 +456,14 @@ class SmoothEdgeTests(ShellTestCase):
         # The single pip in the middle of a die showing 1.
         die = pygame.Surface((60, 60))
         die.fill(WHITE)
-        ui._draw_pips(die, die.get_rect(), 1)
+        ui._draw_pips(Canvas(die), die.get_rect(), 1)
         self.assertGreater(rim_blend(die, (30, 30), ui.PIP_RADIUS, {WHITE, INK}), 0)
 
         # The coloured disc on a player's card in the side panel.
         card = pygame.Surface((400, 130))
         card.fill(PANEL_CARD)
         rect = pygame.Rect(4, 4, 388, 118)
-        ui._draw_player_card(card, fonts, game, player, rect, False)
+        ui._draw_player_card(Canvas(card), fonts, game, player, rect, False)
         self.assertGreater(
             rim_blend(card, ui.player_disc_center(rect), ui.PLAYER_DISC_RADIUS,
                       {PANEL_CARD, INK, player.token_color}), 0)

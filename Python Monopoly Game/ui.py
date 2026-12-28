@@ -12,6 +12,7 @@ import pygame
 
 import board_data
 import board_render
+from canvas import Canvas, ScaledFont
 from cards import format_card_text
 from settings import (
     BG,
@@ -20,6 +21,7 @@ from settings import (
     CHEST_CARD_COLOR,
     DANGER,
     DANGER_TEXT,
+    DIM_LEVEL,
     GOLD,
     GROUP_COLORS,
     HIGHLIGHT,
@@ -42,19 +44,23 @@ from settings import (
 # --------------------------------------------------------------------------
 # Fonts and buttons
 # --------------------------------------------------------------------------
-def make_fonts() -> dict:
-    """Create every font the game uses (called once, after pygame.init)."""
+def make_fonts(scale: float = 1.0) -> dict:
+    """Create every font the game uses, rendered for a page drawn at `scale`.
+
+    Called after pygame.init, and again whenever the page's size on the
+    screen changes (in and out of fullscreen).
+    """
     return {
-        "tile": pygame.font.SysFont("arial", 12),
+        "tile": ScaledFont("arial", 12, scale=scale),
         # Smaller steps for board labels whose words do not fit at 12 px.
-        "tile_mid": pygame.font.SysFont("arial", 11),
-        "tile_min": pygame.font.SysFont("arial", 10),
-        "tiny": pygame.font.SysFont("arial", 14),
-        "small": pygame.font.SysFont("arial", 17),
-        "med": pygame.font.SysFont("arial", 21, bold=True),
-        "big": pygame.font.SysFont("arial", 30, bold=True),
-        "huge": pygame.font.SysFont("arial", 52, bold=True),
-        "title": pygame.font.SysFont("arial", 60, bold=True),
+        "tile_mid": ScaledFont("arial", 11, scale=scale),
+        "tile_min": ScaledFont("arial", 10, scale=scale),
+        "tiny": ScaledFont("arial", 14, scale=scale),
+        "small": ScaledFont("arial", 17, scale=scale),
+        "med": ScaledFont("arial", 21, bold=True, scale=scale),
+        "big": ScaledFont("arial", 30, bold=True, scale=scale),
+        "huge": ScaledFont("arial", 52, bold=True, scale=scale),
+        "title": ScaledFont("arial", 60, bold=True, scale=scale),
     }
 
 
@@ -93,21 +99,20 @@ class Button:
         self.enabled = enabled
         self.color = color or BUTTON_FILL
 
-    def draw(self, surface: pygame.Surface, fonts: dict, mouse: tuple[int, int]) -> None:
+    def draw(self, canvas: Canvas, fonts: dict, mouse: tuple[int, int]) -> None:
         """Draw the button, brightening it slightly while hovered."""
         hovered = self.enabled and self.rect.collidepoint(mouse)
         fill = self.color if self.enabled else (44, 52, 48)
         if hovered:
             # Lighten each channel, capped at 255 (the brightest value).
             fill = (min(255, fill[0] + 28), min(255, fill[1] + 28), min(255, fill[2] + 28))
-        pygame.draw.rect(surface, fill, self.rect, border_radius=8)
-        pygame.draw.rect(surface, INK, self.rect, 2, border_radius=8)
+        canvas.rect(fill, self.rect, border_radius=8)
+        canvas.rect(INK, self.rect, 2, border_radius=8)
         ink = WHITE if self.enabled else SOFT
         text, font = self.fitted_label(fonts)
-        glyph = font.render(text, True, ink)
-        surface.blit(glyph, glyph.get_rect(center=self.rect.center))
+        canvas.text(font, text, self.rect.center, ink, center=True)
 
-    def fitted_label(self, fonts: dict) -> tuple[str, pygame.font.Font]:
+    def fitted_label(self, fonts: dict) -> tuple[str, ScaledFont]:
         """Return the label text and the font it is drawn in.
 
         The label keeps BUTTON_LABEL_MARGIN clear on both sides by measured
@@ -127,11 +132,14 @@ class Button:
         return self.enabled and self.rect.collidepoint(pos)
 
 
-def _text(surface, fonts, key, text, pos, color=WHITE, center=False):
-    """Small helper: render one line of text and blit it."""
-    glyph = fonts[key].render(text, True, color)
-    rect = glyph.get_rect(center=pos) if center else glyph.get_rect(topleft=pos)
-    surface.blit(glyph, rect)
+def _text(canvas, fonts, key, text, pos, color=WHITE, center=False):
+    """Small helper: draw one line of text and return the page rect it fills."""
+    canvas.text(fonts[key], text, pos, color, center=center)
+    rect = pygame.Rect((0, 0), fonts[key].size(text))
+    if center:
+        rect.center = pos
+    else:
+        rect.topleft = pos
     return rect
 
 
@@ -149,15 +157,25 @@ def setup_sound_rect() -> pygame.Rect:
     return pygame.Rect(SCREEN_WIDTH - 160, 80, 130, 40)
 
 
+def setup_fullscreen_rect() -> pygame.Rect:
+    """Screen rect of the setup screen's Fullscreen toggle: under Sound, right-aligned with it."""
+    return pygame.Rect(SCREEN_WIDTH - 200, 130, 170, 40)
+
+
 def sound_label(sound_on: bool) -> str:
     """The Sound toggle's label, saying whether sound is on now."""
     return f"Sound: {'On' if sound_on else 'Off'}"
 
 
-def setup_buttons(has_save: bool, sound_on: bool = True) -> list:
+def fullscreen_label(fullscreen: bool) -> str:
+    """The Fullscreen toggle's label, saying whether the game covers the screen now."""
+    return f"Fullscreen: {'On' if fullscreen else 'Off'}"
+
+
+def setup_buttons(has_save: bool, sound_on: bool = True, fullscreen: bool = False) -> list:
     """Build the clickable buttons for the setup screen.
 
-    `sound_on` sets the Sound toggle's label (it sits under Quit).
+    `sound_on` and `fullscreen` set the labels of the two toggles under Quit.
     """
     buttons = [
         # The left column runs from the "-"/"<" steppers to the "+"/">"
@@ -176,6 +194,7 @@ def setup_buttons(has_save: bool, sound_on: bool = True) -> list:
         Button((SCREEN_WIDTH - 160, 30, 130, 40), "Quit", "quit",
                color=(120, 60, 60)),
         Button(setup_sound_rect(), sound_label(sound_on), "toggle_sound"),
+        Button(setup_fullscreen_rect(), fullscreen_label(fullscreen), "toggle_fullscreen"),
     ]
     if has_save:
         buttons.append(Button((_SETUP_LEFT, 660, _SETUP_RIGHT - _SETUP_LEFT, 50),
@@ -183,7 +202,7 @@ def setup_buttons(has_save: bool, sound_on: bool = True) -> list:
     return buttons
 
 
-def setup_value_line(fonts: dict, text: str) -> tuple[str, pygame.font.Font]:
+def setup_value_line(fonts: dict, text: str) -> tuple[str, ScaledFont]:
     """Return a setup value's text and the font that fits it between its steppers.
 
     The big font is used when it fits by measured width, else the medium one.
@@ -197,7 +216,7 @@ def setup_name_field_rect(i: int) -> pygame.Rect:
     return pygame.Rect(620, 393 + i * 50, 330, 38)
 
 
-def draw_setup(surface, fonts, human_count, theme_key, buttons, mouse,
+def draw_setup(canvas, fonts, human_count, theme_key, buttons, mouse,
                stats, name_fields, active_field, ai_profile_key) -> None:
     """Draw the new-game setup screen.
 
@@ -207,40 +226,39 @@ def draw_setup(surface, fonts, human_count, theme_key, buttons, mouse,
     cursor position for hover effects, `name_fields` holds the typed names,
     and `active_field` is the index of the focused name box (or None).
     """
-    surface.fill(BG)
-    _text(surface, fonts, "title", "MONOPOLY", (SCREEN_WIDTH // 2, 110),
+    canvas.fill(BG)
+    _text(canvas, fonts, "title", "MONOPOLY", (SCREEN_WIDTH // 2, 110),
           GOLD, center=True)
-    _text(surface, fonts, "small",
+    _text(canvas, fonts, "small",
           "Four players. Choose how many are human -- the rest are AI.",
           (SCREEN_WIDTH // 2, 165), SOFT, center=True)
 
-    _text(surface, fonts, "med", "Human players", (90, 215))
+    _text(canvas, fonts, "med", "Human players", (90, 215))
     # Centre the digit and theme name between their stepper buttons so they
     # never overlap the arrows, however long the theme name is.
-    _text(surface, fonts, "huge", str(human_count), ((_SETUP_LEFT + _SETUP_RIGHT) // 2, 272),
+    _text(canvas, fonts, "huge", str(human_count), ((_SETUP_LEFT + _SETUP_RIGHT) // 2, 272),
           WHITE, center=True)
 
-    _text(surface, fonts, "med", "Board", (90, 345))
-    _draw_setup_value(surface, fonts, str(board_data.THEMES[theme_key]["name"]), 402)
+    _text(canvas, fonts, "med", "Board", (90, 345))
+    _draw_setup_value(canvas, fonts, str(board_data.THEMES[theme_key]["name"]), 402)
 
-    _text(surface, fonts, "med", "AI Difficulty", (90, 465))
-    _draw_setup_value(surface, fonts, ai_profile_key.replace("_", " ").title(), 522)
+    _text(canvas, fonts, "med", "AI Difficulty", (90, 465))
+    _draw_setup_value(canvas, fonts, ai_profile_key.replace("_", " ").title(), 522)
 
-    _draw_setup_info_panel(surface, fonts, stats, human_count,
+    _draw_setup_info_panel(canvas, fonts, stats, human_count,
                            name_fields, active_field)
 
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
-def _draw_setup_value(surface, fonts, value: str, y: int) -> None:
+def _draw_setup_value(canvas, fonts, value: str, y: int) -> None:
     """Draw a stepper's value centred between its two buttons, fitted to fit."""
     text, font = setup_value_line(fonts, value)
-    glyph = font.render(text, True, GOLD)
-    surface.blit(glyph, glyph.get_rect(center=((_SETUP_LEFT + _SETUP_RIGHT) // 2, y)))
+    canvas.text(font, text, ((_SETUP_LEFT + _SETUP_RIGHT) // 2, y), GOLD, center=True)
 
 
-def _draw_setup_info_panel(surface, fonts, stats, human_count,
+def _draw_setup_info_panel(canvas, fonts, stats, human_count,
                            name_fields, active_field) -> None:
     """Draw the right-hand panel: lifetime stats on top, name boxes below.
 
@@ -249,11 +267,11 @@ def _draw_setup_info_panel(surface, fonts, stats, human_count,
     letter; the typing itself is handled by `main.py`.
     """
     panel = pygame.Rect(470, 205, 720, 410)
-    pygame.draw.rect(surface, PANEL_CARD, panel, border_radius=10)
-    pygame.draw.rect(surface, INK, panel, 1, border_radius=10)
+    canvas.rect(PANEL_CARD, panel, border_radius=10)
+    canvas.rect(INK, panel, 1, border_radius=10)
 
     # Lifetime stats, loaded from stats.json by main.py.
-    _text(surface, fonts, "med", "Lifetime Stats",
+    _text(canvas, fonts, "med", "Lifetime Stats",
           (panel.x + 26, panel.y + 16), GOLD)
     games = stats.get("games", 0)
     wins = stats.get("human_wins", 0)
@@ -261,25 +279,25 @@ def _draw_setup_info_panel(surface, fonts, stats, human_count,
     for row, label in enumerate((f"Games played:  {games}",
                                  f"Human wins:  {wins}",
                                  f"Win rate:  {rate}")):
-        _text(surface, fonts, "small", label,
+        _text(canvas, fonts, "small", label,
               (panel.x + 26, panel.y + 52 + row * 26), WHITE)
 
     # One name box per human player; AI players are auto-named.
-    _text(surface, fonts, "med", "Player Names",
+    _text(canvas, fonts, "med", "Player Names",
           (panel.x + 26, panel.y + 146), GOLD)
     for i in range(human_count):
         box = setup_name_field_rect(i)
-        _text(surface, fonts, "small", f"Human {i + 1}",
+        _text(canvas, fonts, "small", f"Human {i + 1}",
               (panel.x + 26, box.y + 10), SOFT)
         focused = active_field == i
-        pygame.draw.rect(surface, PANEL_BG, box, border_radius=6)
-        pygame.draw.rect(surface, GOLD if focused else INK, box,
+        canvas.rect(PANEL_BG, box, border_radius=6)
+        canvas.rect(GOLD if focused else INK, box,
                          2, border_radius=6)
         text = name_fields[i]
-        _text(surface, fonts, "small", text, (box.x + 10, box.y + 10), WHITE)
+        _text(canvas, fonts, "small", text, (box.x + 10, box.y + 10), WHITE)
         if focused:
             caret_x = box.x + 12 + fonts["small"].size(text)[0]
-            pygame.draw.line(surface, WHITE, (caret_x, box.y + 9),
+            canvas.line(WHITE, (caret_x, box.y + 9),
                              (caret_x, box.y + 29), 2)
 
 
@@ -293,16 +311,18 @@ _PLAYER_CARD_H = 118
 _PLAYER_CARD_GAP = 6
 
 
-def draw_panel(surface, fonts, game, mouse) -> None:
+def draw_panel(canvas, fonts, game, mouse) -> None:
     """Draw the right-hand information panel: player cards and the event log."""
-    panel = pygame.Rect(PANEL_X, 0, PANEL_WIDTH + 20, SCREEN_HEIGHT)
-    pygame.draw.rect(surface, PANEL_BG, panel)
+    # The panel's background carries on to the screen's edges in fullscreen.
+    area = canvas.visible_area()
+    panel = pygame.Rect(PANEL_X, area.top, area.right - PANEL_X, area.height)
+    canvas.rect(PANEL_BG, panel)
 
     for i, player in enumerate(game.players):
         rect = pygame.Rect(PANEL_X + 6, _PLAYER_CARDS_TOP + i * (_PLAYER_CARD_H + _PLAYER_CARD_GAP),
                            PANEL_WIDTH + 8, _PLAYER_CARD_H)
-        _draw_player_card(surface, fonts, game, player, rect, i == game.current)
-    _draw_log(surface, fonts, game)
+        _draw_player_card(canvas, fonts, game, player, rect, i == game.current)
+    _draw_log(canvas, fonts, game)
 
 
 def player_disc_center(rect: pygame.Rect) -> tuple[int, int]:
@@ -310,7 +330,7 @@ def player_disc_center(rect: pygame.Rect) -> tuple[int, int]:
     return rect.x + 24, rect.y + 26
 
 
-def _draw_player_card(surface, fonts, game, player, rect, is_current) -> None:
+def _draw_player_card(canvas, fonts, game, player, rect, is_current) -> None:
     """Draw one player's summary card in the side panel.
 
     The card shows the token colour, name, cash, an "AI"/"You" tag, a jail
@@ -320,26 +340,26 @@ def _draw_player_card(surface, fonts, game, player, rect, is_current) -> None:
     shows only the name and "BANKRUPT".
     """
     bg = PANEL_CARD if not is_current else PANEL_CARD_CURRENT
-    pygame.draw.rect(surface, bg, rect, border_radius=8)
+    canvas.rect(bg, rect, border_radius=8)
     border = HIGHLIGHT if is_current else INK
-    pygame.draw.rect(surface, border, rect, 3 if is_current else 1, border_radius=8)
+    canvas.rect(border, rect, 3 if is_current else 1, border_radius=8)
 
     # Token swatch (an antialiased disc with a dark edge) and name.
     disc = player_disc_center(rect)
-    pygame.draw.aacircle(surface, player.token_color, disc, PLAYER_DISC_RADIUS)
-    pygame.draw.aacircle(surface, INK, disc, PLAYER_DISC_RADIUS, 2)
+    canvas.smooth_circle(player.token_color, disc, PLAYER_DISC_RADIUS)
+    canvas.smooth_circle(INK, disc, PLAYER_DISC_RADIUS, 2)
     name_color = SOFT if player.bankrupt else WHITE
-    _text(surface, fonts, "med", player.name, (rect.x + 48, rect.y + 12), name_color)
+    _text(canvas, fonts, "med", player.name, (rect.x + 48, rect.y + 12), name_color)
 
     if player.bankrupt:
-        _text(surface, fonts, "small", "BANKRUPT", (rect.x + 48, rect.y + 40), DANGER_TEXT)
+        _text(canvas, fonts, "small", "BANKRUPT", (rect.x + 48, rect.y + 40), DANGER_TEXT)
         return
 
-    _text(surface, fonts, "med", f"${player.cash}", (rect.x + 48, rect.y + 38), SUCCESS)
+    _text(canvas, fonts, "med", f"${player.cash}", (rect.x + 48, rect.y + 38), SUCCESS)
     tag = "AI" if not player.is_human else "You"
-    _text(surface, fonts, "tiny", tag, (rect.right - 44, rect.y + 14), SOFT)
+    _text(canvas, fonts, "tiny", tag, (rect.right - 44, rect.y + 14), SOFT)
     if player.in_jail:
-        _text(surface, fonts, "tiny", "IN JAIL", (rect.right - 70, rect.y + 36), DANGER_TEXT)
+        _text(canvas, fonts, "tiny", "IN JAIL", (rect.right - 70, rect.y + 36), DANGER_TEXT)
 
     # A row of small swatches, one per property, grouped by colour.
     owned = sorted(game.properties_of(player))
@@ -356,10 +376,11 @@ def _draw_player_card(surface, fonts, game, player, rect, is_current) -> None:
             color = (60, 62, 66)
         else:
             color = (150, 165, 172)
-        pygame.draw.rect(surface, color, (swatch_x, swatch_y, 14, 20))
-        pygame.draw.rect(surface, INK, (swatch_x, swatch_y, 14, 20), 1)
+        swatch = pygame.Rect(swatch_x, swatch_y, 14, 20)
+        canvas.rect(color, swatch)
+        canvas.rect(INK, swatch, 1)
         if pos in game.mortgaged:
-            pygame.draw.line(surface, DANGER, (swatch_x, swatch_y),
+            canvas.line(DANGER, (swatch_x, swatch_y),
                              (swatch_x + 14, swatch_y + 20), 2)
         swatch_x += 17
         if swatch_x > rect.right - 20:
@@ -369,7 +390,7 @@ def _draw_player_card(surface, fonts, game, player, rect, is_current) -> None:
     monopolies = sum(1 for g in board_data.COLOR_GROUPS
                      if game.has_monopoly(player, g))
     if monopolies:
-        _text(surface, fonts, "tiny", f"Monopolies: {monopolies}",
+        _text(canvas, fonts, "tiny", f"Monopolies: {monopolies}",
               (rect.right - 116, rect.bottom - 22), GOLD)
 
 
@@ -404,14 +425,14 @@ def log_lines(fonts: dict, game) -> list[tuple[str, tuple[int, int]]]:
             for i, line in enumerate(game.log[-count:])]
 
 
-def _draw_log(surface, fonts, game) -> None:
+def _draw_log(canvas, fonts, game) -> None:
     """Draw the most recent game events."""
     rect = log_rect()
-    pygame.draw.rect(surface, PANEL_CARD, rect, border_radius=8)
-    pygame.draw.rect(surface, INK, rect, 1, border_radius=8)
-    _text(surface, fonts, "small", "Game Log", (rect.x + LOG_MARGIN, rect.y + 6), GOLD)
+    canvas.rect(PANEL_CARD, rect, border_radius=8)
+    canvas.rect(INK, rect, 1, border_radius=8)
+    _text(canvas, fonts, "small", "Game Log", (rect.x + LOG_MARGIN, rect.y + 6), GOLD)
     for text, position in log_lines(fonts, game):
-        surface.blit(fonts["tiny"].render(text, True, SOFT), position)
+        canvas.text(fonts["tiny"], text, position, SOFT)
 
 
 # --------------------------------------------------------------------------
@@ -434,19 +455,19 @@ def dice_rect() -> pygame.Rect:
     return rect
 
 
-def draw_dice(surface, fonts, dice) -> None:
+def draw_dice(canvas, fonts, dice) -> None:
     """Draw the two dice with their pip patterns, at `dice_rect()`."""
     size = _DIE_SIZE
     gap = _DIE_GAP
     x0, y0 = dice_rect().topleft
     for d, value in enumerate(dice):
         rect = pygame.Rect(x0 + d * (size + gap), y0, size, size)
-        pygame.draw.rect(surface, WHITE, rect, border_radius=10)
-        pygame.draw.rect(surface, INK, rect, 2, border_radius=10)
-        _draw_pips(surface, rect, value)
+        canvas.rect(WHITE, rect, border_radius=10)
+        canvas.rect(INK, rect, 2, border_radius=10)
+        _draw_pips(canvas, rect, value)
 
 
-def _draw_pips(surface, rect, value) -> None:
+def _draw_pips(canvas, rect, value) -> None:
     """Draw the 1-6 pip pattern of one die face.
 
     Each pip is a (column, row) step from the middle of the die: -1, 0 or 1
@@ -463,7 +484,7 @@ def _draw_pips(surface, rect, value) -> None:
         6: [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)],
     }.get(value, [])
     for sx, sy in spots:
-        pygame.draw.aacircle(surface, INK, (cx + sx * ox, cy + sy * oy), PIP_RADIUS)
+        canvas.smooth_circle(INK, (cx + sx * ox, cy + sy * oy), PIP_RADIUS)
 
 
 def card_colors(deck: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
@@ -493,19 +514,19 @@ def center_card_layout(fonts, game) -> dict:
             "pitch": pitch, "body_top": body_top, "body_bottom": body_bottom}
 
 
-def draw_center_card(surface, fonts, game) -> None:
+def draw_center_card(canvas, fonts, game) -> None:
     """Draw the most recently drawn Chance / Community Chest card."""
     if game.last_card is None:
         return
     layout = center_card_layout(fonts, game)
     fill, ink = card_colors(game.last_card["deck"])
     panel = layout["panel"]
-    pygame.draw.rect(surface, fill, panel, border_radius=10)
-    pygame.draw.rect(surface, INK, panel, 2, border_radius=10)
-    surface.blit(fonts["med"].render(layout["title"], True, ink), layout["header"])
+    canvas.rect(fill, panel, border_radius=10)
+    canvas.rect(INK, panel, 2, border_radius=10)
+    canvas.text(fonts["med"], layout["title"], layout["header"].topleft, ink)
     for i, line in enumerate(layout["lines"]):
-        surface.blit(fonts["tiny"].render(line, True, ink),
-                     (layout["header"].x, layout["body_top"] + i * layout["pitch"]))
+        canvas.text(fonts["tiny"], line,
+                    (layout["header"].x, layout["body_top"] + i * layout["pitch"]), ink)
 
 
 def property_detail_lines(game, position: int) -> list[str]:
@@ -553,7 +574,7 @@ def property_detail_lines(game, position: int) -> list[str]:
     return lines
 
 
-def draw_property_detail(surface, fonts, game, position: int) -> None:
+def draw_property_detail(canvas, fonts, game, position: int) -> None:
     """Draw a deed-style hover card in the lower board centre."""
     lines = property_detail_lines(game, position)
     # Centred horizontally on the board and 190 px below its centre, so the
@@ -561,14 +582,14 @@ def draw_property_detail(surface, fonts, game, position: int) -> None:
     panel = pygame.Rect(0, 0, 380, 176)
     panel.center = (20 + (SCREEN_HEIGHT - 40) // 2,
                     20 + (SCREEN_HEIGHT - 40) // 2 + 190)
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=10)
-    pygame.draw.rect(surface, GOLD, panel, 2, border_radius=10)
-    _blit_wrapped(surface, fonts["med"], lines[0],
+    canvas.rect(PANEL_BG, panel, border_radius=10)
+    canvas.rect(GOLD, panel, 2, border_radius=10)
+    _blit_wrapped(canvas, fonts["med"], lines[0],
                   pygame.Rect(panel.x + 18, panel.y + 14, panel.width - 36, 28),
                   GOLD)
     y = panel.y + 50
     for line in lines[1:]:
-        _blit_wrapped(surface, fonts["tiny"], line,
+        _blit_wrapped(canvas, fonts["tiny"], line,
                       pygame.Rect(panel.x + 18, y, panel.width - 36, 18), WHITE)
         y += 19
         if y > panel.bottom - 18:
@@ -639,49 +660,49 @@ def asset_detail_plan(fonts: dict, game, player, position: int) -> list:
     return [item for item in plan if item[3].bottom <= detail.bottom - 6]
 
 
-def draw_assets(surface, fonts, game, selected_position, buttons, mouse) -> None:
+def draw_assets(canvas, fonts, game, selected_position, buttons, mouse) -> None:
     """Draw the owned-title manager and engine-authored action reasons.
 
     It manages the acting player's titles: the current player, or a debtor
     raising funds who may not be the current player.
     """
-    _dim(surface)
+    _dim(canvas)
     player = game.players[game.actor()]
     layout = asset_layout(game, player)
     panel = layout["panel"]
     detail = layout["detail"]
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
-    pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
-    _blit_plan(surface, fonts, assets_header_plan(fonts, game, player))
+    canvas.rect(PANEL_BG, panel, border_radius=12)
+    canvas.rect(GOLD, panel, 3, border_radius=12)
+    _blit_plan(canvas, fonts, assets_header_plan(fonts, game, player))
 
     # Frame the selected row first, so its button is drawn on top of the frame.
     for row, position in layout["title_rows"]:
         if selected_position == position:
-            pygame.draw.rect(surface, (60, 84, 62), row.inflate(4, 4), border_radius=6)
-            pygame.draw.rect(surface, GOLD, row.inflate(4, 4), 1, border_radius=6)
+            canvas.rect((60, 84, 62), row.inflate(4, 4), border_radius=6)
+            canvas.rect(GOLD, row.inflate(4, 4), 1, border_radius=6)
 
-    pygame.draw.rect(surface, PANEL_CARD, detail, border_radius=8)
-    pygame.draw.rect(surface, INK, detail, 1, border_radius=8)
+    canvas.rect(PANEL_CARD, detail, border_radius=8)
+    canvas.rect(INK, detail, 1, border_radius=8)
     if selected_position is None:
-        _text(surface, fonts, "small", "No title selected.",
+        _text(canvas, fonts, "small", "No title selected.",
               (detail.x + 18, detail.y + 18), SOFT)
     else:
-        _blit_plan(surface, fonts, asset_detail_plan(fonts, game, player, selected_position))
+        _blit_plan(canvas, fonts, asset_detail_plan(fonts, game, player, selected_position))
 
-    _text(surface, fonts, "tiny",
+    _text(canvas, fonts, "tiny",
           "M = mortgaged. Street markers show building level; H means hotel.",
           (panel.x + 28, panel.bottom - 38), SOFT)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
     # Last of all, the small markers at the right end of the rows, over the
     # buttons.
     for row, position in layout["title_rows"]:
         if position in game.mortgaged:
-            _text(surface, fonts, "tiny", "M", (row.right - 16, row.y + 5), DANGER_TEXT)
+            _text(canvas, fonts, "tiny", "M", (row.right - 16, row.y + 5), DANGER_TEXT)
         elif game.houses.get(position, 0):
             level = game.houses[position]
             marker = "H" if level == 5 else str(level)
-            _text(surface, fonts, "tiny", marker, (row.right - 16, row.y + 5), GOLD)
+            _text(canvas, fonts, "tiny", marker, (row.right - 16, row.y + 5), GOLD)
 
 
 # Pixels of clear space between two stacked lines of dialog text.
@@ -718,10 +739,10 @@ def _stack(fonts: dict, items: list, x: int, top: int, width: int,
     return placed
 
 
-def _blit_plan(surface, fonts: dict, plan: list) -> None:
+def _blit_plan(canvas, fonts: dict, plan: list) -> None:
     """Draw (font key, text, colour, rect) items from a layout plan."""
     for key, text, color, rect in plan:
-        surface.blit(fonts[key].render(text, True, color), rect)
+        canvas.text(fonts[key], text, rect.topleft, color)
 
 
 def _wrap_lines(font, text: str, width: int) -> list[str]:
@@ -741,7 +762,7 @@ def _wrap_lines(font, text: str, width: int) -> list[str]:
 
 
 def _fit_line(fonts: dict, keys: tuple[str, ...], text: str, width: int,
-              height: int | None = None) -> tuple[str, pygame.font.Font]:
+              height: int | None = None) -> tuple[str, ScaledFont]:
     """Pick the first font in `keys` in which `text` fits; return (text, font).
 
     `keys` lists font names from largest to smallest. A font fits when the
@@ -770,12 +791,11 @@ def _fit_text(font, text: str, width: int) -> str:
     return text.rstrip() + "..."
 
 
-def _blit_wrapped(surface, font, text, rect, color) -> None:
+def _blit_wrapped(canvas, font, text, rect, color) -> None:
     """Word-wrap `text` inside `rect` and draw it."""
     lines = _wrap_lines(font, text, rect.width)
     for i, line in enumerate(lines):
-        glyph = font.render(line, True, color)
-        surface.blit(glyph, (rect.x, rect.y + i * 18))
+        canvas.text(font, line, (rect.x, rect.y + i * 18), color)
 
 
 # --------------------------------------------------------------------------
@@ -806,7 +826,7 @@ def action_bar_layout() -> dict:
 PROMPT_MARGIN = 12
 
 
-def prompt_line(fonts: dict, prompt: str) -> tuple[str, pygame.font.Font]:
+def prompt_line(fonts: dict, prompt: str) -> tuple[str, ScaledFont]:
     """Return the prompt text and font drawn in the prompt strip.
 
     The prompt is always ONE line inside the strip: the largest of three
@@ -830,7 +850,7 @@ def bar_slot_rect(slot: int) -> pygame.Rect:
                        bar.y + _BAR_GAP_Y + row * (_BTN_H + _BAR_GAP_Y), _BTN_W, _BTN_H)
 
 
-def draw_action_bar(surface, fonts, buttons, prompt, mouse) -> None:
+def draw_action_bar(canvas, fonts, buttons, prompt, mouse) -> None:
     """Draw the bottom action bar: a prompt strip and the button bar.
 
     The prompt and the buttons sit in two SEPARATE rects so a button can
@@ -842,17 +862,17 @@ def draw_action_bar(surface, fonts, buttons, prompt, mouse) -> None:
     # width (see prompt_line) and centred vertically in the strip.
     layout = action_bar_layout()
     prompt_strip = layout["prompt"]
-    pygame.draw.rect(surface, PANEL_CARD, prompt_strip, border_radius=8)
-    pygame.draw.rect(surface, INK, prompt_strip, 1, border_radius=8)
+    canvas.rect(PANEL_CARD, prompt_strip, border_radius=8)
+    canvas.rect(INK, prompt_strip, 1, border_radius=8)
     text, font = prompt_line(fonts, prompt)
-    glyph = font.render(text, True, WHITE)
-    surface.blit(glyph, glyph.get_rect(midleft=(prompt_strip.x + PROMPT_MARGIN, prompt_strip.centery)))
+    middle = prompt_strip.x + PROMPT_MARGIN + font.size(text)[0] // 2
+    canvas.text(font, text, (middle, prompt_strip.centery), WHITE, center=True)
 
     bar = layout["bar"]
-    pygame.draw.rect(surface, PANEL_CARD, bar, border_radius=8)
-    pygame.draw.rect(surface, INK, bar, 1, border_radius=8)
+    canvas.rect(PANEL_CARD, bar, border_radius=8)
+    canvas.rect(INK, bar, 1, border_radius=8)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
 # --------------------------------------------------------------------------
@@ -897,15 +917,15 @@ def auction_plan(fonts: dict, game) -> list:
     return _stack(fonts, items, panel.centerx, panel.y + 14, panel.width - 40, center=True)
 
 
-def draw_auction(surface, fonts, game, buttons, mouse) -> None:
+def draw_auction(canvas, fonts, game, buttons, mouse) -> None:
     """Draw the auction dialog over the board."""
-    _dim(surface)
+    _dim(canvas)
     panel = auction_layout()["panel"]
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
-    pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
-    _blit_plan(surface, fonts, auction_plan(fonts, game))
+    canvas.rect(PANEL_BG, panel, border_radius=12)
+    canvas.rect(GOLD, panel, 3, border_radius=12)
+    _blit_plan(canvas, fonts, auction_plan(fonts, game))
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
 # --------------------------------------------------------------------------
@@ -992,7 +1012,7 @@ def trade_header_plan(fonts: dict, game, trade) -> list:
     ]
 
 
-def draw_trade(surface, fonts, game, trade, buttons, mouse) -> None:
+def draw_trade(canvas, fonts, game, trade, buttons, mouse) -> None:
     """Draw the trade-building dialog.
 
     Every rectangle comes from `trade_layout`, the same source `main.py`
@@ -1003,13 +1023,13 @@ def draw_trade(surface, fonts, game, trade, buttons, mouse) -> None:
     mortgage interest the trade would cost, then (in red) the engine's
     reason if the offer is not legal yet.
     """
-    _dim(surface)
+    _dim(canvas)
     layout = trade_layout(game, trade)
     panel = layout["panel"]
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
-    pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
+    canvas.rect(PANEL_BG, panel, border_radius=12)
+    canvas.rect(GOLD, panel, 3, border_radius=12)
     partner = game.players[trade["to"]]
-    _blit_plan(surface, fonts, trade_header_plan(fonts, game, trade))
+    _blit_plan(canvas, fonts, trade_header_plan(fonts, game, trade))
 
     # Each row is a checkbox + property name. Unselected rows draw NO fill so
     # they sit invisibly on the panel background -- that, plus an empty box,
@@ -1019,30 +1039,30 @@ def draw_trade(surface, fonts, game, trade, buttons, mouse) -> None:
         for row, pos in layout[key]:
             picked = pos in chosen
             if picked:
-                pygame.draw.rect(surface, (58, 92, 70), row, border_radius=4)
-                pygame.draw.rect(surface, GOLD, row, 1, border_radius=4)
+                canvas.rect((58, 92, 70), row, border_radius=4)
+                canvas.rect(GOLD, row, 1, border_radius=4)
             # A small checkbox at the left makes selection state unambiguous.
             box = pygame.Rect(row.x + 6, row.y + 5, 14, 14)
-            pygame.draw.rect(surface, PANEL_BG, box)
-            pygame.draw.rect(surface, GOLD if picked else SOFT, box, 2)
+            canvas.rect(PANEL_BG, box)
+            canvas.rect(GOLD if picked else SOFT, box, 2)
             if picked:
-                pygame.draw.rect(surface, GOLD, box.inflate(-6, -6))
-            _text(surface, fonts, "tiny", game.board[pos].name[:30],
+                canvas.rect(GOLD, box.inflate(-6, -6))
+            _text(canvas, fonts, "tiny", game.board[pos].name[:30],
                   (row.x + 28, row.y + 4), WHITE)
 
     # Scroll indicators -- small gold triangles drawn above/below a column
     # when more rows are hidden in that direction. Mouse wheel scrolls the
     # side under the cursor; the glyph is the only hint the user gets that
     # there is anything off-screen.
-    _draw_trade_scroll_glyphs(surface, layout, "give", panel.x + 30 + 170)
-    _draw_trade_scroll_glyphs(surface, layout, "get", panel.x + 420 + 170)
+    _draw_trade_scroll_glyphs(canvas, layout, "give", panel.x + 30 + 170)
+    _draw_trade_scroll_glyphs(canvas, layout, "get", panel.x + 420 + 170)
 
     # One label beside each stepper pair: the cash, then the Get Out of Jail
     # Free cards, that side puts in (and how many cards that player holds).
     for side, holder in (("give", game.players[trade["from"]]), ("get", partner)):
-        _text(surface, fonts, "small", f"Cash: ${trade[side]['cash']}",
+        _text(canvas, fonts, "small", f"Cash: ${trade[side]['cash']}",
               layout["labels"][f"{side}_cash"], WHITE)
-        _text(surface, fonts, "small",
+        _text(canvas, fonts, "small",
               f"Jail cards: {trade[side]['jail']} of {holder.jail_cards}",
               layout["labels"][f"{side}_jail"], WHITE if holder.jail_cards else SOFT)
 
@@ -1055,12 +1075,12 @@ def draw_trade(surface, fonts, game, trade, buttons, mouse) -> None:
     if error:
         lines += [(line, DANGER_TEXT) for line in _wrap_lines(fonts["tiny"], error, notes.width)]
     for i, (line, color) in enumerate(lines[:notes.height // 18]):
-        _text(surface, fonts, "tiny", line, (notes.x, notes.y + i * 18), color)
+        _text(canvas, fonts, "tiny", line, (notes.x, notes.y + i * 18), color)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
-def _draw_trade_scroll_glyphs(surface, layout, side: str, cx: int) -> None:
+def _draw_trade_scroll_glyphs(canvas, layout, side: str, cx: int) -> None:
     """Draw small upward/downward triangles when a trade column is scrolled.
 
     The triangles sit just above the first row and just below the last
@@ -1070,14 +1090,12 @@ def _draw_trade_scroll_glyphs(surface, layout, side: str, cx: int) -> None:
     panel = layout["panel"]
     if layout.get(f"{side}_more_above"):
         top_y = panel.y + 150 - 8
-        pygame.draw.polygon(
-            surface, GOLD,
+        canvas.polygon(GOLD,
             [(cx, top_y - 4), (cx - 6, top_y + 4), (cx + 6, top_y + 4)])
     if layout.get(f"{side}_more_below"):
         last_row_bottom = panel.y + 150 + TRADE_VISIBLE_ROWS * 26
         bot_y = last_row_bottom + 4
-        pygame.draw.polygon(
-            surface, GOLD,
+        canvas.polygon(GOLD,
             [(cx, bot_y + 4), (cx - 6, bot_y - 4), (cx + 6, bot_y - 4)])
 
 
@@ -1176,26 +1194,26 @@ def trade_response_plan(game, offer, fonts) -> list:
     return items
 
 
-def draw_trade_response(surface, fonts, game, buttons, mouse) -> None:
+def draw_trade_response(canvas, fonts, game, buttons, mouse) -> None:
     """Draw the dialog asking a human to accept or reject an offer.
 
     `trade_response_plan` decides every line and its place; this only paints
     the panel, the heading, those lines and the two buttons.
     """
-    _dim(surface)
+    _dim(canvas)
     panel = trade_response_layout()["panel"]
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
-    pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
+    canvas.rect(PANEL_BG, panel, border_radius=12)
+    canvas.rect(GOLD, panel, 3, border_radius=12)
     offer = game.pending_trade
     proposer = game.players[offer["from"]]
-    _text(surface, fonts, "big", "TRADE OFFER", (panel.centerx, panel.y + 26),
+    _text(canvas, fonts, "big", "TRADE OFFER", (panel.centerx, panel.y + 26),
           GOLD, center=True)
-    _text(surface, fonts, "small", f"{proposer.name} offers you:",
+    _text(canvas, fonts, "small", f"{proposer.name} offers you:",
           (panel.x + 30, panel.y + 62), WHITE)
     for key, text, color, rect in trade_response_plan(game, offer, fonts):
-        surface.blit(fonts[key].render(text, True, color), rect)
+        canvas.text(fonts[key], text, rect.topleft, color)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
 def winner_colors(player) -> tuple:
@@ -1208,44 +1226,44 @@ def winner_colors(player) -> tuple:
     return WHITE, player.token_color
 
 
-def draw_game_over(surface, fonts, game, buttons, mouse) -> None:
+def draw_game_over(canvas, fonts, game, buttons, mouse) -> None:
     """Draw the end screen: the winner, then every player by net worth.
 
     Bankrupt players are listed too, greyed out.
     """
-    surface.fill(BG)
-    _text(surface, fonts, "huge", "GAME OVER", (SCREEN_WIDTH // 2, 150),
+    canvas.fill(BG)
+    _text(canvas, fonts, "huge", "GAME OVER", (SCREEN_WIDTH // 2, 150),
           GOLD, center=True)
     if game.winner is not None:
         champ = game.players[game.winner]
         ink, swatch = winner_colors(champ)
-        line = _text(surface, fonts, "big", f"{champ.name} wins!",
+        line = _text(canvas, fonts, "big", f"{champ.name} wins!",
                      (SCREEN_WIDTH // 2, 240), ink, center=True)
         disc = (line.left - PLAYER_DISC_RADIUS - 12, line.centery)
-        pygame.draw.aacircle(surface, swatch, disc, PLAYER_DISC_RADIUS)
-        pygame.draw.aacircle(surface, INK, disc, PLAYER_DISC_RADIUS, 2)
+        canvas.smooth_circle(swatch, disc, PLAYER_DISC_RADIUS)
+        canvas.smooth_circle(INK, disc, PLAYER_DISC_RADIUS, 2)
     # Final standings by net worth.
     ranked = sorted(game.players, key=game.net_worth, reverse=True)
     for i, player in enumerate(ranked):
         line = f"{i + 1}.  {player.name}    net worth ${game.net_worth(player)}"
         color = SOFT if player.bankrupt else WHITE
-        _text(surface, fonts, "med", line, (SCREEN_WIDTH // 2, 320 + i * 40),
+        _text(canvas, fonts, "med", line, (SCREEN_WIDTH // 2, 320 + i * 40),
               color, center=True)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
 
 
-def _dim(surface) -> None:
+def _dim(canvas) -> None:
     """Darken the whole screen behind a modal dialog.
 
     Beginner note:
-    - The veil is a black surface with an alpha (transparency) channel.
-      Alpha 150 of 255 means it is about 60% opaque, so the board still
-      shows through, dimmed, and the dialog drawn on top stands out.
+    - `BLEND_RGB_MULT` multiplies every pixel's colour by DIM_LEVEL / 255
+      instead of painting over it. At 105 the board keeps about 40% of its
+      brightness, so it still shows through and the dialog stands out.
+      Laying a see-through black sheet over the board looks the same, but
+      takes four times as long on a large screen.
     """
-    veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-    veil.fill((0, 0, 0, 150))
-    surface.blit(veil, (0, 0))
+    canvas.surface.fill((DIM_LEVEL, DIM_LEVEL, DIM_LEVEL), special_flags=pygame.BLEND_RGB_MULT)
 
 
 # --------------------------------------------------------------------------
@@ -1270,14 +1288,14 @@ def confirm_buttons() -> list:
     ]
 
 
-def draw_confirm(surface, fonts, lines, buttons, mouse) -> None:
+def draw_confirm(canvas, fonts, lines, buttons, mouse) -> None:
     """Draw a centred yes/no confirmation modal over the current screen."""
-    _dim(surface)
+    _dim(canvas)
     panel = confirm_panel_rect()
-    pygame.draw.rect(surface, PANEL_BG, panel, border_radius=12)
-    pygame.draw.rect(surface, GOLD, panel, 3, border_radius=12)
+    canvas.rect(PANEL_BG, panel, border_radius=12)
+    canvas.rect(GOLD, panel, 3, border_radius=12)
     for i, line in enumerate(lines):
-        _text(surface, fonts, "med", line,
+        _text(canvas, fonts, "med", line,
               (panel.centerx, panel.y + 48 + i * 32), WHITE, center=True)
     for button in buttons:
-        button.draw(surface, fonts, mouse)
+        button.draw(canvas, fonts, mouse)
