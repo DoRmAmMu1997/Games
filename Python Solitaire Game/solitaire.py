@@ -33,6 +33,7 @@ import random
 import sys
 import time
 import tkinter as tk
+from collections.abc import Callable, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -625,6 +626,13 @@ def _scaled_font(font: tuple, scale: float) -> tuple:
     """Return a tkinter font such as ("Arial", 11, "bold") with its size multiplied by `scale`."""
     family, size, *style = font
     return (family, max(1, round(size * scale)), *style)
+
+
+def _shrunk_padding(padding: int | tuple[int, ...], scale: float) -> int | tuple[int, ...]:
+    """Return a tkinter padding, one number or a pair, multiplied by `scale` and rounded down."""
+    if isinstance(padding, tuple):
+        return tuple(int(side * scale) for side in padding)
+    return int(padding * scale)
 
 
 def _log_error(error: Exception, save_dir: Path) -> None:
@@ -2255,6 +2263,8 @@ class SolitaireApp:
     board_x = 0.0
     canvas_size = (WINDOW_WIDTH, CANVAS_HEIGHT)
     window_place = ""
+    # The header row's paddings: what sets each one, and its normal values.
+    paddings: Sequence[tuple[Callable[..., object], dict[str, int | tuple[int, ...]]]] = ()
     fullscreen_key_timer: str | None = None
 
     def __init__(self, root: tk.Tk) -> None:
@@ -2462,12 +2472,16 @@ class SolitaireApp:
         self.fit_board()
 
     def fit_text(self) -> None:
-        """Give the header and status row the font sizes that suit the window or the screen."""
+        """Give the header and status row the font sizes and gaps that suit the window or the screen."""
         scale = self.window_scale
         if self.fullscreen:
             scale = min(self.root.winfo_screenwidth() / WINDOW_WIDTH, self.root.winfo_screenheight() / WINDOW_HEIGHT)
         for widget, font in self.text_widgets:
             widget.configure(font=_scaled_font(font, scale))
+        # In a window smaller than its layout, the header needs smaller gaps as
+        # well, or long statistics would be cut off. Larger ones have room.
+        for set_padding, padding in self.paddings:
+            set_padding(**{side: _shrunk_padding(value, min(scale, 1.0)) for side, value in padding.items()})
 
     def fit_board(self) -> None:
         """Work out how large the board is drawn, and where its left edge is.
@@ -2532,14 +2546,19 @@ class SolitaireApp:
         Fullscreen toggles at its right end, then the canvas that fills the
         rest. Single and double left-clicks on the canvas are bound to
         `on_canvas_click` and `on_canvas_double_click`. Every widget with text
-        is remembered in `text_widgets`, because `fit_text` changes its font.
+        is remembered in `text_widgets`, because `fit_text` changes its font,
+        and the header row's paddings in `paddings`, because it can shrink them.
 
         Beginner note: `pack` is one of tkinter's layout managers. Each
         `pack(side=...)` call pushes a widget against one side of the space
         that is still free, in the order the calls are made.
         """
-        top_frame = tk.Frame(self.root, bg=BACKGROUND_COLOR, padx=12, pady=10)
+        top_frame = tk.Frame(self.root, bg=BACKGROUND_COLOR)
         top_frame.pack(fill="x")
+        # `fit_text` sets these paddings, so they are only listed here.
+        paddings: list[tuple[Callable[..., object], dict[str, int | tuple[int, ...]]]] = [
+            (top_frame.configure, {"padx": 12, "pady": 10})]
+        self.paddings = paddings
 
         # Pack the button group FIRST. tkinter's packer hands out space in
         # packing order, so packing the buttons before the labels guarantees
@@ -2563,7 +2582,9 @@ class SolitaireApp:
         ]
         for label in header_labels:
             # The last label needs no gap after it.
-            label.pack(side="left", padx=(0, 0 if label is header_labels[-1] else HEADER_LABEL_GAP))
+            label.pack(side="left")
+            gap = 0 if label is header_labels[-1] else HEADER_LABEL_GAP
+            paddings.append((label.pack_configure, {"padx": (0, gap)}))
 
         # Four near-identical buttons, packed from left to right.
         header_buttons = []
@@ -2573,8 +2594,10 @@ class SolitaireApp:
             ("New Game", self.start_new_game),
             ("Help", self.show_help),
         ):
-            button = tk.Button(button_frame, text=text, command=command, font=HEADER_FONT, padx=12, pady=4)
-            button.pack(side="left", padx=(0, 0 if text == "Help" else 8))
+            button = tk.Button(button_frame, text=text, command=command, font=HEADER_FONT)
+            button.pack(side="left")
+            paddings.append((button.configure, {"padx": 12, "pady": 4}))
+            paddings.append((button.pack_configure, {"padx": (0, 0 if text == "Help" else 8)}))
             header_buttons.append(button)
 
         # The status row: the message on the left and the Sound and Fullscreen

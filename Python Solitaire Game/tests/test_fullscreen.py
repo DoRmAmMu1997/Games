@@ -513,6 +513,22 @@ class WindowFitTests(FullscreenTestCase):
             self.app.toggle_fullscreen()
         self.assertEqual(self.root.geometry.call_args.args[0].split("+")[0], before)
 
+    def test_the_headers_paddings_shrink_with_a_small_window(self) -> None:
+        """Smaller letters alone are not enough: with full paddings, long statistics would be cut off."""
+
+        frame, label = mock.Mock(), mock.Mock()
+        self.app.paddings = [(frame.configure, {"padx": 12, "pady": 10}), (label.pack_configure, {"padx": (0, 10)})]
+        with self.on_windows(work_area=(0, 0, 1366, 728), dpi=96):
+            self.app.fit_window()
+        self.app.fit_text()
+        # (728 - 47) / 860 = 0.79 times the layout's size.
+        frame.configure.assert_called_with(padx=9, pady=7)
+        label.pack_configure.assert_called_with(padx=(0, 7))
+        # Larger windows and fullscreen have room to spare and keep them as they are.
+        self.app.toggle_fullscreen()
+        frame.configure.assert_called_with(padx=12, pady=10)
+        label.pack_configure.assert_called_with(padx=(0, 10))
+
     def test_text_is_enlarged_only_once(self) -> None:
         """tkinter must not enlarge fonts for a scaled display as well, even where the window had to shrink."""
 
@@ -547,6 +563,8 @@ class ButtonTests(FullscreenTestCase):
         toggles = {call.kwargs["command"]: call.kwargs.get("textvariable") for call in button.call_args_list}
         self.assertIs(toggles[self.app.toggle_fullscreen], self.app.fullscreen_var)
         self.assertIs(toggles[self.app.toggle_sound], self.app.sound_var)
+        # The header row's paddings can shrink later: its frame, and each label's and button's gaps.
+        self.assertEqual(len(self.app.paddings), 1 + 4 + 2 * 4)
         # Every button and label can be given a larger font later.
         self.assertEqual(len(self.app.text_widgets), button.call_count + label.call_count)
         canvas.return_value.bind.assert_any_call("<Configure>", self.app.on_canvas_resize)
