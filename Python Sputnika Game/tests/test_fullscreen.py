@@ -344,6 +344,24 @@ class MouseBesideThePageTests(FullscreenTestCase):
                 self.game._update_spawn_aim(0.016)
                 self.assertEqual(self.game.spawn_x, expected)
 
+    def test_a_mouse_resting_beside_the_page_leaves_the_keyboard_alone(self) -> None:
+        """A player who pushed the mouse aside steers with the keys; moving the mouse takes over again."""
+
+        radius = game_module.TIERS[self.game.current_tier].radius
+        leftmost, rightmost = self.game.world.allowed_spawn_x(radius)
+        keys = mock.MagicMock()
+        keys.__getitem__.side_effect = lambda key: key == pygame.K_RIGHT
+        with mock.patch.object(pygame.mouse, "get_pos", return_value=(100, 300)) as mouse:
+            self.game._update_spawn_aim(0.016)
+            self.assertEqual(self.game.spawn_x, leftmost)
+            with mock.patch.object(pygame.key, "get_pressed", return_value=keys):
+                for _ in range(60):
+                    self.game._update_spawn_aim(0.016)
+            self.assertEqual(self.game.spawn_x, rightmost)
+            mouse.return_value = (101, 300)
+            self.game._update_spawn_aim(0.016)
+            self.assertEqual(self.game.spawn_x, leftmost)
+
     def test_a_click_beside_the_page_launches(self) -> None:
         """The player aims with the mouse there, so the click must count too."""
 

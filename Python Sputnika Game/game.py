@@ -235,6 +235,9 @@ class OrbitalOrchardGame:
         self.now = 0.0
 
         # Launcher state.
+        # Where the mouse was when it was last looked at for aiming, in window
+        # pixels (see `_update_spawn_aim`).
+        self._aim_mouse = pygame.mouse.get_pos()
         # `spawn_x` is horizontal position only; vertical spawn height is fixed by `SPAWN_Y`
         # (large bodies are nudged inward from it by `PhysicsWorld.spawn_point`).
         self.spawn_x = self.world.center.x
@@ -846,9 +849,11 @@ class OrbitalOrchardGame:
         """Update launcher position and angle from mouse/keyboard input.
 
         The launcher column follows the mouse only while the cursor is near
-        the top of the canvas (at most 34 px below `SPAWN_Y`), or beside it at
-        that height, and the player is not right-dragging the aim. A/D or Left/Right move it at
-        `KEYBOARD_AIM_SPEED`, and W/S or Up/Down turn it at
+        the top of the canvas (at most 34 px below `SPAWN_Y`) and the player
+        is not right-dragging the aim. Beside the canvas, at that height, it
+        follows only a mouse that is moving: one that was pushed aside must
+        not hold the launcher against the keyboard. A/D or Left/Right move it
+        at `KEYBOARD_AIM_SPEED`, and W/S or Up/Down turn it at
         `ANGLE_AIM_SPEED`, both scaled by `dt` so held keys move smoothly.
         The column is always clamped to the span where the current body fits.
 
@@ -858,7 +863,10 @@ class OrbitalOrchardGame:
         radius = TIERS[self.current_tier].radius
         min_x, max_x = self.world.allowed_spawn_x(radius)
 
-        logical_mouse = self._current_canvas_mouse()
+        mouse = pygame.mouse.get_pos()
+        # Without `clamp`, a mouse beside the canvas counts as no mouse at all.
+        logical_mouse = self._current_canvas_mouse(clamp=mouse != self._aim_mouse)
+        self._aim_mouse = mouse
         if logical_mouse is not None and not self.angle_dragging and logical_mouse[1] <= SPAWN_Y + 34:
             # Horizontal launcher movement only follows the mouse near the top
             # so regular gameplay mouse movement does not constantly yank it around.
