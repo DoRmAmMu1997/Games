@@ -7,6 +7,7 @@ to do.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import random
 import sys
@@ -14,6 +15,7 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 GAME_DIR = Path(__file__).resolve().parents[1]
@@ -135,6 +137,7 @@ class SwitchingTests(FullscreenTestCase):
         """There was no window yet whose place could be remembered."""
 
         self.root.winfo_viewable.return_value = False
+        self.app.fit_window()
         self.app.toggle_fullscreen()
         self.app.toggle_fullscreen()
         # (1920 - 860) / 2 and (1080 - 860) / 2.
@@ -428,6 +431,103 @@ class DisplayScaleTests(FullscreenTestCase):
         self.assertEqual((self.app.scale, self.app.board_x), (1.5, 0.0))
         self.button.configure.assert_called_with(font=("Arial", 16, "bold"))
         self.assertEqual(self.app.layout_point(mock.Mock(x=150, y=300)), (100, 200))
+
+
+class WindowFitTests(FullscreenTestCase):
+    """The window cannot be resized, so it must fit on the desktop, or cards at the bottom would be out of reach."""
+
+    def windows(self, *, work_area: tuple[int, int, int, int] | None, dpi: int) -> mock.Mock:
+        """Return a stand-in for ``ctypes`` on a Windows PC.
+
+        ``work_area`` is the left, top, right and bottom edge of the desktop
+        without its taskbar, or None if Windows does not say.
+        """
+
+        def parameters(_action: int, _size: int, rect: solitaire.wintypes.RECT, _flags: int) -> bool:
+            """Fill in the rectangle like ``SystemParametersInfoW`` and report success."""
+
+            if work_area is None:
+                return False
+            rect.left, rect.top, rect.right, rect.bottom = work_area
+            return True
+
+        user32 = mock.Mock()
+        user32.GetDpiForSystem.return_value = dpi
+        user32.SystemParametersInfoW.side_effect = parameters
+        # Frame width and height, title bar height, and the padded border.
+        user32.GetSystemMetrics.side_effect = {32: 4, 33: 4, 4: 23, 92: 4}.__getitem__
+        return mock.Mock(windll=mock.Mock(user32=user32), byref=lambda rect: rect)
+
+    def on_windows(self, **screen: Any) -> contextlib.ExitStack:
+        """Pretend to run on such a Windows PC until the returned block ends."""
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(solitaire.sys, "platform", "win32"))
+            stack.enter_context(mock.patch.object(solitaire, "ctypes", self.windows(**screen)))
+            return stack.pop_all()
+
+    def test_the_scale_is_the_displays_own_unless_the_window_would_not_fit(self) -> None:
+        """``free`` is the room for the inside of the window, in real pixels."""
+
+        for free, display_scale, expected in (
+            ((1900, 1000), 1.0, 1.0),
+            ((1900, 1000), 1.5, 1000 / WINDOW_HEIGHT),  # 1290 pixels would be too tall
+            ((2540, 1320), 1.5, 1.5),
+            ((1000, 1800), 1.5, 1000 / WINDOW_WIDTH),  # a monitor turned on its side
+            ((1350, 688), 1.0, 688 / WINDOW_HEIGHT),  # a small laptop
+        ):
+            with self.subTest(free=free, display_scale=display_scale):
+                self.assertEqual(solitaire._fitted_scale(free, display_scale), expected)
+
+    def test_a_scaled_window_fits_beside_the_taskbar(self) -> None:
+        """At 150% on a 1920x1080 screen all of the window is visible, title bar included."""
+
+        for work_area in ((0, 0, 1920, 1020), (0, 60, 1920, 1080), (90, 0, 1920, 1080)):
+            with self.subTest(work_area=work_area), self.on_windows(work_area=work_area, dpi=144):
+                self.app.fit_window()
+                size, x, y = self.root.geometry.call_args.args[0].split("+")
+                width, height = map(int, size.split("x"))
+                left, top, right, bottom = work_area
+                self.assertGreaterEqual(int(x), left)
+                self.assertGreaterEqual(int(y), top)
+                # 16 and 39 pixels are the frame and the title bar.
+                self.assertLessEqual(int(x) + width + 16, right)
+                self.assertLessEqual(int(y) + height + 39, bottom)
+                self.assertGreater(height, WINDOW_HEIGHT)
+                # The board has the window's scale, so nothing in it is cut off.
+                self.assertEqual(self.app.scale, self.app.window_scale)
+                self.assertEqual(height, round(WINDOW_HEIGHT * self.app.scale))
+
+    def test_the_shrunk_window_keeps_its_scale_after_fullscreen(self) -> None:
+        """Leaving fullscreen goes back to the size that fits, not to the display's own scale."""
+
+        with self.on_windows(work_area=(0, 0, 1920, 1020), dpi=144):
+            self.app.fit_window()
+            before = self.root.geometry.call_args.args[0].split("+")[0]
+            self.app.toggle_fullscreen()
+            self.app.toggle_fullscreen()
+        self.assertEqual(self.root.geometry.call_args.args[0].split("+")[0], before)
+
+    def test_text_is_enlarged_only_once(self) -> None:
+        """tkinter must not enlarge fonts for a scaled display as well, even where the window had to shrink."""
+
+        for dpi, calls in ((96, []), (144, [mock.call("tk", "scaling", 96 / 72)])):
+            self.root.tk.call.reset_mock()
+            with self.subTest(dpi=dpi), self.on_windows(work_area=(0, 0, 1920, 1020), dpi=dpi):
+                self.app.fit_window()
+                self.assertEqual(self.root.tk.call.call_args_list, calls)
+
+    def test_without_an_answer_from_windows_the_whole_screen_counts(self) -> None:
+        """That is also what other systems use, and they report no frame."""
+
+        self.assertEqual(solitaire._desktop_area(self.root), (0, 0, 1920, 1080))
+        self.assertEqual(solitaire._window_chrome_size(), (0, 0))
+        with self.on_windows(work_area=None, dpi=96):
+            self.assertEqual(solitaire._desktop_area(self.root), (0, 0, 1920, 1080))
+        with mock.patch.object(solitaire.sys, "platform", "win32"), \
+                mock.patch.object(solitaire, "ctypes", mock.Mock(windll=object())):
+            self.assertEqual(solitaire._desktop_area(self.root), (0, 0, 1920, 1080))
+            self.assertEqual(solitaire._window_chrome_size(), (0, 0))
 
 
 class ButtonTests(FullscreenTestCase):

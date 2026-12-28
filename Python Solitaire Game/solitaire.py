@@ -33,6 +33,7 @@ import random
 import sys
 import time
 import tkinter as tk
+from ctypes import wintypes
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tkinter import messagebox
@@ -76,10 +77,13 @@ STATUS_FONT = ("Arial", 10)
 HEADER_LABEL_GAP = 10
 
 # Window and canvas sizes, in layout pixels. In fullscreen, and on a scaled
-# Windows display, everything is drawn larger (see `SolitaireApp.fit_board`).
+# Windows display, everything is drawn larger (see `SolitaireApp.fit_board`),
+# and on a small desktop smaller (see `SolitaireApp.fit_window`).
 WINDOW_WIDTH = 860
 WINDOW_HEIGHT = 860
 CANVAS_HEIGHT = 760
+# Extra pixels kept free around the window when it is fitted to the desktop.
+WINDOW_FIT_PADDING = 8
 
 # Derived spacing values that are reused in several layout helpers.
 TABLEAU_STEP = CARD_WIDTH + COLUMN_GAP
@@ -564,6 +568,57 @@ def _display_scale() -> float:
         except (AttributeError, OSError):
             pass  # older than Windows 10: carry on unscaled
     return 1.0
+
+
+def _desktop_area(root: tk.Tk) -> tuple[int, int, int, int]:
+    """Return the left and top edge, the width and the height of the usable desktop.
+
+    On Windows, ``SystemParametersInfoW(SPI_GETWORKAREA = 0x0030)`` reports the
+    desktop minus the taskbar, which can sit on any side. Everywhere else, or
+    if that call fails, the full screen size from tkinter is used.
+    """
+    if sys.platform == "win32":
+        try:
+            rect = wintypes.RECT()
+            ok = ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+            if ok and rect.right > rect.left and rect.bottom > rect.top:
+                return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+        except (AttributeError, OSError):
+            pass
+    return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
+
+
+def _window_chrome_size() -> tuple[int, int]:
+    """Estimate non-client window chrome so the outer window stays visible.
+
+    Beginner note: "chrome" is the title bar and borders the operating
+    system adds around the area the game draws in. On Windows the sizes come
+    from ``GetSystemMetrics``: 32/33 are the resizable frame width/height,
+    92 is the extra padded border, and 4 is the caption (title bar) height.
+    Other platforms report no chrome.
+    """
+    if sys.platform == "win32":
+        try:
+            user32 = ctypes.windll.user32
+            frame_x = int(user32.GetSystemMetrics(32))
+            frame_y = int(user32.GetSystemMetrics(33))
+            padded = int(user32.GetSystemMetrics(92))
+            caption = int(user32.GetSystemMetrics(4))
+            return (
+                max(0, 2 * (frame_x + padded) + WINDOW_FIT_PADDING),
+                max(0, caption + 2 * (frame_y + padded) + WINDOW_FIT_PADDING),
+            )
+        except (AttributeError, OSError):
+            pass
+    return 0, 0
+
+
+def _fitted_scale(free: tuple[int, int], display_scale: float) -> float:
+    """Return how much larger than its layout size the window is drawn: like the display, but never too large.
+
+    `free` is the (width, height) that the inside of the window can have.
+    """
+    return min(display_scale, max(1, free[0]) / WINDOW_WIDTH, max(1, free[1]) / WINDOW_HEIGHT)
 
 
 def _scaled_font(font: tuple, scale: float) -> tuple:
@@ -2176,12 +2231,12 @@ class SolitaireApp:
     - `scale`, `board_x`: how much larger than its layout size the board is
       drawn, and where its left edge is on the canvas (see `fit_board`).
     - `window_scale`: `scale` in the ordinary window: 1.0, or more on a
-      scaled Windows display.
+      scaled Windows display, or less where the window would not fit.
     - `canvas_size`: the canvas's real width and height.
     - `fullscreen_key_timer`: the `after` job that is waiting for F11 or
       Alt+Enter to be let go, or None (see `on_fullscreen_key`).
-    - `window_place`: where the window goes when fullscreen ends, such as
-      "+300+80". At first it is "", which leaves that to the system.
+    - `window_place`: where the window opens, and where it goes when
+      fullscreen ends, such as "+300+80".
 
     Beginner note: tkinter is event driven. After `root.mainloop()` starts,
     the program only runs code when something happens: a click calls a
@@ -2212,13 +2267,7 @@ class SolitaireApp:
         """
         self.root = root
         self.root.title("Klondike Solitaire")
-        self.window_scale = self.scale = _display_scale()
-        if self.window_scale != 1.0:
-            # Font sizes are in points, and tkinter would enlarge those for
-            # the display by itself. Pin it to 96 dots per inch, or the text
-            # would grow twice.
-            self.root.tk.call("tk", "scaling", 96 / 72)
-        self.size_window()
+        self.fit_window()
         self.root.resizable(False, False)
         self.root.configure(bg=BACKGROUND_COLOR)
 
@@ -2303,8 +2352,30 @@ class SolitaireApp:
     # -----------------------------------------------------------------------
     # Fullscreen, and the size everything is drawn at
     # -----------------------------------------------------------------------
+    def fit_window(self) -> None:
+        """Open the window in the middle of the desktop, as large as the display's scale asks for.
+
+        If that is too large for the desktop, everything is drawn smaller. The
+        player cannot resize the window, so cards beyond the lower edge of the
+        screen could never be reached.
+        """
+        display_scale = _display_scale()
+        if display_scale != 1.0:
+            # Font sizes are in points, and tkinter would enlarge those for
+            # the display by itself. Pin it to 96 dots per inch, or the text
+            # would grow twice.
+            self.root.tk.call("tk", "scaling", 96 / 72)
+        left, top, width, height = _desktop_area(self.root)
+        chrome_width, chrome_height = _window_chrome_size()
+        free_width, free_height = width - chrome_width, height - chrome_height
+        self.window_scale = self.scale = _fitted_scale((free_width, free_height), display_scale)
+        x = left + max(0, round(free_width - WINDOW_WIDTH * self.window_scale) // 2)
+        y = top + max(0, round(free_height - WINDOW_HEIGHT * self.window_scale) // 2)
+        self.window_place = f"+{x}+{y}"
+        self.size_window()
+
     def size_window(self) -> None:
-        """Give the ordinary window its size, the layout size times the display's scale, and its old place."""
+        """Give the ordinary window its size and its place (see `fit_window`)."""
         width, height = round(WINDOW_WIDTH * self.window_scale), round(WINDOW_HEIGHT * self.window_scale)
         self.root.geometry(f"{width}x{height}{self.window_place}")
 
@@ -2367,14 +2438,11 @@ class SolitaireApp:
         """
         if fullscreen:
             # Remember where the window is. A game that starts in fullscreen
-            # has none yet, and gets it in the middle of the screen later.
-            x, y = self.root.winfo_x(), self.root.winfo_y()
-            if not self.root.winfo_viewable():
-                x = round(self.root.winfo_screenwidth() - WINDOW_WIDTH * self.window_scale) // 2
-                y = max(0, round(self.root.winfo_screenheight() - WINDOW_HEIGHT * self.window_scale) // 2)
-            # tkinter really expects "+-40" for a place beyond the left or
-            # upper edge.
-            self.window_place = f"+{x}+{y}"
+            # has none on the screen yet, and keeps the place it would have
+            # opened at. tkinter really expects "+-40" for a place beyond the
+            # left or upper edge.
+            if self.root.winfo_viewable():
+                self.window_place = f"+{self.root.winfo_x()}+{self.root.winfo_y()}"
             try:
                 # A window with a fixed size may not grow, not even to the
                 # whole screen, so it is made resizable first.

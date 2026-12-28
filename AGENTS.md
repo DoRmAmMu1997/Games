@@ -139,7 +139,8 @@ animation state, and persistence. Keep it that way:
   line widths and dashes must go through `font`, `line` and `dashes`, and
   mouse positions through `layout_point`.
 - Windows display scaling: each game asks for real pixels before its first
-  window opens and multiplies its window size by `_display_scale()`.
+  window opens and multiplies its window size by `_display_scale()`, but never
+  beyond what fits on the desktop without the taskbar.
 - Chess resigning and draws: `bot.should_resign`, `accepts_draw` and
   `should_offer_draw` are pure rules over the bot's own scores (centipawns,
   the bot's view; None for a move it did not have to think about). Neither
