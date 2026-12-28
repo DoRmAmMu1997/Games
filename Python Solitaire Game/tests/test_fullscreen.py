@@ -56,11 +56,16 @@ class FakeVar:
 
 
 class FullscreenTestCase(unittest.TestCase):
-    """Shared set-up: an app with mock widgets on a pretend 1920x1080 monitor."""
+    """Shared set-up: an app with mock widgets on a pretend 1920x1080 monitor, not on Windows."""
 
     def setUp(self) -> None:
         """Build the app with its save file in a throwaway folder."""
 
+        # On a real Windows PC the game would ask Windows about the actual desktop
+        # instead of the pretend one. Tests about Windows switch this to "win32".
+        platform = mock.patch.object(solitaire.sys, "platform", "linux")
+        platform.start()
+        self.addCleanup(platform.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "scores.json"
@@ -390,9 +395,7 @@ class DisplayScaleTests(FullscreenTestCase):
     def test_the_display_scale_is_read_from_windows(self) -> None:
         """144 dots per inch is 150%; elsewhere, or on an old Windows, it is 100%."""
 
-        # Pinned, so this also holds when the tests run on a scaled Windows display.
-        with mock.patch.object(solitaire.sys, "platform", "linux"):
-            self.assertEqual(solitaire._display_scale(), 1.0)
+        self.assertEqual(solitaire._display_scale(), 1.0)
         user32 = mock.Mock()
         user32.GetDpiForSystem.return_value = 144
         with mock.patch.object(solitaire.sys, "platform", "win32"):
