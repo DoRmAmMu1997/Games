@@ -390,7 +390,9 @@ class DisplayScaleTests(FullscreenTestCase):
     def test_the_display_scale_is_read_from_windows(self) -> None:
         """144 dots per inch is 150%; elsewhere, or on an old Windows, it is 100%."""
 
-        self.assertEqual(solitaire._display_scale(), 1.0)
+        # Pinned, so this also holds when the tests run on a scaled Windows display.
+        with mock.patch.object(solitaire.sys, "platform", "linux"):
+            self.assertEqual(solitaire._display_scale(), 1.0)
         user32 = mock.Mock()
         user32.GetDpiForSystem.return_value = 144
         with mock.patch.object(solitaire.sys, "platform", "win32"):
