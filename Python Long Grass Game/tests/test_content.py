@@ -91,12 +91,13 @@ class CardTests(unittest.TestCase):
     """The three decks."""
 
     def test_the_decks_are_big_enough_to_stay_fresh(self) -> None:
-        """At least 18 scandals and 24 headlines, and four bills of each kind."""
+        """At least 18 scandals, 24 headlines and four bills of each kind. More are welcome."""
 
         self.assertGreaterEqual(len(cards.SCANDALS), 18)
         self.assertGreaterEqual(len(cards.HEADLINES), 24)
-        self.assertEqual(Counter(bill.kind for bill in cards.BILLS),
-                         Counter(populist=4, reform=4, sell_off=4, money=4))
+        kinds = Counter(bill.kind for bill in cards.BILLS)
+        self.assertEqual(set(kinds), {"populist", "reform", "sell_off", "money"})
+        self.assertGreaterEqual(min(kinds.values()), 4, kinds)
 
     def test_no_card_appears_twice(self) -> None:
         """Titles are unique across all three decks."""

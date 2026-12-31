@@ -143,7 +143,7 @@ class PanelTests(WindowTestCase):
             chart = ui.chart_rect(0, 0)
             with self.subTest(fonts=name):
                 texts = card.top + 52 + fonts["label_min"].get_height()
-                self.assertLessEqual(texts, chart.top + 1)
+                self.assertLessEqual(texts, chart.top)
                 longest = fonts["label_min"].size("Waiting for a government")[0]
                 self.assertLess(card.left + ui.CHART_LEFT + longest, card.right - 70)
                 seats = fonts["label"].size("543 seats, Rs 1000 cr")[0]
@@ -225,7 +225,7 @@ class PageTests(WindowTestCase):
             plan = ui.help_plan(fonts)
             with self.subTest(fonts=name):
                 for key, text, (x, y) in plan:
-                    self.assertLessEqual(y + fonts[key].get_height(), ui.HELP_BOTTOM + 1)
+                    self.assertLessEqual(y + fonts[key].get_height(), ui.HELP_BOTTOM)
                     self.assertLess(x + fonts[key].size(text)[0], ui.HELP_RECT.right)
 
     def test_every_party_name_and_the_disclaimer_fit_the_setup_screen(self) -> None:
@@ -254,7 +254,7 @@ class SpaceLabelTests(WindowTestCase):
                     self.assertTrue(" ".join(line for _font, line, _color in label).startswith(space.name))
                     self.assertLess(max(font.size(line)[0] for font, line, _color in label), rect.width)
                     room = rect.bottom - board_render.TOKEN_STRIP - board_render.icon_rect(space).bottom
-                    self.assertLessEqual(height, room + 1)
+                    self.assertLessEqual(height, room)
 
 
 class SheetTests(WindowTestCase):
@@ -299,7 +299,8 @@ class SheetTests(WindowTestCase):
             game.players[0].position, game.awaiting = position, state
             yield state, game, self.sheet(game)
         for number, question in enumerate([*debate.QUESTIONS, *debate.LOBBY_QUESTIONS.values()]):
-            key: int | str = number if number < len(debate.QUESTIONS) else list(debate.LOBBY_QUESTIONS)[number - 42]
+            key: int | str = number if number < len(debate.QUESTIONS) else \
+                list(debate.LOBBY_QUESTIONS)[number - len(debate.QUESTIONS)]
             game.debate = Debate([key], [list(debate.LINE_KINDS)])
             game.awaiting = "debate"
             yield question.text, game, dialogs.debate_sheet(game)

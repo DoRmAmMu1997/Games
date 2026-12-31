@@ -124,10 +124,23 @@ class SelfTestTests(WindowTestCase):
 class SetupTests(WindowTestCase):
     """The screen before the game."""
 
+    def test_the_same_seed_deals_the_same_game(self) -> None:
+        """The parties on the setup screen and the luck of the game that is started from it."""
+
+        tables = []
+        for seed in (7, 7, 8):
+            app = main.LongGrassApp(persist=False, seed=seed)
+            click(app, "shuffle")
+            click(app, "start")
+            game = app._require_game()
+            tables.append(([player.party for player in game.players], game.deals, game.order_paper))
+        self.assertEqual(tables[0], tables[1])
+        self.assertNotEqual(tables[0], tables[2])
+
     def test_every_seat_always_has_its_own_party(self) -> None:
         """However often somebody changes their mind."""
 
-        app = main.LongGrassApp(persist=False)
+        app = main.LongGrassApp(persist=False, seed=1)
         rng = random.Random(4)
         seen = set()
         for _ in range(60):
@@ -140,7 +153,7 @@ class SetupTests(WindowTestCase):
     def test_a_name_can_be_typed(self) -> None:
         """Clicking the box starts it, Enter ends it, and the game uses it."""
 
-        app = main.LongGrassApp(persist=False)
+        app = main.LongGrassApp(persist=False, seed=1)
         app._handle_click(ui.name_box(0).center)
         for _ in range(3):
             press(app, pygame.K_BACKSPACE)
@@ -157,7 +170,7 @@ class SetupTests(WindowTestCase):
     def test_the_help_page_takes_the_keyboard_from_a_name(self) -> None:
         """While it covers the boxes, H closes it and is not a letter, and a click does not reach what is below."""
 
-        app = main.LongGrassApp(persist=False)
+        app = main.LongGrassApp(persist=False, seed=1)
         app._handle_click(ui.name_box(0).center)
         click(app, "help")
         press(app, pygame.K_h, "h")
@@ -169,7 +182,7 @@ class SetupTests(WindowTestCase):
     def test_a_seat_without_a_name_gets_one(self) -> None:
         """Blank names would leave holes in the log."""
 
-        app = main.LongGrassApp(persist=False)
+        app = main.LongGrassApp(persist=False, seed=1)
         click(app, ("human", 1))
         app.seats[1].name = "  "
         click(app, "start")
@@ -179,19 +192,19 @@ class SetupTests(WindowTestCase):
     def test_the_settings_reach_the_game_and_the_next_session(self) -> None:
         """Level and debate clock are remembered like the sound."""
 
-        app = main.LongGrassApp()
+        app = main.LongGrassApp(seed=1)
         click(app, ("level", 1))
         click(app, ("clock", -1))
         click(app, "start")
         assert app.game is not None
         self.assertEqual(app.game.ai_profile, "kingmaker")
-        again = main.LongGrassApp()
+        again = main.LongGrassApp(seed=1)
         self.assertEqual((again.options["level"], again.options["clock"]), ("kingmaker", "off"))
 
     def test_a_new_game_asks_before_it_replaces_a_saved_one(self) -> None:
         """The first click only changes the button."""
 
-        app = main.LongGrassApp()
+        app = main.LongGrassApp(seed=1)
         click(app, "start")
         click_through_draft(app)
         self.assertIn("savegame.json", self.files())
@@ -210,7 +223,7 @@ class SetupTests(WindowTestCase):
             for name in ("options.json", "stats.json", "savegame.json"):
                 (self.save_dir / name).write_text(text, encoding="utf-8")
             with self.subTest(text=text[:20]):
-                app = main.LongGrassApp()
+                app = main.LongGrassApp(seed=1)
                 self.assertEqual(app.stats, {"games": 0, "wins": 0})
                 self.assertEqual(app.options, {"sound": True, "fullscreen": False, "level": "minister",
                                                "clock": "normal"})
@@ -468,7 +481,7 @@ class HasteTests(WindowTestCase):
         """The question whether to replace it has to be read first."""
 
         main._atomic_write(main.SAVEGAME_PATH, make_game().to_dict())
-        app = main.LongGrassApp()
+        app = main.LongGrassApp(seed=1)
         click(app, "start")
         click(app, "start", hasty=True)
         self.assertEqual((app.screen, app.sure), ("setup", True))

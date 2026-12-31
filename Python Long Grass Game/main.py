@@ -435,7 +435,7 @@ class LongGrassApp:
     - ``persist``: False in the self-test, so nothing is written to disk.
     """
 
-    def __init__(self, persist: bool = True) -> None:
+    def __init__(self, persist: bool = True, seed: int | None = None) -> None:
         """Open the window and show the setup screen."""
 
         self.persist = persist
@@ -454,9 +454,11 @@ class LongGrassApp:
         self.music.start(MUSIC_FADE_IN_MS)
         self._apply_sound_setting()
 
+        # Deals the parties, and gives every new game its own luck.
+        self.dealer = random.Random(seed)
         # The parties are dealt at random, so the game itself takes no side.
         self.seats = [SeatSetup(party, seat == 0, "You" if seat == 0 else wording.LEADERS[seat])
-                      for seat, party in enumerate(random.sample(sorted(PARTIES), TOTAL_PLAYERS))]
+                      for seat, party in enumerate(self.dealer.sample(sorted(PARTIES), TOTAL_PLAYERS))]
         self.typing: int | None = None
         self.sure = False    # the player has been warned that a new game replaces the saved one
         self.helping = False
@@ -591,7 +593,7 @@ class LongGrassApp:
 
         table = [(seat.name.strip() or f"Player {number + 1}", seat.is_human, seat.party)
                  for number, seat in enumerate(self.seats)]
-        self.start_game(LongGrassGame(table, ai_profile=self.options["level"]))
+        self.start_game(LongGrassGame(table, self.dealer.getrandbits(32), self.options["level"]))
 
     def _to_setup(self) -> None:
         """Leave the table. The game was saved at the start of the turn."""
@@ -1066,7 +1068,7 @@ class LongGrassApp:
         elif key == "to_setup":
             self._to_setup()
         elif key == "shuffle":
-            for seat, party in zip(self.seats, random.sample(sorted(PARTIES), TOTAL_PLAYERS), strict=True):
+            for seat, party in zip(self.seats, self.dealer.sample(sorted(PARTIES), TOTAL_PLAYERS), strict=True):
                 seat.party = party
         elif key == "start":
             # A second click confirms that a saved game may be replaced.

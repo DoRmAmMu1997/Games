@@ -50,14 +50,16 @@ class ElectionTests(unittest.TestCase):
 
         game = new_house()
         game.demand_recount("north")
-        settle(game)
-        for _ in range(settings.YEARS_PER_TERM):
-            finish_year(game)
-        game = new_house()
-        game.demand_recount("north")
         while game.awaiting == "recount":
             game.accept_result()
         self.assertEqual([player.recounts for player in game.players], [0, 1, 1, 1])
+        game.agenda.insert(0, ("election", False))
+        game._advance()
+        asked = []
+        while game.awaiting == "recount":
+            asked.append(game.actor())
+            game.accept_result()
+        self.assertEqual(asked, [1, 2, 3])
 
     def test_the_government_in_office_is_judged_on_the_economy(self) -> None:
         """The count is told who governs and how the economy stands."""

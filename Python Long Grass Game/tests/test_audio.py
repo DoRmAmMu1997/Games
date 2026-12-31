@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import array
 import ast
+import os
 import re
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
