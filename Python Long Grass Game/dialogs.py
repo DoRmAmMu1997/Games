@@ -45,7 +45,6 @@ from settings import (
     ASSETS_PER_CRORE,
     BIG_RALLY_BONUS,
     CABINET_POSTS,
-    CAMPAIGN_STEP,
     COURT_COST,
     DEBATE_AWARDS,
     DEBATE_QUESTIONS,
@@ -121,12 +120,15 @@ def _party_choice(game: LongGrassGame, holder: Holder, call: Option, detail: str
 
 
 def _expected(game: LongGrassGame, seat: int, region: str, points: int) -> str:
-    """Return what points of support in a region should be worth at the next election."""
+    """Return what points of support in a region should be worth at the next election, if there still is one."""
 
+    won = min(points, MAX_SUPPORT - game.players[seat].support[region])
+    if wording.is_last_term(game):
+        return f"+{won} support"
     office = [player.index for player in game.players if game.in_office(player.index)]
     seats = parliament.seats_gained(region, [player.support for player in game.players], office, game.economy, seat,
                                     points)
-    return f"+{points} support, worth about {wording.count(round(seats), 'seat')}"
+    return f"+{won} support, worth about {wording.count(round(seats), 'seat')}"
 
 
 def _lobby_choice(game: LongGrassGame, method: str, key: str) -> Choice:
@@ -134,8 +136,8 @@ def _lobby_choice(game: LongGrassGame, method: str, key: str) -> Choice:
 
     lobby = LOBBIES[key]
     host = next((player.index for player in game.players if any(deal.key == key for deal in player.lobbies)), None)
-    note = "" if host is None else f"upset with {game.label(host)}"
-    return Choice(lobby.name, (method, (key,)), f"{lobby.perk} {lobby.string}", note)
+    upset = "" if host is None else f" It is upset with {game.label(host)}."
+    return Choice(lobby.name, (method, (key,)), f"{lobby.perk} {lobby.string}{upset}")
 
 
 def _bill_choice(game: LongGrassGame, index: int) -> Choice:
@@ -174,7 +176,8 @@ def _rally(game: LongGrassGame, player: PartyState) -> Sheet:
     gain = REGION_CAMPAIGNS[region]
     big = _expected(game, player.index, region, gain + BIG_RALLY_BONUS)
     small = _expected(game, player.index, region, gain // 2)
-    return Sheet(player.index, f"A rally in {region_place(region)}", "", (
+    text = wording.worth_of_support(game) if wording.is_last_term(game) else ""
+    return Sheet(player.index, f"A rally in {region_place(region)}", text, (
         Choice("Hold a big rally", ("hold_rally", (True,)), big, wording.crores(RALLY_COST)),
         Choice("Hold a small rally", ("hold_rally", (False,)), small, "free")))
 
@@ -367,8 +370,8 @@ def campaign_sheet(game: LongGrassGame) -> Sheet:
                       f"{player.support[key]} of {MAX_SUPPORT}")
                for key in REGION_KEYS if game.can_campaign(player, key)]
     return Sheet(player.index, f"Where do you campaign, for {wording.crores(game.campaign_price(player))}?",
-                 f"Support turns into seats at the next election. Each further campaign this term costs "
-                 f"{wording.crores(CAMPAIGN_STEP)} more.", (*choices, BACK), columns=2)
+                 f"{wording.worth_of_support(game)} Each further campaign this term costs "
+                 f"{wording.crores(game.campaign_step(player))} more.", (*choices, BACK), columns=2)
 
 
 def court_sheet(game: LongGrassGame) -> Sheet:
@@ -381,7 +384,8 @@ def court_sheet(game: LongGrassGame) -> Sheet:
                              wording.count(game.bloc_seats[bloc], "seat"))
                for bloc in BLOCS if game.can_court(player, bloc)]
     return Sheet(player.index, f"With whom do you have tea, for {wording.crores(COURT_COST)}?",
-                 "A bloc votes with those it likes, and joins their governments for fewer posts.",
+                 "A bloc votes with those it likes, and joins their governments for fewer posts. "
+                 "At the end of every term it forgets one point.",
                  (*choices, BACK), columns=2)
 
 
@@ -600,6 +604,16 @@ def results_buttons(recount_for: int | None) -> list[Button]:
                    color=TAPE), *buttons]
 
 
+def results_text(game: LongGrassGame, recount_for: int | None) -> str:
+    """Return the line above the table: what happens next, or what the player in seat ``recount_for`` can do."""
+
+    if recount_for is None:
+        return "The largest party tries to form a government first."
+    recounts = game.players[recount_for].recounts
+    held = wording.count(recounts, "recount") + (", one per election" if recounts > 1 else "")
+    return f"You have {held}. In brackets: the seats luck gave you or took away."
+
+
 def draw_results(canvas: Canvas, fonts: Fonts, game: LongGrassGame, viewer: int, recount_for: int | None) -> None:
     """Draw the result by region for ``viewer``. Whoever may demand a recount also sees where luck was unkind."""
 
@@ -608,10 +622,7 @@ def draw_results(canvas: Canvas, fonts: Fonts, game: LongGrassGame, viewer: int,
     left = RESULTS_RECT.left + MARGIN
     canvas.text(fonts["head"], "The people have spoken" if recount_for is None else "Do you accept this result?",
                 (left, RESULTS_RECT.top + 12), INK)
-    words = ("The largest party tries to form a government first." if recount_for is None else
-             f"You have {wording.count(game.players[recount_for].recounts, 'recount')}. In brackets: how your seats "
-             f"compare with what your support should win.")
-    canvas.text(fonts["text"], shorten(fonts["text"], words, SHEET_WIDTH - 2 * MARGIN),
+    canvas.text(fonts["text"], shorten(fonts["text"], results_text(game, recount_for), SHEET_WIDTH - 2 * MARGIN),
                 (left, RESULTS_RECT.top + 38), SOFT_INK)
     columns = [left + _REGION_COLUMN + _SEAT_COLUMN * index for index in range(len(game.players) + 1)]
     for x, name in zip(columns, [*(game.label(player.index) for player in game.players), "Blocs"], strict=True):
@@ -739,7 +750,8 @@ def draw_formation(canvas: Canvas, fonts: Fonts, game: LongGrassGame, plan: Coal
     tries = f"{wording.count(formation.tries, 'proposal')} left"
     canvas.text(fonts["label"], tries, (FORM_RECT.right - MARGIN - fonts["label"].size(tries)[0], FORM_RECT.top + 16),
                 STAMP)
-    words = f"Find partners for {MAJORITY} seats. Everybody wants cabinet posts, and you have {CABINET_POSTS} to give."
+    words = (f"Find partners for {MAJORITY} seats. Everybody wants cabinet posts, and you can give away "
+             f"{CABINET_POSTS - 1}.")
     canvas.text(fonts["text"], shorten(fonts["text"], words, SHEET_WIDTH - 2 * MARGIN), (left, FORM_RECT.top + 40),
                 SOFT_INK)
     for index, rival in enumerate(_rivals(game)):

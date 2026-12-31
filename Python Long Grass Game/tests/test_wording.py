@@ -84,6 +84,27 @@ class GameTests(unittest.TestCase):
         self.assertEqual(wording.wishes(game, "money"), [])
 
 
+class HelpTests(unittest.TestCase):
+    """The rules on one page leave out nothing that a player has to know before deciding."""
+
+    def section(self, title: str) -> str:
+        """Return the text below this heading of the help page."""
+
+        return dict(wording.HELP)[title]
+
+    def test_it_says_what_follows_when_a_government_falls(self) -> None:
+        """The order of asking is another one than after an election, and there may be a snap election."""
+
+        self.assertIn("brought it down tries first", self.section("Governments"))
+        self.assertIn("snap election", self.section("Governments"))
+
+    def test_it_says_how_blocs_vote_and_forget(self) -> None:
+        """They add up their goodwill on both sides, and lose a point of it with every term."""
+
+        self.assertIn("more in total", self.section("Votes"))
+        self.assertIn("forgets a point", self.section("Votes"))
+
+
 class BillTests(unittest.TestCase):
     """What a bill says it does is what it does."""
 
@@ -116,6 +137,8 @@ class BillTests(unittest.TestCase):
                 if card.kind == "populist":
                     self.assertEqual(support, settings.POPULIST_MOVER * len(card.regions))
                     self.assertIn(f"+{settings.POPULIST_MOVER} for the mover", text)
+                if card.kind == "reform":
+                    self.assertIn(f"not above {settings.MAX_ECONOMY}", text)
                 if card.kind in ("reform", "sell_off"):
                     self.assertIn(f"The mover loses {-support} support", text)
                 self.assertEqual(assets < 0, "public asset less" in text)

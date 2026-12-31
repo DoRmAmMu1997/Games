@@ -23,6 +23,7 @@ if str(GAME_DIR) not in sys.path:
 import pygame
 from table import (
     break_scandal,
+    finish_year,
     govern,
     load_dice,
     make_game,
@@ -394,6 +395,106 @@ class DialogTests(WindowTestCase):
                 click(app, "back")
         app._update(5000)
         self.assertNotEqual(game.awaiting, "pre_roll")
+
+
+class PromiseTests(WindowTestCase):
+    """What the texts tell a player before a decision is what the engine then does."""
+
+    def acting(self, year: int = 0) -> LongGrassGame:
+        """Return a game in which seat 0 is in opposition and may act."""
+
+        game = make_game()
+        set_house(game, (150, 120, 90, 60), {"tdp": 60, "jdu": 63})
+        govern(game, 1, {2: 4}, {"tdp": 4, "jdu": 1})
+        game.year = year
+        to_action(game)
+        return game
+
+    def test_the_campaign_dialog_knows_the_garland_makers_price(self) -> None:
+        """Whoever has signed them pays less for every further campaign, and reads so."""
+
+        for lobbies, step in (((), settings.CAMPAIGN_STEP), (("garland",), settings.GARLAND_STEP)):
+            with self.subTest(lobbies=lobbies):
+                game = self.acting()
+                sign(game, 0, *lobbies)
+                text = dialogs.campaign_sheet(game).text
+                before = game.campaign_price(game.players[0])
+                game.campaign("south")
+                self.assertEqual(game.campaign_price(game.players[0]) - before, step)
+                self.assertIn(f"Rs {step} cr more", text)
+
+    def test_support_is_not_sold_as_seats_when_no_election_is_left(self) -> None:
+        """In the last term only a snap election could still count it, and after that nothing at all."""
+
+        for year, snap_used, words in ((3, False, "at the next election"), (12, False, "snap election"),
+                                       (12, True, "nothing")):
+            with self.subTest(year=year, snap_used=snap_used):
+                game = self.acting(year)
+                game.snap_used = snap_used
+                sheets = [dialogs.campaign_sheet(game)]
+                game.players[0].position, game.awaiting = 1, "rally"
+                rally = dialogs.sheet_for(game)
+                assert rally is not None
+                sheets.append(rally)
+                for sheet in sheets:
+                    details = " ".join(choice.detail for choice in sheet.choices)
+                    self.assertEqual("seat" in details, year == 3, details)
+                self.assertIn(words, sheets[0].text)
+                self.assertIn(words if year == 12 else "", rally.text)
+
+    def test_nobody_is_promised_more_support_than_there_is_room_for(self) -> None:
+        """With 19 of 20 points even the largest campaign wins a single one."""
+
+        game = self.acting()
+        game.players[0].support["northeast"] = settings.MAX_SUPPORT - 1
+        details = {choice.label: choice.detail for choice in dialogs.campaign_sheet(game).choices}
+        self.assertTrue(details["North-East"].startswith("+1 support"), details["North-East"])
+
+    def test_goodwill_is_said_to_fade(self) -> None:
+        """The dialog warns before the money is spent, and at the end of the term it comes true."""
+
+        game = self.acting(settings.YEARS_PER_TERM - 1)
+        self.assertIn("forgets one point", dialogs.court_sheet(game).text)
+        game.court("tdp")
+        self.assertEqual(game.goodwill["tdp"][0], 1)
+        finish_year(game)
+        self.assertEqual(game.goodwill["tdp"][0], 0)
+
+    def test_the_motion_s_button_says_what_there_is_to_win(self) -> None:
+        """Whoever brings a government down may form the next one before the largest party."""
+
+        app = self.at_table(self.acting())
+        button = next(button for button in app._buttons() if button.key == ("move_no_confidence", ()))
+        self.assertTrue(button.enabled)
+        self.assertIn("form the next one first", button.hint)
+        self.assertIn(f"lose {settings.FAILED_MOTION_LOSS} support", button.hint)
+
+    def test_a_second_recount_has_to_wait_for_another_election(self) -> None:
+        """The engine asks once per election. Somebody with two is told so."""
+
+        game = new_house()
+        game.players[0].recounts = 2
+        self.assertIn("2 recounts, one per election", dialogs.results_text(game, 0))
+        game.demand_recount("south")
+        self.assertEqual((game.awaiting, game.actor(), game.players[0].recounts), ("recount", 1, 1))
+        self.assertIn("You have 1 recount.", dialogs.results_text(game, 0))
+
+    def test_the_coalition_dialog_counts_the_posts_that_can_be_given_away(self) -> None:
+        """The party that leads always keeps one."""
+
+        game = make_game(humans=(1,))
+        set_house(game, (130, 150, 90, 60), {"tdp": 60, "jdu": 30})
+        game.government = None
+        game.formation = Formation([1, 0, 2, 3], settings.FORMATION_TRIES, fallen=False)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        app = self.at_table(game)
+        with mock.patch.object(main.ui.Canvas, "text") as write:
+            app._draw()
+        texts = " ".join(call.args[1] for call in write.call_args_list)
+        self.assertIn(f"you can give away {settings.CABINET_POSTS - 1}", texts)
+        self.assertEqual(game.proposal_error((), {0: settings.CABINET_POSTS}),
+                         f"That is {settings.CABINET_POSTS} posts. You can give away {settings.CABINET_POSTS - 1}.")
 
 
 class CoalitionTests(WindowTestCase):

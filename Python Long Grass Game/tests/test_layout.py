@@ -305,6 +305,13 @@ class SheetTests(WindowTestCase):
         for offers in range(1, len(LOBBIES)):
             market.market = list(LOBBIES)[:offers]
             yield f"{offers} lobbies", market, self.sheet(market)
+        rivals = make_game(parties=("bjp", "inc", "cpim", "tmc"))
+        rivals.awaiting = "lobby"
+        for seat, held in ((1, keys[:3]), (2, keys[3:6])):
+            sign(rivals, seat, *held)
+            for deal in rivals.players[seat].lobbies:
+                deal.upset_until = rivals.year
+        yield "six upset lobbies", rivals, self.sheet(rivals)
 
     def sheet(self, game: LongGrassGame) -> dialogs.Sheet:
         """Return the dialog for the state the game is in."""
@@ -347,6 +354,18 @@ class SheetTests(WindowTestCase):
             for title, _game, sheet in everything:
                 with self.subTest(fonts=name, dialog=title):
                     self.check(fonts, sheet)
+
+    def test_the_line_above_the_results_fits(self) -> None:
+        """It is never cut off, whatever it has to say."""
+
+        game = make_game()
+        room = settings.SHEET_WIDTH - 2 * dialogs.MARGIN
+        for name, fonts in font_sets():
+            for recounts, viewer in ((0, None), (1, 0), (2, 0)):
+                game.players[0].recounts = recounts
+                text = dialogs.results_text(game, viewer)
+                with self.subTest(fonts=name, text=text):
+                    self.assertLess(fonts["text"].size(text)[0], room)
 
     def test_the_news_fits_its_slip_of_paper(self) -> None:
         """Every scandal, headline and bill, in at most two lines of headline and a few of text."""

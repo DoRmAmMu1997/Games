@@ -65,6 +65,7 @@ from settings import (
     DEBATE_NOTE_MS,
     DICE_MS,
     DIVISION_MS,
+    FAILED_MOTION_LOSS,
     FPS,
     ICON_FILE,
     MUSIC_FADE_IN_MS,
@@ -1136,7 +1137,8 @@ class LongGrassApp:
                    hint="Only the PM, once a year. You still have your action afterwards."),
             Button(ui.bar_slot(3), "Move no confidence", ("move_no_confidence", ()),
                    enabled="move_no_confidence" in methods,
-                   hint="Only from the opposition, once a year for the whole table. If it fails, you lose support."),
+                   hint=f"Only from the opposition, once a year for the whole table. If the government falls, you may "
+                        f"try to form the next one first. If not, you lose {FAILED_MOTION_LOSS} support."),
             Button(ui.bar_slot(4), f"Water the grass, {wording.crores(WATER_COST)}", "water",
                    enabled="water_grass" in methods, hint="Make one of your buried files a step smaller."),
             Button(ui.bar_slot(5), f"Raise funds, {wording.crores(SAVE_GAIN)}", ("save_money", ()),

@@ -897,8 +897,12 @@ class LongGrassGame:
     def campaign_price(self, player: PartyState) -> int:
         """Return what a player's next campaign costs: more after each one this term, but not much with garlands."""
 
-        step = GARLAND_STEP if self.has_perk(player, "garland") else CAMPAIGN_STEP
-        return CAMPAIGN_COST + step * player.campaigns
+        return CAMPAIGN_COST + self.campaign_step(player) * player.campaigns
+
+    def campaign_step(self, player: PartyState) -> int:
+        """Return how much dearer each campaign makes this player's next one."""
+
+        return GARLAND_STEP if self.has_perk(player, "garland") else CAMPAIGN_STEP
 
     def campaign(self, region: str) -> bool:
         """Spend money to win support in one region."""

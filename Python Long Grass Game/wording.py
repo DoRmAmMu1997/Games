@@ -17,6 +17,7 @@ from settings import (
     INQUIRY_LOSS,
     LOBBY_TEA,
     LOST_BILL_LOSS,
+    MAX_ECONOMY,
     MONEY_BILL_PARTNER,
     MONEY_BILL_PM,
     MONTHS_PARTNER,
@@ -91,6 +92,22 @@ def calendar(game: LongGrassGame) -> tuple[str, str]:
     return f"Year {year + 1} of {TOTAL_YEARS}", f"{count(left, 'year')} to {after}"
 
 
+def is_last_term(game: LongGrassGame) -> bool:
+    """True once the last regular election has been held."""
+
+    return game.year >= TOTAL_YEARS - YEARS_PER_TERM
+
+
+def worth_of_support(game: LongGrassGame) -> str:
+    """Return what support is good for at this point of the game."""
+
+    if not is_last_term(game):
+        return "Support turns into seats at the next election."
+    if game.snap_used:
+        return "No election is left, so support counts for nothing any more."
+    return "No regular election is left. Support would only count in a snap election."
+
+
 def space_help(space: Space) -> str:
     """Return what happens on a space of the board."""
 
@@ -139,7 +156,8 @@ def bill_effect(card: BillCard) -> str:
         return (f"Support in {places}: +{POPULIST_MOVER} for the mover, +{POPULIST_AYE} for every other aye, "
                 f"{POPULIST_NO} for a no. The economy loses {-POPULIST_ECONOMY}.")
     if card.kind == "reform":
-        return f"The economy gains {REFORM_ECONOMY}. The mover loses {BILL_GRUDGE} support in {places}."
+        return (f"The economy gains {REFORM_ECONOMY}, but not above {MAX_ECONOMY}. "
+                f"The mover loses {BILL_GRUDGE} support in {places}.")
     return (f"{crores(SELL_OFF_FUNDS)} for the mover, and one public asset less for ministries to live on. "
             f"The mover loses {BILL_GRUDGE} support in {places}.")
 
@@ -176,10 +194,13 @@ HELP = (
      "whoever is in government. If a region was unkind to you, a recount draws it again."),
     ("Governments",
      f"It takes {MAJORITY} seats. The largest party tries first. Blocs and rivals want cabinet posts for joining, and "
-     "the posts you keep bring in money every year. Being in office costs support, because voters tire of everybody."),
+     "the posts you keep bring in money every year. Being in office costs support, because voters tire of everybody. "
+     "After a government has fallen, whoever brought it down tries first, and if nobody succeeds there is a snap "
+     "election, once a term."),
     ("Votes",
-     "Players vote with all their seats. A bloc follows whoever it likes most, so court the ones you need. A "
-     f"government that loses a money bill falls. Any other lost bill costs its mover {LOST_BILL_LOSS} support."),
+     "Players vote with all their seats. A bloc sides with those it likes more in total, so court the ones you need. "
+     "It forgets a point of goodwill at the end of every term. A government that loses a money bill falls. Any other "
+     f"lost bill costs its mover {LOST_BILL_LOSS} support."),
     ("Scandals",
      "Admit it, deny it, blame the party that governed before you, or kick the file into the long grass. There it "
      "grows until somebody finds it, and before every election somebody does. Water the grass to make a file smaller."),
