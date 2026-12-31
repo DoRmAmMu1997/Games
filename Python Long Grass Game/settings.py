@@ -35,3 +35,56 @@ SWING = 0.25
 MAX_ECONOMY = 10
 STARTING_ECONOMY = 5
 ECONOMY_EFFECT = 0.05
+
+# ---------------------------------------------------------------------------
+# Rules: governments
+# ---------------------------------------------------------------------------
+# A government has this many cabinet posts. The PM's party keeps at least one;
+# the rest are what coalitions are made of.
+CABINET_POSTS = 12
+# A bloc asks for one post for this many seats (rounded up), less one for each
+# point of goodwill it feels towards the party asking, but always at least one.
+SEATS_PER_POST = 14
+MAX_GOODWILL = 3
+# In a vote a bloc sides with those it likes. For a bloc in the government,
+# being in it counts as this many points of goodwill towards the PM.
+OFFICE_GOODWILL = 2
+# Proposals each party may make before the next one gets its chance.
+FORMATION_TRIES = 2
+# Support lost by a party whose motion of no confidence fails.
+FAILED_MOTION_LOSS = 3
+# Support that a year in office costs, because voters tire of any government.
+WEARINESS_PM = 3
+WEARINESS_PARTNER = 1
+
+# ---------------------------------------------------------------------------
+# Rules: money, in crores of rupees
+# ---------------------------------------------------------------------------
+STARTING_FUNDS = 40
+# Every year each party gets a fixed sum, a crore for so many seats, and money
+# for its cabinet posts. Posts earn less as public assets are sold: a party's
+# posts times the assets left, divided by ASSETS_PER_CRORE.
+YEARLY_FUNDS = 6
+SEATS_PER_CRORE = 15
+PUBLIC_ASSETS = 4
+ASSETS_PER_CRORE = 2
+# Paid whenever a token reaches or passes Parliament.
+PARLIAMENT_ALLOWANCE = 15
+RALLY_COST = 8
+CAMPAIGN_COST = 10
+COURT_COST = 8
+POACH_COST = 12
+SAVE_GAIN = 8
+
+# ---------------------------------------------------------------------------
+# Rules: what things win
+# ---------------------------------------------------------------------------
+RALLY_GAIN = 1
+BIG_RALLY_GAIN = 3
+CAMPAIGN_GAIN = 2
+STARTING_RECOUNTS = 1
+MAX_RECOUNTS = 2
+# The resort: a die of at least POACH_SUCCESS moves POACH_BASE members plus
+# another die's worth.
+POACH_SUCCESS = 4
+POACH_BASE = 3
