@@ -20,12 +20,14 @@ from settings import DIGGERS_FUNDS, GARLAND_STEP, GIFTS_GAIN, KURSI_RELIEF, TOLL
 class Lobby:
     """One lobby and its terms.
 
-    ``votes_on`` is the kind of bill it cares about (None if it cares about
-    something else) and ``wants`` the vote it expects there.
+    ``short`` is the name on a badge. ``votes_on`` is the kind of bill it cares
+    about (None if it cares about something else) and ``wants`` the vote it
+    expects there.
     """
 
     key: str
     name: str
+    short: str
     pitch: str
     perk: str
     string: str
@@ -36,35 +38,35 @@ class Lobby:
 LOBBIES = {
     lobby.key: lobby
     for lobby in (
-        Lobby("kursi", "Kursi Makers' Association",
+        Lobby("kursi", "Kursi Makers' Association", "Kursi Makers",
               "Makers of the one chair nobody gets up from.",
               f"Every year as PM costs you {KURSI_RELIEF} support less.",
               "Never admit to a scandal while in office."),
-        Lobby("diggers", "Road Diggers' Fellowship",
+        Lobby("diggers", "Road Diggers' Fellowship", "Road Diggers",
               "Today's pothole is next year's contract.",
               f"Rs {DIGGERS_FUNDS} cr every year.",
               "Vote for every money bill. Their payment is in there somewhere.", "money"),
-        Lobby("paperwork", "Rubber Stamp and Paperwork Union",
+        Lobby("paperwork", "Rubber Stamp and Paperwork Union", "Paperwork Union",
               "We have lost more files than you have opened.",
               "A file you kick costs nothing and is never seen again.",
               "Never vote for a reform.", "reform", "no"),
-        Lobby("gifts", "Free Gift Suppliers' Federation",
+        Lobby("gifts", "Free Gift Suppliers' Federation", "Free Gifts",
               "It's free. The invoice is separate.",
               f"+{GIFTS_GAIN} support whenever a populist bill passes.",
               "Vote for every populist bill, even a rival's.", "populist"),
-        Lobby("toll", "Toll Plaza Operators' Club",
+        Lobby("toll", "Toll Plaza Operators' Club", "Toll Plazas",
               "A road is a queue with ambition.",
               f"Rivals pay you Rs {TOLL} cr at every corner of the board.",
               "Vote for every sell-off. They like a road that is for sale.", "sell_off"),
-        Lobby("panel", "Panel Show Federation",
+        Lobby("panel", "Panel Show Federation", "Panel Shows",
               "Nine guests, one microphone.",
               "One gaffe in each debate is mistaken for wisdom.",
               "Never refuse a TV debate."),
-        Lobby("garland", "Garland Makers' Guild",
+        Lobby("garland", "Garland Makers' Guild", "Garland Makers",
               "No neck left behind.",
               f"Each further campaign in a term costs only Rs {GARLAND_STEP} cr more.",
               "Campaign at least twice a term. Flowers don't keep."),
-        Lobby("resort", "Resort Owners' Alliance",
+        Lobby("resort", "Resort Owners' Alliance", "Resort Owners",
               "All-inclusive. Phones kept at reception.",
               "Every year one bloc enjoys the pool and likes you more.",
               "Court a bloc or poach MPs at least once a term."),

@@ -54,6 +54,12 @@ def region_name(key: str) -> str:
     return _REGION_NAMES[key]
 
 
+def region_place(key: str) -> str:
+    """Return a region's name for use in a sentence, such as "the North-East"."""
+
+    return "Central India" if key == "central" else f"the {_REGION_NAMES[key]}"
+
+
 @dataclass(frozen=True)
 class Party:
     """A party a player can lead.

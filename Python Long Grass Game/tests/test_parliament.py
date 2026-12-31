@@ -13,7 +13,7 @@ if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
 import parliament
-from board_data import BLOCS, MAJORITY, REGION_KEYS, REGIONS, TOTAL_SEATS
+from board_data import BLOCS, MAJORITY, PARTIES, REGION_KEYS, REGIONS, TOTAL_SEATS
 from settings import MAX_ECONOMY, MAX_SUPPORT, STARTING_ECONOMY
 
 
@@ -164,6 +164,27 @@ class VoteTests(unittest.TestCase):
 
         self.assertGreater(MAJORITY * 2, TOTAL_SEATS)
         self.assertLessEqual((MAJORITY - 1) * 2, TOTAL_SEATS)
+
+
+class GainTests(unittest.TestCase):
+    """What a campaign is worth in seats."""
+
+    def test_more_support_wins_seats_and_less_loses_them(self) -> None:
+        """The forecast agrees with the expected result before and after."""
+
+        support = [dict(PARTIES[key].support) for key in ("bjp", "inc", "aap", "tmc")]
+        before = parliament.expected_seats(support, (), 5)[1]
+        after = parliament.expected_seats([support[0], {**support[1], "west": support[1]["west"] + 3}, *support[2:]],
+                                          (), 5)[1]
+        self.assertAlmostEqual(parliament.seats_gained("west", support, (), 5, 1, 3), after - before)
+        self.assertLess(parliament.seats_gained("west", support, (), 5, 1, -3), 0)
+
+    def test_support_beyond_the_maximum_wins_nothing(self) -> None:
+        """At 20 there is nobody left to convince."""
+
+        support = [dict(PARTIES[key].support) for key in ("bjp", "inc", "aap", "tmc")]
+        support[2]["north"] = MAX_SUPPORT
+        self.assertEqual(parliament.seats_gained("north", support, (), 5, 2, 4), 0)
 
 
 if __name__ == "__main__":

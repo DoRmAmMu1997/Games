@@ -49,7 +49,6 @@ from settings import (
     LOST_BILL_LOSS,
     MAX_RECOUNTS,
     MAX_SEVERITY,
-    MAX_SUPPORT,
     MONEY_BILL_PARTNER,
     MONEY_BILL_PM,
     MONTHS_PARTNER,
@@ -261,13 +260,9 @@ class Mind:
         """Return the seats a player should win (or lose) at the next election with points of support."""
 
         game = self.game
-        tables = [other.support for other in game.players]
-        office = [seat for seat in range(len(tables)) if game.in_office(seat)]
-        before = parliament.region_weights(region, tables, office, game.economy)
-        tables[player.index] = {**player.support, region: max(0, min(MAX_SUPPORT, player.support[region] + points))}
-        after = parliament.region_weights(region, tables, office, game.economy)
-        share = after[player.index] / sum(after.values()) - before[player.index] / sum(before.values())
-        return REGION_SEATS[region] * share
+        office = [other.index for other in game.players if game.in_office(other.index)]
+        return parliament.seats_gained(region, [other.support for other in game.players], office, game.economy,
+                                       player.index, points)
 
     def _support(self, region: str, points: int) -> float:
         """Return what points of support in one region are worth to this player."""

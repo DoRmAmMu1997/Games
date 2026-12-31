@@ -61,6 +61,7 @@ from board_data import (
     SPACES,
     TOTAL_SEATS,
     region_name,
+    region_place,
 )
 from cards import BILLS, HEADLINES, SCANDALS, BillCard, Deck, HeadlineCard, describe
 from debate import LINE_KINDS, LOBBY_QUESTIONS, QUESTIONS, Question, award
@@ -216,7 +217,7 @@ class LongGrassGame:
         self.snap_used = False      # one snap election a term
         self.election_count = 0
         self.results: dict[str, dict[Holder, int]] | None = None
-        self._judged: frozenset[int] = frozenset()    # who was in office at the last election
+        self.judged: frozenset[int] = frozenset()    # who was in office at the last election
 
         lobbies = list(LOBBIES)
         self.rng.shuffle(lobbies)
@@ -470,8 +471,8 @@ class LongGrassGame:
     def _step_election(self, snap: bool) -> bool:
         """Count the votes in every region, then let players ask for recounts."""
 
-        self._judged = frozenset(player.index for player in self.players if self.in_office(player.index))
-        self.results = parliament.hold_election(self._support(), self._judged, self.economy, self.rng)
+        self.judged = frozenset(player.index for player in self.players if self.in_office(player.index))
+        self.results = parliament.hold_election(self._support(), self.judged, self.economy, self.rng)
         self.election_count += 1
         self.government = None
         self._seat_house()
@@ -513,7 +514,7 @@ class LongGrassGame:
         assert self.results is not None, "a recount needs a result"
         player = self.players[self._acting]
         before = player.seats
-        self.results[region] = parliament.count_region(region, self._support(), self._judged, self.economy, self.rng)
+        self.results[region] = parliament.count_region(region, self._support(), self.judged, self.economy, self.rng)
         self._seat_house()
         player.recounts -= 1
         self._announce("recount", f"{self.label(player.index)} demands a recount: {region_name(region)}",
@@ -793,7 +794,7 @@ class LongGrassGame:
         if big:
             player.funds -= RALLY_COST
         self._change_support(player, region, gain)
-        self._note(f"{self.label(player.index)} rallies in the {region_name(region)} (+{gain})")
+        self._note(f"{self.label(player.index)} rallies in {region_place(region)} (+{gain})")
         self._emit("rally")
 
     def _land_commission(self, player: PartyState) -> bool:
@@ -880,7 +881,7 @@ class LongGrassGame:
         player.campaigns += 1
         gain = REGION_CAMPAIGNS[region]
         self._change_support(player, region, gain)
-        self._note(f"{self.label(player.index)} campaigns in the {region_name(region)} (+{gain})")
+        self._note(f"{self.label(player.index)} campaigns in {region_place(region)} (+{gain})")
         self._emit("campaign")
         self._advance()
         return True

@@ -14,8 +14,8 @@ import random
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from board_data import BLOCS, REGIONS
-from settings import ECONOMY_EFFECT, STARTING_ECONOMY, SUPPORT_POWER, SWING
+from board_data import BLOCS, REGION_SEATS, REGIONS
+from settings import ECONOMY_EFFECT, MAX_SUPPORT, STARTING_ECONOMY, SUPPORT_POWER, SWING
 
 Holder = int | str
 Support = Mapping[str, int]
@@ -65,6 +65,18 @@ def count_region(region: str, support: Sequence[Support], office: Collection[int
     seats = next(entry.seats for entry in REGIONS if entry.key == region)
     weights = region_weights(region, support, office, economy)
     return allocate(seats, {holder: weight * rng.uniform(1 - SWING, 1 + SWING) for holder, weight in weights.items()})
+
+
+def seats_gained(region: str, support: Sequence[Support], office: Collection[int], economy: int,
+                 seat: int, points: int) -> float:
+    """Forecast how many seats a player wins (or loses, below 0) with points of support in one region."""
+
+    tables = list(support)
+    level = max(0, min(MAX_SUPPORT, tables[seat][region] + points))
+    before = region_weights(region, tables, office, economy)
+    tables[seat] = {**tables[seat], region: level}
+    after = region_weights(region, tables, office, economy)
+    return REGION_SEATS[region] * (after[seat] / sum(after.values()) - before[seat] / sum(before.values()))
 
 
 def hold_election(support: Sequence[Support], office: Collection[int], economy: int,
