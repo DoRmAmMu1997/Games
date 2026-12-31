@@ -220,6 +220,41 @@ class VoteTests(unittest.TestCase):
                     worth = ai.Mind(game, SHARP).judge_move_no_confidence()
                 self.assertEqual(worth > 0, tempted)
 
+    def ambitious_partner(self, *seats: int) -> LongGrassGame:
+        """Return a game in which seat 0 governs with seat 1 and TDP, and may table a budget."""
+
+        game = make_game()
+        set_house(game, seats, {"tdp": 543 - sum(seats)})
+        govern(game, 0, {1: 5}, {"tdp": 2})
+        table_bill(game, "money")
+        to_action(game)
+        return game
+
+    def test_a_pm_sees_who_would_gain_by_its_fall(self) -> None:
+        """The second largest party would form the next government, so it cannot be trusted with a budget.
+
+        With a small partner, who could only lose its seat at the table, the same budget is safe.
+        """
+
+        for seats, tabled in (((150, 130, 110, 100), False), ((200, 80, 110, 100), True)):
+            with self.subTest(partner_seats=seats[1]):
+                game = self.ambitious_partner(*seats)
+                self.assertEqual(ai.Mind(game, SHARP).judge_table_bill(0) > 0, tabled)
+                self.assertTrue(game.table_bill(0))
+                self.assertEqual((game.awaiting, game.actor()), ("vote", 1))
+                ai.take_action(game, SHARP)
+                assert game.vote is not None
+                self.assertEqual(game.vote.votes[1], "aye" if tabled else "no", "the forecast was right")
+
+    def test_ambition_beats_a_lobby(self) -> None:
+        """The road diggers want every budget passed. Seat 2 would be in the next government, and seat 3 would not."""
+
+        for seat, vote in ((2, "no"), (3, "aye")):
+            with self.subTest(seat=seat):
+                game = self.ambitious_partner(150, 130, 110, 100)
+                sign(game, seat, "diggers")
+                self.assertEqual(ai.Mind(game, SHARP)._likely_vote(game.players[seat], 0, game.order_paper[0]), vote)
+
     def test_a_partner_keeps_its_seat_at_the_table(self) -> None:
         """A well-paid partner of a safe government votes against the motion."""
 
@@ -373,6 +408,20 @@ class OtherDecisionTests(unittest.TestCase):
                 while game.awaiting == "debate":
                     ai.take_action(game, ai.Profile("Test", wit=wit, noise=0.0))
                 self.assertEqual(marks.count("evasive"), dodged)
+
+    def test_a_recount_is_judged_like_the_election_was(self) -> None:
+        """In a poor country a party that governed won fewer seats for a reason, and not by bad luck."""
+
+        game = new_game()
+        while game.awaiting == "draft":
+            ai.take_action(game, SHARP)
+        game.players[1].seats = game.players[0].seats + 5
+        game.economy = 0
+        hopes = []
+        for judged in ((), (0,)):
+            game.judged = frozenset(judged)
+            hopes.append(ai.Mind(game, SHARP).judge_demand_recount("south"))
+        self.assertGreater(hopes[0], hopes[1])
 
     def test_a_recount_is_demanded_only_to_gain_something(self) -> None:
         """The largest party is happy with the count."""

@@ -38,7 +38,7 @@ from cards import BILLS
 from game import VOTES, LongGrassGame
 from settings import TOTAL_PLAYERS
 
-# A game takes about 300 decisions. This many mean that it is stuck.
+# A game takes about 360 decisions. This many mean that it is stuck.
 PATIENCE = 5000
 
 

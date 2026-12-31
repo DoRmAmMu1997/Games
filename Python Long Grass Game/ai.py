@@ -217,7 +217,8 @@ class Mind:
         self.game = game
         self.profile = profile
         self.me = game.players[game.actor()]
-        self._falls: dict[int | None, float] = {}
+        self._successors: dict[int | None, Government | None] = {}
+        self._others: dict[int, Mind] = {}
 
     def decide(self) -> None:
         """Do whatever looks best."""
@@ -387,29 +388,29 @@ class Mind:
         own = self.best_plan(me)
         return 0.0 if own is None else self.years * self._yearly(own)
 
+    def _successor(self, first: int | None) -> Government | None:
+        """Guess who would govern if the government fell and ``first`` could try first. None means an election."""
+
+        if first not in self._successors:
+            game = self.game
+            assert game.government is not None, "only a government can fall"
+            plans = (self.best_plan(leader) for leader in game.formation_order(first, game.government.pm))
+            largest = max(game.players, key=lambda player: player.seats)
+            alone = Government(largest.index) if game.snap_used else None
+            self._successors[first] = next((plan for plan in plans if plan is not None), alone)
+        return self._successors[first]
+
     def _after_fall(self, first: int | None) -> float:
         """Return what the rest of the term is worth if the government falls and ``first`` may try first."""
 
-        if first not in self._falls:
-            self._falls[first] = self.years * self._yearly_after_fall(first)
-        return self._falls[first]
-
-    def _yearly_after_fall(self, first: int | None) -> float:
-        """Guess who would govern next, and return what a year of that is worth."""
-
         game = self.game
-        assert game.government is not None, "only a government can fall"
-        for leader in game.formation_order(first, game.government.pm):
-            plan = self.best_plan(leader)
-            if plan is not None:
-                return self._yearly(plan)
-        if game.snap_used:
-            largest = max(game.players, key=lambda player: player.seats)
-            return self._yearly(Government(largest.index))
+        plan = self._successor(first)
+        if plan is not None:
+            return self.years * self._yearly(plan)
         tables = [player.support for player in game.players]
         forecast = parliament.expected_seats(tables, (), game.economy)
         chances = [math.exp(forecast[player.index] / ELECTION_DOUBT) for player in game.players]
-        return self._yearly(Government(self.me.index)) * chances[self.me.index] / sum(chances)
+        return self.years * self._yearly(Government(self.me.index)) * chances[self.me.index] / sum(chances)
 
     @cached_property
     def _staying(self) -> float:
@@ -430,9 +431,30 @@ class Mind:
         friends = in_office and self.game.in_office(mover)
         return "aye" if friends or BILLS[bill].kind == "populist" else "no"
 
-    def _likely_vote(self, player: PartyState, mover: int, bill: int | None) -> str:
-        """Guess a player's vote: what its lobby wants, or else the party line."""
+    def _as(self, player: PartyState) -> Mind:
+        """Return this situation as another player would see it."""
 
+        if player.index not in self._others:
+            other = Mind(self.game, self.profile)
+            other.me = player
+            # Who would govern next does not depend on who is asking, and it takes long to find out.
+            other._successors = self._successors
+            self._others[player.index] = other
+        return self._others[player.index]
+
+    def _gains_by_a_fall(self, player: PartyState, mover: int, bill: int | None) -> bool:
+        """True if a player would be better off without this government, even if it has to defy a lobby for it."""
+
+        other = self._as(player)
+        gain = other._after_fall(mover if bill is None else None) - other._staying
+        return gain + (0.0 if bill is None else other.lobby_pull(BILLS[bill].kind, "no")) > 0
+
+    def _likely_vote(self, player: PartyState, mover: int, bill: int | None) -> str:
+        """Guess a player's vote: what it would gain, what its lobby wants, or else the party line."""
+
+        at_stake = bill is None or BILLS[bill].kind == "money"
+        if at_stake and self._gains_by_a_fall(player, mover, bill):
+            return "aye" if bill is None else "no"
         wish = None if bill is None else self.game.lobby_wishes(BILLS[bill].kind).get(player.index)
         return self._party_line(player, mover, bill) if wish is None else wish[1]
 
@@ -767,7 +789,8 @@ class Mind:
         gap = rival.seats - self.me.seats
         if gap < 0:
             return 0.0
-        weights = parliament.region_weights(region, [player.support for player in game.players], (), game.economy)
+        tables = [player.support for player in game.players]
+        weights = parliament.region_weights(region, tables, game.judged, game.economy)
         fair = REGION_SEATS[region] / sum(weights.values())
         closer = sum(sign * (weights[player.index] * fair - game.results[region][player.index])
                      for player, sign in ((self.me, 1), (rival, -1)))
