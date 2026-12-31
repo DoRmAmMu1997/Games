@@ -1,0 +1,403 @@
+"""Layout checks: everything has a place of its own, and every text fits it, whatever the font.
+
+The same font name is a different typeface on every system, and some are a
+fifth wider than others. These tests set all the texts of the game in several
+of them, at several window sizes.
+"""
+
+from __future__ import annotations
+
+import itertools
+import sys
+import unittest
+from collections.abc import Iterator
+from pathlib import Path
+from unittest import mock
+
+GAME_DIR = Path(__file__).resolve().parents[1]
+if str(GAME_DIR) not in sys.path:
+    sys.path.insert(0, str(GAME_DIR))
+
+import pygame
+from table import govern, make_game, new_game, set_house, sign, to_action
+from window import WindowTestCase, font_sets
+
+import board_render
+import debate
+import dialogs
+import settings
+import ui
+import wording
+from board_data import BLOCS, CORNERS, PARTIES, REGION_KEYS, SPACES
+from canvas import Canvas
+from cards import BILLS, HEADLINES, SCANDALS, describe
+from game import LongGrassGame
+from lettering import Fonts, fit, make_fonts, shorten, wrap
+from lobbies import LOBBIES
+from models import BuriedFile, Debate, Formation, Scandal, Vote
+
+PAGE = pygame.Rect(0, 0, settings.SCREEN_WIDTH, settings.SCREEN_HEIGHT)
+
+
+class BoardGeometryTests(unittest.TestCase):
+    """Where the 28 spaces are."""
+
+    def test_the_spaces_form_a_closed_ring(self) -> None:
+        """They fill the board's edge without a gap or an overlap, and every step is to a neighbour."""
+
+        rects = [board_render.space_rect(position) for position in range(len(SPACES))]
+        ring = board_render.BOARD.width ** 2 - board_render.MIDDLE.width ** 2
+        self.assertEqual(sum(rect.width * rect.height for rect in rects), ring)
+        for first, second in itertools.combinations(rects, 2):
+            self.assertFalse(first.colliderect(second))
+        for position, rect in enumerate(rects):
+            following = rects[(position + 1) % len(rects)]
+            self.assertTrue(rect.inflate(2, 2).colliderect(following))
+
+    def test_play_runs_clockwise_from_the_top_left(self) -> None:
+        """Parliament is the first corner, and the Long Grass lies opposite."""
+
+        corners = [board_render.space_rect(position).center for position in CORNERS]
+        (left, top), (right, _), (_, bottom), _ = corners
+        self.assertEqual(corners, [(left, top), (right, top), (right, bottom), (left, bottom)])
+        self.assertLess((left, top), (right, bottom))
+        self.assertEqual(SPACES[CORNERS[2]].kind, "long_grass")
+
+    def test_a_point_on_a_space_finds_it(self) -> None:
+        """The middle of each space leads back to its number, and the middle of the board to none."""
+
+        for position in range(len(SPACES)):
+            self.assertEqual(board_render.space_at(board_render.space_rect(position).center), position)
+        self.assertIsNone(board_render.space_at(board_render.MIDDLE.center))
+
+    def test_four_tokens_fit_on_a_space(self) -> None:
+        """Side by side, inside the space and below its name."""
+
+        radius = board_render.TOKEN_RADIUS + 1
+        for position in range(len(SPACES)):
+            rect = board_render.space_rect(position)
+            places = [board_render.token_center(position, seat) for seat in range(4)]
+            for x, y in places:
+                self.assertTrue(rect.collidepoint(x - radius, y - radius) and rect.collidepoint(x + radius, y + radius))
+            for (first, _), (second, _) in itertools.pairwise(places):
+                self.assertGreaterEqual(second - first, 2 * radius - 2)
+
+
+class LawnTests(unittest.TestCase):
+    """The grass grows with what is hidden in it."""
+
+    def test_it_grows_and_stops_at_its_full_height(self) -> None:
+        """Every step of severity adds a little, up to a limit."""
+
+        heights = [board_render.grass_height([4] * files) for files in range(8)]
+        self.assertEqual(heights, sorted(heights))
+        self.assertEqual((heights[0], heights[-1]), (settings.SHORT_GRASS, settings.GRASS_HEIGHT))
+
+    def test_worse_files_stick_out_further(self) -> None:
+        """A file of severity 4 can hardly be overlooked, and all of them stay on the lawn."""
+
+        severities = [1, 4, 2]
+        rects = board_render.file_rects(severities)
+        self.assertLess(rects[1].top, rects[2].top)
+        self.assertLess(rects[2].top, rects[0].top)
+        for rect in rects:
+            self.assertGreaterEqual(rect.left, board_render.GRASS_RECT.left)
+            self.assertLess(rect.right, board_render.GRASS_RECT.right - 100)
+
+
+class PanelTests(WindowTestCase):
+    """The cards, the log and the action bar beside the board."""
+
+    def test_nothing_in_the_panel_overlaps(self) -> None:
+        """From the calendar at the top to the last button."""
+
+        parts = [ui.HEADER_RECT, *(ui.card_rect(seat) for seat in range(4)), ui.LOG_RECT, ui.PROMPT_RECT,
+                 *(ui.bar_slot(slot) for slot in range(8))]
+        for first, second in itertools.combinations(parts, 2):
+            self.assertFalse(first.colliderect(second), (first, second))
+        for part in parts:
+            self.assertTrue(PAGE.contains(part))
+            self.assertFalse(part.colliderect(board_render.BOARD))
+
+    def test_a_full_card_has_room_for_everything(self) -> None:
+        """Charts and three lobbies side by side, below the longest possible lines of text."""
+
+        for name, fonts in font_sets():
+            card = ui.card_rect(0)
+            chart = ui.chart_rect(0, 0)
+            with self.subTest(fonts=name):
+                texts = card.top + 52 + fonts["label_min"].get_height()
+                self.assertLessEqual(texts, chart.top + 1)
+                longest = fonts["label_min"].size("Waiting for a government")[0]
+                self.assertLess(card.left + ui.CHART_LEFT + longest, card.right - 70)
+                seats = fonts["label"].size("543 seats, Rs 1000 cr")[0]
+                self.assertLess(card.left + ui.CHART_LEFT + seats, card.right - 80)
+                for party in PARTIES.values():
+                    self.assertLess(fonts["head"].size(party.short)[0], 130)
+        self.assertLess(ui.chart_rect(0, 6).right, ui.badge_rect(0, 0).left)
+        self.assertLess(ui.badge_rect(0, 2).bottom, ui.card_rect(0).bottom)
+
+    def test_lobby_badges_are_never_cut(self) -> None:
+        """Not even an upset one."""
+
+        for name, fonts in font_sets():
+            for lobby in LOBBIES.values():
+                label = f"{lobby.short}, upset"
+                room = ui.badge_rect(0, 0).width - 8
+                with self.subTest(fonts=name, lobby=lobby.key):
+                    self.assertLessEqual(fit(fonts, ("label_min", "tile_min"), label, room).size(label)[0], room)
+
+    def test_a_hint_never_covers_the_buttons(self) -> None:
+        """Whoever points at one action can still read the others."""
+
+        canvas = Canvas(pygame.Surface(PAGE.size))
+        with mock.patch.object(canvas, "rect") as drawn:
+            for slot in range(8):
+                ui.draw_tip(canvas, make_fonts(), ui.Tip("Campaign", "Win support. " * 12), ui.bar_slot(slot).center)
+        for call in drawn.call_args_list:
+            self.assertFalse(call.args[1].colliderect(ui.BAR_RECT))
+            self.assertTrue(PAGE.contains(call.args[1]))
+
+    def test_the_log_stays_on_its_sheet(self) -> None:
+        """Long entries are wrapped, and old ones make room."""
+
+        game = make_game()
+        game.log = [f"{number}: the Rubber Stamp and Paperwork Union walks out of the room" for number in range(30)]
+        for name, fonts in font_sets():
+            lines = ui.log_lines(fonts, game)
+            font = fonts["text_min"]
+            with self.subTest(fonts=name):
+                self.assertTrue(lines[-1].endswith("room"))
+                self.assertGreaterEqual(len(lines), 3)
+                self.assertLessEqual(len(lines) * font.get_height(), ui.LOG_RECT.height - 5)
+                self.assertLessEqual(max(font.size(line)[0] for line in lines), ui.LOG_RECT.width - 20)
+
+
+class PageTests(WindowTestCase):
+    """The setup screen, the help page and the last page."""
+
+    def test_setup_controls_do_not_overlap(self) -> None:
+        """Buttons, name boxes and the lawn each have their own place."""
+
+        seats = [ui.SeatSetup(party, True, "") for party in ("bjp", "inc", "aap", "tmc")]
+        choices = ui.SetupChoices("Backbencher", "Relaxed", True, True, True)
+        areas = [button.rect for button in ui.setup_buttons(seats, choices)] + [ui.name_box(seat) for seat in range(4)]
+        for first, second in itertools.combinations(areas, 2):
+            self.assertFalse(first.colliderect(second), (first, second))
+        for area in areas:
+            self.assertTrue(PAGE.contains(area))
+
+    def test_button_labels_are_never_cut(self) -> None:
+        """On the setup screen, in the action bar and on the last page."""
+
+        seats = [ui.SeatSetup(party, False, "") for party in ("bjp", "inc", "aap", "tmc")]
+        buttons = [*ui.setup_buttons(seats, ui.SetupChoices("Backbencher", "Relaxed", False, False, True, True)),
+                   *ui.help_buttons(), *ui.over_buttons(), *dialogs.results_buttons(None), *dialogs.results_buttons(0)]
+        buttons += [ui.Button(ui.bar_slot(0), label, "x") for label in (
+            "Campaign, Rs 100 cr", "Court a bloc, Rs 8 cr", "Move no confidence", "Water the grass, Rs 6 cr")]
+        for name, fonts in font_sets():
+            for button in buttons:
+                room = button.rect.width - 8
+                font = fit(fonts, ("label", "label_min", "tile_min"), button.label, button.rect.width - 12)
+                with self.subTest(fonts=name, button=button.label):
+                    self.assertEqual(shorten(font, button.label, room), button.label)
+
+    def test_the_help_page_fits(self) -> None:
+        """Both columns end above the button."""
+
+        for name, fonts in font_sets():
+            plan = ui.help_plan(fonts)
+            with self.subTest(fonts=name):
+                for key, text, (x, y) in plan:
+                    self.assertLessEqual(y + fonts[key].get_height(), ui.HELP_BOTTOM + 1)
+                    self.assertLess(x + fonts[key].size(text)[0], ui.HELP_RECT.right)
+
+    def test_every_party_name_and_the_disclaimer_fit_the_setup_screen(self) -> None:
+        """The full names under the short ones, and the small print above the grass."""
+
+        for name, fonts in font_sets():
+            with self.subTest(fonts=name):
+                for party in PARTIES.values():
+                    self.assertLess(fonts["text_min"].size(party.name)[0], 270, party.name)
+                lines = wrap(fonts["text"], wording.DISCLAIMER, ui.SETUP_SHEET.width)
+                self.assertLess(588 + len(lines) * fonts["text"].get_height(), settings.SCREEN_HEIGHT - 150)
+
+
+class SpaceLabelTests(WindowTestCase):
+    """The names on the board."""
+
+    def test_every_space_has_room_for_its_name(self) -> None:
+        """The whole name, inside the space, and clear of the icon and the tokens."""
+
+        for name, fonts in font_sets():
+            for space in SPACES:
+                label = board_render.space_label(fonts, space)
+                rect = board_render.space_rect(space.position)
+                height = sum(font.get_height() for font, _line, _color in label)
+                with self.subTest(fonts=name, space=space.name):
+                    self.assertTrue(" ".join(line for _font, line, _color in label).startswith(space.name))
+                    self.assertLess(max(font.size(line)[0] for font, line, _color in label), rect.width)
+                    room = rect.bottom - board_render.TOKEN_STRIP - board_render.icon_rect(space).bottom
+                    self.assertLessEqual(height, room + 1)
+
+
+class SheetTests(WindowTestCase):
+    """Every dialog the game can show, with every card in it."""
+
+    def sheets(self) -> Iterator[tuple[str, LongGrassGame, dialogs.Sheet]]:
+        """Yield each kind of dialog at its longest."""
+
+        game = make_game(humans=(0, 1, 2, 3), parties=("inc", "bjp", "cpim", "tmc"))
+        set_house(game, (128, 110, 96, 94), {"jdu": 18, "sad": 12, "ss": 16, "tdp": 22, "bjd": 14, "npp": 6})
+        govern(game, 1)
+        govern(game, 0, {3: 4}, {"tdp": 2})
+        sign(game, 0, "kursi", "paperwork")
+        sign(game, 1, "gifts", "toll")
+        sign(game, 2, "diggers", "resort", "panel")
+        game.players[0].name = "Venkatanarasimha"[:ui.NAME_LENGTH]
+        to_action(game)
+        yield "campaign", game, dialogs.campaign_sheet(game)
+        yield "court", game, dialogs.court_sheet(game)
+        yield "menu", game, dialogs.menu_sheet(game, False, False)
+        game.long_grass = [BuriedFile(0, card, 3) for card in range(6)]
+        yield "water", game, dialogs.water_sheet(game)
+        for start in range(0, len(BILLS) - 2, 2):
+            game.order_paper = [start, start + 1, start + 2]
+            yield f"bills {start}", game, dialogs.bill_sheet(game)
+            game.awaiting = "session"
+            yield f"session {start}", game, self.sheet(game)
+            game.awaiting = "action"
+        for number, card in enumerate(BILLS):
+            game.vote = Vote("bill", 1, {1: "aye", 2: "abstain", 3: "abstain"}, [0], number)
+            game.awaiting = "vote"
+            yield f"vote on {card.title}", game, self.sheet(game)
+        game.vote = Vote("motion", 1, {1: "aye", 0: "no"}, [2])
+        yield "motion", game, self.sheet(game)
+        for number, scandal in enumerate(SCANDALS):
+            game.scandal = Scandal(0, number, 3, True)
+            game.awaiting = "scandal"
+            yield scandal.title, game, self.sheet(game)
+        game.scandal = Scandal(0, 1, 3, False)
+        yield "a fresh scandal", game, self.sheet(game)
+        for state, position in (("rally", 1), ("debate_invite", 6), ("inquiry", 7), ("resort", 19)):
+            game.players[0].position, game.awaiting = position, state
+            yield state, game, self.sheet(game)
+        for number, question in enumerate([*debate.QUESTIONS, *debate.LOBBY_QUESTIONS.values()]):
+            key: int | str = number if number < len(debate.QUESTIONS) else list(debate.LOBBY_QUESTIONS)[number - 42]
+            game.debate = Debate([key], [list(debate.LINE_KINDS)])
+            game.awaiting = "debate"
+            yield question.text, game, dialogs.debate_sheet(game)
+        for position, dice in ((0, (3, 6)), (11, (1, 4)), (18, (1, 3))):
+            game.players[0].position, game.dice, game.awaiting = position, dice, "choose_die"
+            yield f"dice from {position}", game, self.sheet(game)
+        game.formation = Formation([1, 0], 2, False, blocs=tuple(BLOCS)[:5], offers={0: 4, 2: 3, 3: 2},
+                                   accepted=[2, 3])
+        game.awaiting = "invitation"
+        yield "invitation", game, self.sheet(game)
+
+        draft = new_game()
+        keys = list(LOBBIES)
+        for first, second in zip(keys[::2], keys[1::2], strict=True):
+            draft.deals[0] = (first, second)
+            yield f"draft {first}", draft, self.sheet(draft)
+        market = make_game()
+        market.awaiting = "lobby"
+        for offers in range(1, len(LOBBIES)):
+            market.market = list(LOBBIES)[:offers]
+            yield f"{offers} lobbies", market, self.sheet(market)
+
+    def sheet(self, game: LongGrassGame) -> dialogs.Sheet:
+        """Return the dialog for the state the game is in."""
+
+        sheet = dialogs.sheet_for(game)
+        assert sheet is not None
+        return sheet
+
+    def check(self, fonts: Fonts, sheet: dialogs.Sheet) -> None:
+        """Assert that a dialog fits the page, and that its texts fit the dialog."""
+
+        plan = dialogs.layout(fonts, sheet)
+        self.assertLessEqual(plan.rect.bottom, settings.SHEET_BOTTOM)
+        self.assertGreaterEqual(plan.rect.top, board_render.MIDDLE.top + 60)
+        width = settings.SHEET_WIDTH - 2 * dialogs.MARGIN
+        for key, lines in (("head", plan.title), ("text", plan.text)):
+            for line in lines:
+                self.assertLessEqual(fonts[key].size(line)[0], width, line)
+        for first, second in itertools.combinations(plan.rows, 2):
+            self.assertFalse(first.rect.colliderect(second.rect))
+        text_bottom = plan.text_top + len(plan.text) * fonts["text"].get_height()
+        for row in plan.rows:
+            self.assertTrue(plan.rect.contains(row.rect))
+            self.assertGreaterEqual(row.rect.top, text_bottom if plan.text else plan.rect.top)
+            note = fonts["label"].size(row.choice.note)[0] if row.choice.note else 0
+            room = row.rect.width - dialogs.KEY_WIDTH - note - 18
+            font = fit(fonts, ("name", "label", "label_min"), row.choice.label, room - 6)
+            self.assertLessEqual(font.size(row.choice.label)[0], room, row.choice.label)
+            bottom = row.rect.top + 5 + fonts["name"].get_height() + len(row.detail) * fonts["text"].get_height()
+            self.assertLessEqual(bottom, row.rect.bottom)
+            for line in row.detail:
+                self.assertLessEqual(fonts["text"].size(line)[0], row.rect.width - dialogs.KEY_WIDTH - 10, line)
+
+    def test_every_dialog_fits(self) -> None:
+        """Whatever card is drawn and whatever font the system has."""
+
+        everything = list(self.sheets())
+        self.assertGreater(len(everything), 100)
+        for name, fonts in font_sets():
+            for title, _game, sheet in everything:
+                with self.subTest(fonts=name, dialog=title):
+                    self.check(fonts, sheet)
+
+    def test_the_news_fits_its_slip_of_paper(self) -> None:
+        """Every scandal, headline and bill, in at most two lines of headline and a few of text."""
+
+        longest = "Congress"
+        news = [(f"{longest}: {card.title}", f"Dug up from the long grass. {card.text}") for card in SCANDALS]
+        news += [(card.title, f"{card.text} {', '.join(describe(effect) for effect in card.effects)}.")
+                 for card in HEADLINES]
+        news += [(f"{card.title} passes, 291 to 240", card.text) for card in BILLS]
+        news += [(f"The {lobby.name} walks out", f"It leaves {longest} for {longest} and takes Rs 10 cr along.")
+                 for lobby in LOBBIES.values()]
+        width = board_render.NEWS_RECT.width - 78
+        for name, fonts in font_sets():
+            for title, text in news:
+                titles, lines = wrap(fonts["head"], title, width), wrap(fonts["text"], text, width)
+                height = 16 + len(titles) * fonts["head"].get_height() + len(lines) * fonts["text"].get_height()
+                with self.subTest(fonts=name, news=title):
+                    self.assertLessEqual(len(titles), 2)
+                    self.assertLessEqual(height, board_render.NEWS_RECT.height)
+
+
+class FormationTests(WindowTestCase):
+    """The dialog for building a coalition."""
+
+    def test_its_controls_have_room_of_their_own(self) -> None:
+        """Three rivals and seven blocs, the bar of seats and three buttons."""
+
+        game = make_game(humans=(1,))
+        set_house(game, (110, 120, 90, 60), dict.fromkeys(BLOCS, 20))
+        game.government = None
+        game.formation = Formation([1, 0, 2, 3], settings.FORMATION_TRIES, fallen=False)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        buttons = dialogs.formation_buttons(game, dialogs.Coalition([], {}))
+        self.assertEqual(len(buttons), 3 * 2 + 7 + 3)
+        bar = pygame.Rect(dialogs.FORM_RECT.left, dialogs.FORM_RECT.bottom - 110, dialogs.FORM_RECT.width, 50)
+        for first, second in itertools.combinations([*(button.rect for button in buttons), bar], 2):
+            self.assertFalse(first.colliderect(second), (first, second))
+        for button in buttons:
+            self.assertTrue(dialogs.FORM_RECT.contains(button.rect))
+
+    def test_the_results_have_a_line_for_every_region(self) -> None:
+        """And a button beside each for a recount."""
+
+        buttons = dialogs.results_buttons(0)
+        self.assertEqual({button.key for button in buttons[1:]}, {("demand_recount", (key,)) for key in REGION_KEYS})
+        for first, second in itertools.combinations(buttons, 2):
+            self.assertFalse(first.rect.colliderect(second.rect))
+        for button in buttons:
+            self.assertTrue(dialogs.RESULTS_RECT.contains(button.rect))
+
+
+if __name__ == "__main__":
+    unittest.main()

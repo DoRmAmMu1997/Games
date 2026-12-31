@@ -1,0 +1,615 @@
+"""Shell checks: the game can be played to the end with the mouse alone, and the window keeps its promises.
+
+The blind clicker knows nothing about the rules. It presses whatever is on
+screen, so it would get stuck in any state for which the window forgot a
+button.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import sys
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+GAME_DIR = Path(__file__).resolve().parents[1]
+if str(GAME_DIR) not in sys.path:
+    sys.path.insert(0, str(GAME_DIR))
+
+import pygame
+from table import (
+    break_scandal,
+    govern,
+    load_dice,
+    make_game,
+    new_game,
+    new_house,
+    set_house,
+    sign,
+    skip_to,
+    table_bill,
+    to_action,
+)
+from window import WindowTestCase, click, controls, press
+
+import ai
+import board_render
+import dialogs
+import main
+import settings
+import ui
+from board_data import PARTIES, REGION_KEYS
+from game import LongGrassGame
+from models import BuriedFile, Formation
+
+# Controls that do not play the game.
+ASIDE = {"help", "menu", "quit", "to_setup", "toggle_sound", "toggle_fullscreen", "suggest", "back"}
+
+
+def pick(rng: random.Random, app: main.LongGrassApp) -> object:
+    """Return the key of a random control that has something to do with the game."""
+
+    keys = [button.key for button in controls(app) if button.key not in ASIDE]
+    # Changing a coalition back and forth leads nowhere, so propose it or give up half of the time.
+    final = [key for key in keys if key == "propose" or (isinstance(key, tuple) and isinstance(key[1], tuple))]
+    return rng.choice(final if final and rng.random() < 0.5 else keys)
+
+
+class BlindClickerTests(WindowTestCase):
+    """Whole games by random clicks on whatever is on screen."""
+
+    def play(self, seed: int, humans: tuple[int, ...]) -> tuple[main.LongGrassApp, Counter[str]]:
+        """Click through one game and count the states in which a human had something to press."""
+
+        rng = random.Random(seed)
+        app = main.LongGrassApp()
+        app.start_game(new_game(humans=humans, seed=seed))
+        seen: Counter[str] = Counter()
+        for _ in range(60_000):
+            if app.screen == "over":
+                return app, seen
+            app._update(120)
+            game = app._require_game()
+            if app.screen == "playing" and (app._human_to_act() or app._results_open()):
+                if not seen[game.awaiting] % 25:
+                    app._draw()
+                seen[game.awaiting] += 1
+                click(app, pick(rng, app))
+        raise AssertionError(f"seed {seed} does not end, waiting for {app._require_game().awaiting}")
+
+    def test_a_game_can_be_played_with_the_mouse_alone(self) -> None:
+        """Four humans at one table reach every state there is, and the last page."""
+
+        seen: Counter[str] = Counter()
+        for seed in range(3):
+            app, states = self.play(seed, (0, 1, 2, 3))
+            seen.update(states)
+            app._draw()
+            click(app, "to_setup")
+            self.assertEqual((app.screen, app.game), ("setup", None))
+        self.assertLessEqual({"draft", "recount", "formation", "invitation", "pre_roll", "choose_die", "rally",
+                              "scandal", "debate_invite", "debate", "lobby", "session", "inquiry", "resort", "action",
+                              "vote"}, set(seen))
+
+    def test_a_game_against_the_computer_is_recorded(self) -> None:
+        """One human and three computer players: the result is counted and the saved game removed."""
+
+        app, _states = self.play(5, (2,))
+        game = app._require_game()
+        self.assertEqual(json.loads(self.files()["stats.json"]),
+                         {"games": 1, "wins": int(game.standings()[0].index == 2)})
+        self.assertNotIn("savegame.json", self.files())
+
+
+class SelfTestTests(WindowTestCase):
+    """The smoke run that CI starts."""
+
+    def test_it_plays_a_whole_game_and_writes_nothing(self) -> None:
+        """From the first election to the last page, within the frames it is given."""
+
+        with mock.patch.dict(os.environ, {"LONG_GRASS_AUTOTEST": "1"}), mock.patch.object(pygame, "quit"), \
+                mock.patch.object(main.ui, "draw_over", wraps=ui.draw_over) as last_page:
+            main.main()
+        last_page.assert_called_once()
+        self.assertEqual(self.files(), {})
+
+
+class SetupTests(WindowTestCase):
+    """The screen before the game."""
+
+    def test_every_seat_always_has_its_own_party(self) -> None:
+        """However often somebody changes their mind."""
+
+        app = main.LongGrassApp(persist=False)
+        rng = random.Random(4)
+        seen = set()
+        for _ in range(60):
+            click(app, rng.choice([("party", rng.randrange(4), rng.choice((-1, 1))), "shuffle"]))
+            parties = [seat.party for seat in app.seats]
+            self.assertEqual(len(set(parties)), 4)
+            seen.update(parties)
+        self.assertEqual(seen, set(PARTIES))
+
+    def test_a_name_can_be_typed(self) -> None:
+        """Clicking the box starts it, Enter ends it, and the game uses it."""
+
+        app = main.LongGrassApp(persist=False)
+        app._handle_click(ui.name_box(0).center)
+        for _ in range(3):
+            press(app, pygame.K_BACKSPACE)
+        for letter in "Hema h":
+            press(app, 0, letter)
+        press(app, pygame.K_RETURN)
+        self.assertIsNone(app.typing)
+        press(app, 0, "x")
+        click(app, "start")
+        assert app.game is not None
+        first = app.game.players[0]
+        self.assertEqual((first.name, first.is_human), ("Hema h", True))
+
+    def test_a_seat_without_a_name_gets_one(self) -> None:
+        """Blank names would leave holes in the log."""
+
+        app = main.LongGrassApp(persist=False)
+        click(app, ("human", 1))
+        app.seats[1].name = "  "
+        click(app, "start")
+        assert app.game is not None
+        self.assertEqual(app.game.players[1].name, "Player 2")
+
+    def test_the_settings_reach_the_game_and_the_next_session(self) -> None:
+        """Level and debate clock are remembered like the sound."""
+
+        app = main.LongGrassApp()
+        click(app, ("level", 1))
+        click(app, ("clock", -1))
+        click(app, "start")
+        assert app.game is not None
+        self.assertEqual(app.game.ai_profile, "kingmaker")
+        again = main.LongGrassApp()
+        self.assertEqual((again.options["level"], again.options["clock"]), ("kingmaker", "off"))
+
+    def test_a_new_game_asks_before_it_replaces_a_saved_one(self) -> None:
+        """The first click only changes the button."""
+
+        app = main.LongGrassApp()
+        click(app, "start")
+        click_through_draft(app)
+        self.assertIn("savegame.json", self.files())
+        app._press("to_setup")
+        click(app, "start")
+        self.assertEqual(app.screen, "setup")
+        click(app, "start")
+        self.assertEqual(app.screen, "playing")
+
+    def test_damaged_files_never_stop_the_game(self) -> None:
+        """Options, statistics and a saved game full of nonsense are ignored, and the save is kept aside."""
+
+        self.save_dir.mkdir(parents=True)
+        nonsense = '{"games": "many", "wins": -3, "level": 7, "clock": [], "sound": 0}'
+        for text in ("", "[]", "{", nonsense, "[" * 100_000):
+            for name in ("options.json", "stats.json", "savegame.json"):
+                (self.save_dir / name).write_text(text, encoding="utf-8")
+            with self.subTest(text=text[:20]):
+                app = main.LongGrassApp()
+                self.assertEqual(app.stats, {"games": 0, "wins": 0})
+                self.assertEqual(app.options, {"sound": True, "fullscreen": False, "level": "minister",
+                                               "clock": "normal"})
+                app._draw()
+                click(app, "resume")
+                self.assertEqual(app.screen, "setup")
+                self.assertIn("savegame.bad.json", self.files())
+                self.assertNotIn("resume", [button.key for button in app._buttons()])
+
+
+def click_through_draft(app: main.LongGrassApp) -> None:
+    """Get from the draft to somebody's first turn as quickly as possible."""
+
+    for _ in range(400):
+        app._skip_ahead()
+        app._update(1000)
+        game = app._require_game()
+        if game.awaiting == "pre_roll":
+            app._update(0)
+            return
+        if app._results_open():
+            click(app, "seen_results")
+        elif app._human_to_act():
+            click(app, "propose" if game.awaiting == "formation" and game.proposal_error(
+                app._plan().blocs, app._plan().offers) is None else next(
+                    button.key for button in controls(app) if isinstance(button.key, tuple)
+                    and isinstance(button.key[1], tuple)))
+
+
+class SavingTests(WindowTestCase):
+    """The game is saved by itself."""
+
+    def test_the_game_is_saved_at_the_start_of_every_turn(self) -> None:
+        """Leaving the table and coming back continues the same turn."""
+
+        app = main.LongGrassApp()
+        app.start_game(new_game(seed=8))
+        click_through_draft(app)
+        app._update(0)
+        saved = json.loads(self.files()["savegame.json"])
+        self.assertEqual(saved, app._require_game().to_dict())
+        press(app, pygame.K_ESCAPE)
+        click(app, "to_setup")
+        click(app, "resume")
+        game = app._require_game()
+        self.assertEqual((app.screen, game.awaiting, game.to_dict()), ("playing", "pre_roll", saved))
+
+    def test_a_game_without_humans_is_not_saved(self) -> None:
+        """There would be nobody to carry on."""
+
+        app = main.LongGrassApp()
+        app.start_game(new_game(humans=(), seed=8))
+        for _ in range(60):
+            app._update(5000)
+        self.assertNotIn("savegame.json", self.files())
+
+
+class DialogTests(WindowTestCase):
+    """What clicks and keys do while a dialog is open."""
+
+    def ready(self) -> LongGrassGame:
+        """Return a game in which seat 0 is PM and may act."""
+
+        game = make_game()
+        set_house(game, (180, 120, 90, 60), {"tdp": 60})
+        govern(game, 0, {3: 3}, {"tdp": 4})
+        to_action(game)
+        return game
+
+    def test_a_dialog_from_the_action_bar_can_be_closed_again(self) -> None:
+        """Back, Esc and 0 all lead to the action bar, and nothing has been spent."""
+
+        for close in (lambda app: click(app, "back"), lambda app: press(app, pygame.K_ESCAPE),
+                      lambda app: press(app, pygame.K_0, "0")):
+            app = self.at_table(self.ready())
+            click(app, "campaign")
+            self.assertEqual(len(app._rows()), len(REGION_KEYS) + 1)
+            close(app)
+            self.assertIsNone(app.opened)
+            self.assertEqual((app._require_game().awaiting, app._require_game().players[0].funds), ("action", 30))
+
+    def test_a_choice_can_be_made_by_number_or_with_enter(self) -> None:
+        """The second row by its number, the first with Enter."""
+
+        for key, text, region in ((pygame.K_2, "2", REGION_KEYS[1]), (pygame.K_RETURN, "\r", REGION_KEYS[0])):
+            with self.subTest(text=text):
+                app = self.at_table(self.ready())
+                before = dict(app._require_game().players[0].support)
+                click(app, "campaign")
+                press(app, key, text)
+                player = app._require_game().players[0]
+                self.assertGreater(player.support[region], before[region])
+                self.assertIsNone(app.opened)
+
+    def test_the_space_bar_never_decides_anything(self) -> None:
+        """It rolls the dice and skips waits, but in a dialog it does nothing."""
+
+        game = make_game()
+        break_scandal(game, 0, 1)
+        app = self.at_table(game)
+        press(app, pygame.K_SPACE, " ")
+        self.assertEqual(game.awaiting, "scandal")
+        app = self.at_table(make_game())
+        press(app, pygame.K_SPACE, " ")
+        self.assertNotEqual(app._require_game().dice, (0, 0))
+
+    def test_every_button_of_the_action_bar_does_something(self) -> None:
+        """Each opens its dialog or ends the turn."""
+
+        game = self.ready()
+        game.long_grass = [BuriedFile(0, 1, 2)]
+        app = self.at_table(game)
+        for key in ("campaign", "court", "bill", "water"):
+            with self.subTest(key):
+                click(app, key)
+                self.assertEqual(app.opened, key)
+                app._draw()
+                click(app, "back")
+        click(app, ("save_money", ()))
+        self.assertEqual(game.current, 1)
+
+    def test_a_disabled_action_says_why(self) -> None:
+        """The PM cannot move no confidence in itself; the hint explains who can."""
+
+        app = self.at_table(self.ready())
+        button = next(button for button in app._buttons() if button.key == ("move_no_confidence", ()))
+        self.assertFalse(button.enabled)
+        self.assertIn("opposition", button.hint)
+        with mock.patch.object(pygame.mouse, "get_pos", return_value=button.rect.center), \
+                mock.patch.object(ui, "draw_tip") as tip:
+            app.viewport = pygame.Rect(0, 0, settings.SCREEN_WIDTH, settings.SCREEN_HEIGHT)
+            app._draw()
+        self.assertIn("opposition", tip.call_args.args[2].text)
+
+    def test_help_and_menu_stop_the_computer(self) -> None:
+        """Nobody moves while a human reads the rules."""
+
+        game = make_game()
+        skip_to(game, 1)
+        app = self.at_table(game)
+        for key in ("help", "menu"):
+            with self.subTest(key):
+                click(app, key)
+                app._draw()
+                for _ in range(20):
+                    app._update(1000)
+                self.assertEqual((game.awaiting, game.current), ("pre_roll", 1))
+                click(app, "back")
+        app._update(5000)
+        self.assertNotEqual(game.awaiting, "pre_roll")
+
+
+class CoalitionTests(WindowTestCase):
+    """Putting a government together."""
+
+    def forming(self) -> main.LongGrassApp:
+        """Return an app in which human seat 1 tries to form a government."""
+
+        game = make_game(humans=(1,))
+        set_house(game, (130, 150, 90, 60), {"tdp": 60, "jdu": 30})
+        game.government = None
+        game.formation = Formation([1, 0, 2, 3], settings.FORMATION_TRIES, fallen=False)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        return self.at_table(game)
+
+    def test_it_starts_with_a_plan_that_works(self) -> None:
+        """A newcomer can simply propose what the adviser suggests."""
+
+        app = self.forming()
+        game = app._require_game()
+        self.assertIsNone(game.proposal_error(app._plan().blocs, app._plan().offers))
+        click(app, "propose")
+        self.assertEqual(game.awaiting, "invitation")
+
+    def test_partners_are_added_and_removed(self) -> None:
+        """Blocs with a click, rivals post by post, and the House shows the result."""
+
+        app = self.forming()
+        app._plan()
+        app.coalition = dialogs.Coalition([], {})
+        for key in (("bloc", "tdp"), ("offer", 2, 1), ("offer", 2, 1), ("bloc", "jdu"), ("bloc", "jdu")):
+            click(app, key)
+        self.assertEqual((app._plan().blocs, app._plan().offers), (["tdp"], {2: 2}))
+        _colors, _title, total, _caption = app._house_view((0, 0), None)
+        self.assertEqual(total, str(150 + 60 + 90))
+        click(app, ("offer", 2, -1))
+        click(app, ("offer", 2, -1))
+        self.assertEqual(app._plan().offers, {})
+        self.assertNotIn("propose", [button.key for button in controls(app)])
+
+    def test_other_ideas_are_a_click_away(self) -> None:
+        """Every suggestion can be proposed as it is, and they go round in a circle."""
+
+        app = self.forming()
+        game = app._require_game()
+        first = dialogs.suggestion(game)
+        plans = []
+        for _ in range(12):
+            click(app, "suggest")
+            plans.append((tuple(app._plan().blocs), tuple(app._plan().offers.items())))
+            self.assertIsNone(game.proposal_error(app._plan().blocs, app._plan().offers))
+        self.assertGreater(len(set(plans)), 1)
+        self.assertIn((tuple(first.blocs), tuple(first.offers.items())), plans)
+
+
+class DebateTests(WindowTestCase):
+    """Live television."""
+
+    def on_air(self, humans: tuple[int, ...] = (0,)) -> main.LongGrassApp:
+        """Return an app in which seat 0 faces the first question."""
+
+        game = make_game(humans=humans)
+        game.players[0].position = 5
+        load_dice(game, 1, 1)
+        game.roll()
+        game.join_debate(True)
+        return self.at_table(game)
+
+    def test_a_line_is_judged_for_everybody_to_see(self) -> None:
+        """The old question stays on screen with its verdict before the next one appears."""
+
+        app = self.on_air()
+        game = app._require_game()
+        assert game.debate is not None
+        question = dialogs.debate_sheet(game).title
+        click(app, ("answer_question", (game.debate.orders[0].index("evasive"),)))
+        assert app.note is not None
+        self.assertEqual((app.note.sheet.title, app.note.marks), (question, ["evasive"]))
+        self.assertEqual(app._rows(), [])
+        app._draw()
+        app._update(settings.DEBATE_NOTE_MS + 1)
+        self.assertIsNone(app.note)
+        self.assertEqual(len(app._rows()), 3)
+
+    def test_silence_when_the_clock_runs_out(self) -> None:
+        """With the clock off, a player may think for as long as they like."""
+
+        for clock, marks in (("normal", ["silence"]), ("off", [])):
+            with self.subTest(clock=clock):
+                app = self.on_air()
+                app.options["clock"] = clock
+                debate = app._require_game().debate
+                assert debate is not None
+                for _ in range(16):
+                    app._update(1000)
+                    app._draw()
+                    if debate.marks:
+                        break
+                self.assertEqual(debate.marks, marks)
+
+    def test_the_computer_s_debate_can_be_watched_or_skipped(self) -> None:
+        """Its lines are shown one after the other, until somebody clicks."""
+
+        app = self.on_air(humans=(1,))
+        app._update(5000)
+        assert app.note is not None
+        self.assertIsNotNone(app.note.line)
+        app._draw()
+        app._handle_click(board_render.MIDDLE.center)
+        for _ in range(8):
+            app._update(5000)
+            self.assertIsNone(app.note)
+        self.assertIsNone(app._require_game().debate)
+
+
+class ShowTests(WindowTestCase):
+    """What the window shows before anybody may decide again."""
+
+    def test_election_night_does_not_give_the_result_away(self) -> None:
+        """Regions report one after the other, and only then can anybody act. A click ends the wait."""
+
+        app = main.LongGrassApp(persist=False)
+        game = new_game()
+        app.start_game(game)
+        while game.awaiting == "draft":
+            game.pick_lobby(game.deals[game.actor()][0])
+        app._update(0)
+        self.assertFalse(app._human_to_act())
+        self.assertEqual(sum(app._counted(game).values()), 0)
+        app._draw()
+        app._update(settings.REGION_COUNT_MS + 1)
+        self.assertEqual(sum(app._counted(game).values()), 139)
+        app._handle_click(board_render.MIDDLE.center)
+        app._update(0)
+        self.assertTrue(app._human_to_act())
+        self.assertEqual({button.key for button in app._buttons()} & {("accept_result", ())}, {("accept_result", ())})
+
+    def test_the_result_waits_to_be_read(self) -> None:
+        """A human without a recount still sees who won before the talks begin."""
+
+        game = new_house()
+        for player in game.players:
+            player.recounts = 0
+        while game.awaiting == "recount":
+            game.accept_result()
+        app = main.LongGrassApp(persist=False)
+        app.start_game(game)
+        app._seen["election"] = 0
+        app._update(0)
+        app._skip_ahead()
+        self.assertTrue(app._results_open())
+        app._draw()
+        awaiting = (game.awaiting, game.actor())
+        app._update(60_000)
+        self.assertEqual((game.awaiting, game.actor()), awaiting)
+        press(app, pygame.K_RETURN)
+        self.assertFalse(app._results_open())
+
+    def test_a_vote_lights_up_the_house(self) -> None:
+        """While votes are cast, pointing at a choice shows what it would do; afterwards the result stays a while."""
+
+        game = make_game(humans=(1,))
+        set_house(game, (150, 120, 90, 60), {"tdp": 40, "jdu": 30})
+        govern(game, 0, {3: 4}, {"tdp": 3})
+        game.goodwill["jdu"][1] = 2
+        table_bill(game, "reform")
+        to_action(game)
+        game.table_bill(0)
+        app = self.at_table(game)
+        no = next(row for row in app._rows() if row.key == ("cast_vote", ("no",)))
+        self.assertEqual(app._house_view((0, 0), app._sheet())[2], "190 : 0")
+        self.assertEqual(app._house_view(no.rect.center, app._sheet())[2], "190 : 150")
+        click(app, ("cast_vote", ("no",)))
+        while game.awaiting == "vote":
+            app._update(5000)
+        app._update(0)
+        self.assertGreater(app.division_ms, 0)
+        colors, _title, _total, verdict = app._house_view((0, 0), None)
+        self.assertIn(verdict, ("carried", "lost"))
+        self.assertIn(settings.VOTE_COLORS["aye"], colors)
+        app._draw()
+
+    def test_tokens_walk_from_space_to_space(self) -> None:
+        """The dice tumble first, then the token visits every space on the way, and only then the dialog opens."""
+
+        game = make_game()
+        game.players[0].position = 26
+        app = self.at_table(game)
+        load_dice(game, 3, 3)
+        click(app, ("roll", ()))
+        app._update(0)
+        self.assertFalse(app._human_to_act())
+        self.assertEqual(len(app.routes[0]), 3)
+        app._draw()
+        for _ in range(200):
+            app._update(16)
+        self.assertEqual(app.places[0], board_render.token_center(1, 0))
+        self.assertEqual((game.awaiting, app._human_to_act()), ("rally", True))
+
+    def test_pointing_at_things_explains_them(self) -> None:
+        """A space, a region's bar and a lobby each have an explanation; the desk has none."""
+
+        game = make_game()
+        sign(game, 2, "toll")
+        app = self.at_table(game)
+        for pos, words in ((board_render.space_rect(14).center, "buried"), (ui.chart_rect(0, 1).center, "132 seats"),
+                           (ui.badge_rect(2, 2).center, "Rivals pay"), ((2, 2), None)):
+            tip = ui.tip_at(game, pos)
+            with self.subTest(words=words):
+                self.assertEqual(tip is None, words is None)
+                if tip is not None and words is not None:
+                    self.assertIn(words, tip.text)
+                    app._draw()
+                    ui.draw_tip(app.window, app.fonts, tip, pos)
+
+
+class SettingsTests(WindowTestCase):
+    """Settings that can be changed at any time."""
+
+    def test_sound_is_switched_from_everywhere_and_remembered(self) -> None:
+        """Ctrl+M, the setup screen and the menu."""
+
+        app = main.LongGrassApp()
+        press(app, pygame.K_m, mod=pygame.KMOD_CTRL)
+        self.assertIs(json.loads(self.files()["options.json"])["sound"], False)
+        click(app, "toggle_sound")
+        app.start_game(make_game())
+        app._update(0)
+        click(app, "menu")
+        click(app, "toggle_sound")
+        self.assertIs(main.LongGrassApp().options["sound"], False)
+
+    def test_h_opens_the_help_page_and_esc_closes_it(self) -> None:
+        """On every screen, but not while a name is being typed."""
+
+        app = main.LongGrassApp(persist=False)
+        app.typing = 0
+        press(app, pygame.K_h, "h")
+        self.assertFalse(app.helping)
+        app.typing = None
+        press(app, pygame.K_h, "h")
+        self.assertTrue(app.helping)
+        press(app, pygame.K_ESCAPE)
+        self.assertFalse(app.helping)
+
+    def test_closing_the_window_ends_the_program(self) -> None:
+        """Like the quit button."""
+
+        for act in (lambda app: app._handle_event(pygame.event.Event(pygame.QUIT)), lambda app: click(app, "quit")):
+            app = main.LongGrassApp(persist=False)
+            act(app)
+            self.assertFalse(app.running)
+
+    def test_the_levels_have_names(self) -> None:
+        """What the setup screen shows is what the computer plays."""
+
+        app = main.LongGrassApp(persist=False)
+        shown = set()
+        for _ in ai.PROFILES:
+            click(app, ("level", 1))
+            shown.add(app._setup_choices().level)
+        self.assertEqual(shown, {profile.name for profile in ai.PROFILES.values()})
+
+
+if __name__ == "__main__":
+    unittest.main()

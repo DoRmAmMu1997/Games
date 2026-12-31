@@ -53,6 +53,8 @@ known-first-party = [
     "engine",
     "entities",
     "game",
+    "hemicycle",
+    "lettering",
     "lobbies",
     "main",
     "merge_logic",

@@ -21,6 +21,7 @@ if str(GAME_DIR) not in sys.path:
 
 import cards
 import debate
+import wording
 from board_data import BLOCS, PARTIES, REGION_KEYS, SPACES
 from lobbies import LOBBIES, wanted_vote
 
@@ -47,6 +48,10 @@ def written_content() -> Iterator[tuple[str, str]]:
         yield question.text, " ".join((question.text, *question.lines.values()))
     for space in SPACES:
         yield space.name, space.name
+    for title, text in (*wording.HELP, *wording.SPACE_HELP.items()):
+        yield title, text
+    for text in (*wording.EPILOGUES, *wording.LEADERS, wording.TAGLINE, wording.DISCLAIMER):
+        yield text[:20], text
 
 
 class SatireTests(unittest.TestCase):

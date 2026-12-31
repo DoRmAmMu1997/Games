@@ -7,6 +7,9 @@ progress survives both source runs and PyInstaller builds.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 # ---------------------------------------------------------------------------
 # Rules: the calendar and the score
 # ---------------------------------------------------------------------------
@@ -163,3 +166,122 @@ CONSCIENCE_GAIN = 1
 # A lobby leaves after this many broken promises, and takes this much along.
 BREAKS_BEFORE_WALKOUT = 2
 WALKOUT_FUNDS = 10
+
+# ---------------------------------------------------------------------------
+# The window, in page coordinates (see canvas.py)
+# ---------------------------------------------------------------------------
+SCREEN_WIDTH = 1280
+SCREEN_HEIGHT = 880
+FPS = 60
+WINDOW_TITLE = "The Long Grass"
+# Space kept free around the window when it has to shrink to fit the desktop.
+WINDOW_FIT_PADDING = 8
+
+# The board: a ring of 28 spaces around the House.
+BOARD_LEFT = 14
+BOARD_TOP = 20
+CORNER_SIZE = 120
+CELL_SIZE = 100
+BOARD_SIZE = 2 * CORNER_SIZE + 6 * CELL_SIZE
+
+# The half-circle of seats: its radii, rows, the size of a seat, and how far
+# below the ring its base line lies.
+HOUSE_INNER_RADIUS = 100
+HOUSE_OUTER_RADIUS = 262
+HOUSE_ROWS = 12
+SEAT_RADIUS = 5.3
+HOUSE_BASE = 276
+
+# Below the House: the news, and at the bottom the long grass.
+NEWS_TOP = 308
+NEWS_HEIGHT = 122
+GRASS_HEIGHT = 150
+# The grass is this high when nothing is buried, and grows with every step of
+# severity until it reaches GRASS_HEIGHT.
+SHORT_GRASS = 34
+GRASS_GROWTH = 8
+
+# Dialogs open below the House, so that the seats stay visible.
+SHEET_LEFT = 54
+SHEET_WIDTH = 760
+SHEET_TOP = 448
+SHEET_BOTTOM = 864
+
+# The panel on the right.
+PANEL_LEFT = 868
+PANEL_WIDTH = 400
+
+# ---------------------------------------------------------------------------
+# Pace, in milliseconds
+# ---------------------------------------------------------------------------
+# A computer player waits this long before each decision, and longer after
+# news worth reading. A click on the board skips the wait.
+AI_DELAY_MS = 650
+NEWS_DELAY_MS = 1700
+# How long the House shows who voted for what, and how quickly the regions
+# report on election night.
+DIVISION_MS = 3200
+REGION_COUNT_MS = 550
+# How long a debate shows what the last line was worth.
+DEBATE_NOTE_MS = 1300
+# Tokens walk this many pixels a second.
+TOKEN_SPEED = 620
+# The debate clock: seconds for each question (None switches it off).
+DEBATE_CLOCKS: dict[str, int | None] = {"normal": 14, "relaxed": 28, "off": None}
+
+# ---------------------------------------------------------------------------
+# Colours. Everything is paper on a teak desk: buff folders, green note sheets,
+# red tape and violet stamp ink, as in a government office.
+# ---------------------------------------------------------------------------
+DESK = (66, 44, 31)
+DESK_GRAIN = (75, 51, 36)
+NOTE_SHEET = (214, 226, 201)
+NOTE_RULE = (190, 207, 176)
+FOLDER = (226, 202, 156)
+FOLDER_EDGE = (178, 146, 94)
+PAPER = (247, 241, 226)
+PAPER_SHADE = (230, 219, 194)
+INK = (38, 33, 28)
+SOFT_INK = (88, 76, 60)
+TAPE = (176, 34, 46)
+STAMP = (72, 56, 140)
+APPROVED = (32, 104, 60)
+WHITE = (255, 255, 255)
+GRASS = (86, 142, 48)
+GRASS_DARK = (50, 96, 38)
+GRASS_LIGHT = (136, 184, 74)
+EMPTY_SEAT = (196, 210, 184)
+# How the House shows a vote.
+VOTE_COLORS = {"aye": APPROVED, "no": TAPE, "abstain": (150, 142, 128)}
+# One colour for each kind of space.
+SPACE_COLORS = {
+    "parliament": (158, 82, 58),
+    "rally": (196, 118, 20),
+    "headline": (74, 74, 78),
+    "lobby": (134, 100, 34),
+    "scandal": TAPE,
+    "debate": (32, 98, 142),
+    "session": (40, 104, 76),
+    "inquiry": STAMP,
+    "long_grass": (70, 120, 42),
+    "resort": (16, 122, 126),
+    "commission": (96, 44, 116),
+}
+# The veil over the board behind a full-page overlay: each colour is
+# multiplied by this many 255ths.
+DIM_LEVEL = 96
+
+# ---------------------------------------------------------------------------
+# Files
+# ---------------------------------------------------------------------------
+def _user_save_dir() -> Path:
+    """Return the per-user folder used for saves, statistics and options."""
+
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return Path(base) / "The Long Grass"
+
+
+SAVE_DIR = _user_save_dir()
+SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable game
+STATS_PATH = SAVE_DIR / "stats.json"          # games played and won
+OPTIONS_PATH = SAVE_DIR / "options.json"      # sound, fullscreen and the debate clock
