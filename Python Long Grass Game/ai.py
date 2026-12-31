@@ -33,10 +33,13 @@ from parliament import Holder
 from settings import (
     ASSETS_PER_CRORE,
     BIG_RALLY_BONUS,
+    BILL_GRUDGE,
     BREAKS_BEFORE_WALKOUT,
     CABINET_POSTS,
     CONSCIENCE_GAIN,
     COURT_COST,
+    DEBATE_AWARDS,
+    DEBATE_MARKS,
     DEBATE_QUESTIONS,
     DEBATE_REFUSAL_LOSS,
     DENY_BASE,
@@ -56,6 +59,7 @@ from settings import (
     PARLIAMENT_ALLOWANCE,
     POACH_BASE,
     POACH_COST,
+    POACH_LEAK,
     POACH_SUCCESS,
     POPULIST_AYE,
     POPULIST_ECONOMY,
@@ -556,7 +560,7 @@ class Mind:
     def _if_reform_passes(self, card: BillCard, mover: int, choice: str) -> float:
         """A better economy helps those in office; the mover pays for it in one region."""
 
-        price = self._support(card.regions[0], -1) if mover == self.me.index else 0.0
+        price = self._support(card.regions[0], -BILL_GRUDGE) if mover == self.me.index else 0.0
         return self._economy(REFORM_ECONOMY) + price
 
     def _if_sell_off_passes(self, card: BillCard, mover: int, choice: str) -> float:
@@ -566,7 +570,7 @@ class Mind:
         lost_income = self._money(self.game.posts_of(self.me.index) / ASSETS_PER_CRORE * years)
         cash = self._money(SELL_OFF_FUNDS)
         if mover == self.me.index:
-            return cash + self._support(card.regions[0], -1) - lost_income
+            return cash + self._support(card.regions[0], -BILL_GRUDGE) - lost_income
         return -cash * self._rivalry(self.game.players[mover]) - lost_income
 
     def _if_money_passes(self, card: BillCard, mover: int, choice: str) -> float:
@@ -665,7 +669,7 @@ class Mind:
         # They count twice if they used to vote for the other side.
         across = game.in_office(target) != game.in_office(self.me.index)
         worth = works * self._intrigue(moved=members * (1 + across))
-        exposed = self._points(scandal_loss(WORST_NEW_SCANDAL - 1)) / 6
+        exposed = self._points(scandal_loss(WORST_NEW_SCANDAL - 1)) * POACH_LEAK / 6
         return worth + self._promise("resort", self.me.deals, RESORT_PROMISE) - exposed - self._money(POACH_COST)
 
     def judge_water_grass(self, index: int) -> float:
@@ -715,12 +719,14 @@ class Mind:
     def _debate_hope(self) -> float:
         """The points of support this player expects from a debate.
 
-        An evasion scores 1. Of the other lines half answer the question
-        (-1) and half are gaffes (-2). The award is close to the score.
+        Of the lines that are not evasive half answer the question and half
+        are gaffes. The award is close to the score.
         """
 
         wit = self.profile.wit
-        return max(-4.0, min(4.0, DEBATE_QUESTIONS * (wit - 1.5 * (1 - wit))))
+        blunder = (DEBATE_MARKS["answer"] + DEBATE_MARKS["gaffe"]) / 2
+        score = DEBATE_QUESTIONS * (wit * DEBATE_MARKS["evasive"] + (1 - wit) * blunder)
+        return max(DEBATE_AWARDS[-1][1], min(DEBATE_AWARDS[0][1], score))
 
     def judge_join_debate(self, attend: bool) -> float:
         """Appear if that is likely to go better than staying away."""

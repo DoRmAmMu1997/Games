@@ -11,12 +11,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from settings import DEBATE_AWARDS
+from settings import DEBATE_AWARDS, DEBATE_MARKS
 
 LINE_KINDS = ("evasive", "answer", "gaffe")
-# What each reply adds to the score. "silence" is a question that nobody
-# answered in time, and "wisdom" a gaffe that a friendly panel misunderstood.
-MARKS = {"evasive": 1, "answer": -1, "gaffe": -2, "silence": -1, "wisdom": 1}
 
 
 @dataclass(frozen=True)
@@ -242,9 +239,9 @@ LOBBY_QUESTIONS = {
 
 
 def score(marks: Iterable[str]) -> int:
-    """Add up a performance from its marks (keys of ``MARKS``)."""
+    """Add up a performance from its marks (keys of ``DEBATE_MARKS``)."""
 
-    return sum(MARKS[mark] for mark in marks)
+    return sum(DEBATE_MARKS[mark] for mark in marks)
 
 
 def award(marks: Iterable[str]) -> int:

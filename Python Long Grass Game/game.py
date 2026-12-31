@@ -82,6 +82,7 @@ from parliament import Holder
 from settings import (
     ASSETS_PER_CRORE,
     BIG_RALLY_BONUS,
+    BILL_GRUDGE,
     BREAKS_BEFORE_WALKOUT,
     CABINET_POSTS,
     CAMPAIGN_COST,
@@ -119,6 +120,7 @@ from settings import (
     PM_SCRUTINY,
     POACH_BASE,
     POACH_COST,
+    POACH_LEAK,
     POACH_SUCCESS,
     POPULIST_AYE,
     POPULIST_ECONOMY,
@@ -134,6 +136,7 @@ from settings import (
     SEATS_PER_POST,
     SELL_OFF_FUNDS,
     STARTING_ECONOMY,
+    SUGGESTED_POSTS,
     TOLL,
     TOTAL_PLAYERS,
     TOTAL_YEARS,
@@ -693,7 +696,7 @@ class LongGrassGame:
         seat = self._require_formation().order[0]
         rivals = [player for player in self.players if player.index != seat and player.seats]
         invitations: list[dict[int, int]] = [{}]
-        invitations += [{rival.index: posts} for rival in rivals for posts in (3, 5)]
+        invitations += [{rival.index: posts} for rival in rivals for posts in SUGGESTED_POSTS]
         found = []
         for offers in invitations:
             blocs = self._blocs_for_majority(seat, offers)
@@ -863,7 +866,7 @@ class LongGrassGame:
             self._announce("resort", f"Nobody from {self.label(target)} checks in",
                            f"{self.label(player.index)} has the pool to itself.")
             self._emit("poach_fail")
-            if die == 1:
+            if die <= POACH_LEAK:
                 self._new_scandal(player)
             return
         moved = min(self.house()[target], POACH_BASE + self.rng.randint(1, 6))
@@ -1172,14 +1175,14 @@ class LongGrassGame:
         """The economy gains, and one region never forgives the mover."""
 
         self._change_economy(REFORM_ECONOMY)
-        self._change_support(mover, bill.regions[0], -1)
+        self._change_support(mover, bill.regions[0], -BILL_GRUDGE)
 
     def _pass_sell_off(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
         """Money now, and one public asset fewer for every ministry to live on."""
 
         mover.funds += SELL_OFF_FUNDS
         self.assets -= 1
-        self._change_support(mover, bill.regions[0], -1)
+        self._change_support(mover, bill.regions[0], -BILL_GRUDGE)
         self._fill_order_paper()
 
     def _pass_money(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:

@@ -60,6 +60,9 @@ MAX_GOODWILL = 3
 OFFICE_GOODWILL = 1
 # Proposals each party may make before the next one gets its chance.
 FORMATION_TRIES = 2
+# The posts that the engine's own suggestions offer a rival: a modest offer and
+# a generous one.
+SUGGESTED_POSTS = (3, 5)
 # Support lost by a party whose motion of no confidence fails.
 FAILED_MOTION_LOSS = 3
 # Support that a year in office costs, because voters tire of any government.
@@ -96,14 +99,18 @@ BIG_RALLY_BONUS = 1
 STARTING_RECOUNTS = 1
 MAX_RECOUNTS = 2
 # The resort: a die of at least POACH_SUCCESS moves POACH_BASE members plus
-# another die's worth.
+# another die's worth. With POACH_LEAK or less somebody talks to the press.
 POACH_SUCCESS = 4
 POACH_BASE = 5
+POACH_LEAK = 1
 
 # ---------------------------------------------------------------------------
 # Rules: the TV debate
 # ---------------------------------------------------------------------------
 DEBATE_QUESTIONS = 5
+# What each reply adds to the score. "silence" is a question that nobody
+# answered in time, and "wisdom" a gaffe that a friendly panel misunderstood.
+DEBATE_MARKS = {"evasive": 1, "answer": -1, "gaffe": -2, "silence": -1, "wisdom": 1}
 # Points of support for a debate score of at least so much, best first. Five
 # perfect evasions score 5; five gaffes score -10.
 DEBATE_AWARDS = ((4, 4), (2, 2), (0, 0), (-3, -2), (-99, -4))
@@ -143,6 +150,8 @@ POPULIST_NO = -1
 POPULIST_ECONOMY = -1
 REFORM_ECONOMY = 2
 SELL_OFF_FUNDS = 20
+# Support that whoever moved a reform or a sell-off loses in the region it upsets.
+BILL_GRUDGE = 1
 MONEY_BILL_PM = 12
 MONEY_BILL_PARTNER = 4
 # Support lost by whoever moved a bill that the House turned down.
@@ -230,12 +239,18 @@ NEWS_DELAY_MS = 1700
 # report on election night.
 DIVISION_MS = 3200
 REGION_COUNT_MS = 550
+# How long the dice tumble after a roll.
+DICE_MS = 420
 # How long a debate shows what the last line was worth.
 DEBATE_NOTE_MS = 1300
 # Tokens walk this many pixels a second.
 TOKEN_SPEED = 620
 # The debate clock: seconds for each question (None switches it off).
 DEBATE_CLOCKS: dict[str, int | None] = {"normal": 14, "relaxed": 28, "off": None}
+# The self-test (LONG_GRASS_AUTOTEST=1) plays this seeded game, one decision a
+# frame, and stops after at most this many frames.
+AUTOTEST_SEED = 11
+AUTOTEST_FRAMES = 3000
 
 # ---------------------------------------------------------------------------
 # Colours. Everything is paper on a teak desk: buff folders, green note sheets,
@@ -338,7 +353,7 @@ def swish(start: float, length: float, rate: float, volume: float) -> Note:
 # Pitches of the B flat major scale above B flat, for tokens on the move.
 HOP_SCALE = (70, 72, 74, 75, 77, 79)
 # When the two dice come to rest, in seconds; a little before the window's
-# dice do (``DICE_MS`` in main.py).
+# dice do (``DICE_MS`` above).
 DICE_LAND = 0.34
 _CROWD = [swish(0.0, 0.55, 2400.0, 0.12), swish(0.12, 0.6, 3300.0, 0.08), brass(65, 0.0, 0.1, 0.12),
           brass(70, 0.13, 0.3, 0.14)]

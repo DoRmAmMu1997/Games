@@ -116,6 +116,8 @@ class BillTests(unittest.TestCase):
                 if card.kind == "populist":
                     self.assertEqual(support, settings.POPULIST_MOVER * len(card.regions))
                     self.assertIn(f"+{settings.POPULIST_MOVER} for the mover", text)
+                if card.kind in ("reform", "sell_off"):
+                    self.assertIn(f"The mover loses {-support} support", text)
                 self.assertEqual(assets < 0, "public asset less" in text)
 
 

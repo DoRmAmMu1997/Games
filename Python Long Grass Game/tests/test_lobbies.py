@@ -29,7 +29,6 @@ import debate
 import settings
 from board_data import REGION_KEYS
 from cards import BILLS
-from debate import MARKS
 from game import LongGrassGame
 from lobbies import LOBBIES
 
@@ -182,7 +181,7 @@ class PerkTests(unittest.TestCase):
         for _ in range(2):
             game.answer_question(game.debate.orders[game.debate.index].index("gaffe"))
         self.assertEqual(game.debate.marks, ["wisdom", "gaffe"])
-        self.assertEqual(MARKS["wisdom"], MARKS["evasive"])
+        self.assertEqual(settings.DEBATE_MARKS["wisdom"], settings.DEBATE_MARKS["evasive"])
 
     def test_garland_makers_keep_campaigns_cheap(self) -> None:
         """Each further one this term costs a little more, but not as much more as everybody else pays."""

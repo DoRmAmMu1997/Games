@@ -47,6 +47,7 @@ from settings import (
     CABINET_POSTS,
     CAMPAIGN_STEP,
     COURT_COST,
+    DEBATE_AWARDS,
     DEBATE_QUESTIONS,
     DEBATE_REFUSAL_LOSS,
     EMPTY_SEAT,
@@ -63,6 +64,7 @@ from settings import (
     PAPER_SHADE,
     POACH_BASE,
     POACH_COST,
+    POACH_LEAK,
     POACH_SUCCESS,
     RALLY_COST,
     SCANDAL_LOSS,
@@ -220,7 +222,8 @@ def _debate_invite(game: LongGrassGame, player: PartyState) -> Sheet:
     furious = " The Panel Shows would never forgive you." if any(deal.key == "panel" for deal in player.lobbies) else ""
     return Sheet(player.index, "You are invited to a television debate",
                  f"{DEBATE_QUESTIONS} questions, live. The country is watching, and the point is not to answer.", (
-                     Choice("Go on air", ("join_debate", (True,)), "Win or lose up to 4 support."),
+                     Choice("Go on air", ("join_debate", (True,)),
+                            f"Win or lose up to {DEBATE_AWARDS[0][1]} support."),
                      Choice("Send your regrets", ("join_debate", (False,)),
                             f"Lose {DEBATE_REFUSAL_LOSS} support.{furious}")))
 
@@ -277,7 +280,7 @@ def _resort(game: LongGrassGame, player: PartyState) -> Sheet:
                     for holder in game.poach_targets(player))
     return Sheet(player.index, f"Whom do you invite to the resort, for {wording.crores(POACH_COST)}?",
                  f"On a roll of {POACH_SUCCESS} or more, {POACH_BASE + 1} to {POACH_BASE + 6} members change sides. "
-                 f"On a 1, somebody talks to the press.",
+                 f"On a {POACH_LEAK}, somebody talks to the press.",
                  (*targets, Choice("Nobody", ("poach", (None,)))), columns=2)
 
 

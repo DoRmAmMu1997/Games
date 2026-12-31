@@ -537,7 +537,7 @@ class RecipeTests(unittest.TestCase):
     def test_the_dice_are_heard_while_they_tumble(self) -> None:
         """The last clack comes before the window lets the token walk."""
 
-        self.assertLess(settings.DICE_LAND * 1000, main.DICE_MS)
+        self.assertLess(settings.DICE_LAND * 1000, settings.DICE_MS)
 
     def test_cooldowns_name_real_sounds(self) -> None:
         """A cooldown for a sound that does not exist would be a typo."""
@@ -598,7 +598,7 @@ class ShellSoundTests(WindowTestCase):
         click(app, ("roll", ()))
         app._update(0)
         self.assertEqual([name for name in heard if name != "click"], ["roll"])
-        app._update(main.DICE_MS)
+        app._update(settings.DICE_MS)
         click(app, ("choose_die", (0,)))
         news = app._news_shown()
         app._update(0)

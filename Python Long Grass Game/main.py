@@ -58,9 +58,12 @@ from models import Bulletin
 from parliament import Holder
 from settings import (
     AI_DELAY_MS,
+    AUTOTEST_FRAMES,
+    AUTOTEST_SEED,
     COURT_COST,
     DEBATE_CLOCKS,
     DEBATE_NOTE_MS,
+    DICE_MS,
     DIVISION_MS,
     FPS,
     ICON_FILE,
@@ -103,14 +106,8 @@ NEWS_ICONS = {
 WELCOME = Bulletin("parliament", "The House is empty", "Elections are due. Everybody has promised everything.")
 WELCOME_BACK = Bulletin("parliament", "The House resumes", "Nobody has noticed that you were away.")
 COUNTING = Bulletin("election", "The votes are being counted", "Every party is confident. That is not a good sign.")
-# How long the dice tumble after a roll, in milliseconds.
-DICE_MS = 420
 # The buttons that the space bar may press: roll the dice, close the results, close the help page.
 SPACE_KEYS = (("roll", ()), "seen_results", "back")
-# The self-test plays this seeded game, one decision a frame, and stops after
-# at most this many frames.
-AUTOTEST_SEED = 11
-AUTOTEST_FRAMES = 3000
 
 
 # --------------------------------------------------------------------------

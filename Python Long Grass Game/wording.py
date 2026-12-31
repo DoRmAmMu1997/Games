@@ -11,6 +11,7 @@ from cards import SCANDALS, BillCard
 from game import LongGrassGame
 from lobbies import LOBBIES
 from settings import (
+    BILL_GRUDGE,
     DEBATE_QUESTIONS,
     DEBATE_REFUSAL_LOSS,
     INQUIRY_LOSS,
@@ -138,9 +139,9 @@ def bill_effect(card: BillCard) -> str:
         return (f"Support in {places}: +{POPULIST_MOVER} for the mover, +{POPULIST_AYE} for every other aye, "
                 f"{POPULIST_NO} for a no. The economy loses {-POPULIST_ECONOMY}.")
     if card.kind == "reform":
-        return f"The economy gains {REFORM_ECONOMY}. The mover loses 1 support in {places}."
+        return f"The economy gains {REFORM_ECONOMY}. The mover loses {BILL_GRUDGE} support in {places}."
     return (f"{crores(SELL_OFF_FUNDS)} for the mover, and one public asset less for ministries to live on. "
-            f"The mover loses 1 support in {places}.")
+            f"The mover loses {BILL_GRUDGE} support in {places}.")
 
 
 def lobby_mood(game: LongGrassGame, seat: int, key: str) -> str:
