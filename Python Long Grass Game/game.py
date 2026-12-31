@@ -14,14 +14,22 @@ never break the rules. ``options()`` lists everything that is allowed.
 ===============  =====================================================
 ``awaiting``     the answer
 ===============  =====================================================
+``draft``        ``pick_lobby``
 ``recount``      ``accept_result`` or ``demand_recount``
 ``formation``    ``propose_government`` or ``pass_formation``
 ``invitation``   ``answer_invitation``
 ``pre_roll``     ``roll``
 ``choose_die``   ``choose_die``
 ``rally``        ``hold_rally``
+``scandal``      ``respond_scandal``
+``debate_invite``  ``join_debate``
+``debate``       ``answer_question``
+``lobby``        ``sign_lobby``
+``session``      ``table_bill``
+``inquiry``      ``open_inquiry``
 ``resort``       ``poach``
-``action``       ``campaign``, ``court``, ``move_no_confidence``, ``save_money``
+``action``       ``campaign``, ``court``, ``table_bill``, ``water_grass``,
+                 ``move_no_confidence``, ``save_money``
 ``vote``         ``cast_vote``
 ``game_over``    nothing: the game has ended
 ===============  =====================================================
@@ -39,41 +47,88 @@ from __future__ import annotations
 
 import random
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict
+from typing import Any
 
 import parliament
-from board_data import BLOCS, CORNERS, MAJORITY, PARTIES, REGION_KEYS, SPACES, region_name
-from models import Bulletin, Formation, Government, PartyState, Vote, VoteRecord
+from board_data import BLOCS, CORNERS, MAJORITY, PARTIES, REGION_KEYS, SPACES, TOTAL_SEATS, region_name
+from cards import BILLS, HEADLINES, SCANDALS, BillCard, Deck, HeadlineCard, describe
+from debate import LINE_KINDS, LOBBY_QUESTIONS, QUESTIONS, Question, award
+from lobbies import LOBBIES, wanted_vote
+from models import (
+    Bulletin,
+    BuriedFile,
+    Debate,
+    Formation,
+    Government,
+    LobbyDeal,
+    PartyState,
+    Scandal,
+    Vote,
+    VoteRecord,
+)
 from parliament import Holder
 from settings import (
     ASSETS_PER_CRORE,
     BIG_RALLY_GAIN,
+    BREAKS_BEFORE_WALKOUT,
     CABINET_POSTS,
     CAMPAIGN_COST,
     CAMPAIGN_GAIN,
+    CONSCIENCE_GAIN,
     COURT_COST,
+    DEBATE_QUESTIONS,
+    DEBATE_REFUSAL_LOSS,
+    DENY_BASE,
+    DIGGERS_FUNDS,
     FAILED_MOTION_LOSS,
     FORMATION_TRIES,
+    GARLAND_PROMISE,
+    GIFTS_GAIN,
+    INQUIRY_LOSS,
+    KICK_COST,
+    KURSI_RELIEF,
+    LOBBY_TEA,
+    LOST_BILL_LOSS,
+    MAX_ECONOMY,
     MAX_GOODWILL,
+    MAX_LOBBIES,
     MAX_RECOUNTS,
+    MAX_SEVERITY,
     MAX_SUPPORT,
+    MONEY_BILL_PARTNER,
+    MONEY_BILL_PM,
     MONTHS_PARTNER,
     MONTHS_PM,
     OFFICE_GOODWILL,
+    ORDER_PAPER,
     PARLIAMENT_ALLOWANCE,
     POACH_BASE,
     POACH_COST,
     POACH_SUCCESS,
+    POPULIST_AYE,
+    POPULIST_ECONOMY,
+    POPULIST_MOVER,
+    POPULIST_NO,
     PUBLIC_ASSETS,
     RALLY_COST,
     RALLY_GAIN,
+    REFORM_ECONOMY,
+    RESORT_PROMISE,
     SAVE_GAIN,
+    SCANDAL_LOSS,
     SEATS_PER_CRORE,
     SEATS_PER_POST,
+    SELL_OFF_FUNDS,
     STARTING_ECONOMY,
+    TOLL,
     TOTAL_PLAYERS,
     TOTAL_YEARS,
+    WALKOUT_FUNDS,
+    WATER_COST,
     WEARINESS_PARTNER,
     WEARINESS_PM,
+    WORST_NEW_SCANDAL,
     YEARLY_FUNDS,
     YEARS_PER_TERM,
 )
@@ -87,6 +142,12 @@ VOTES = {"aye": 1, "no": -1, "abstain": 0}
 # Lines of history kept for the log panel.
 LOG_LINES = 60
 
+# Saves carry this number, so a future format change can upgrade old saves
+# instead of guessing at them.
+SAVE_VERSION = 1
+# No real game gets near this many crores; a save that claims more is damaged.
+MOST_FUNDS = 100_000
+
 
 class LongGrassGame:
     """One whole game: the state, and every action that changes it.
@@ -99,7 +160,12 @@ class LongGrassGame:
     - ``government``: who governs. It is None only while one is being formed.
     - ``year``: 0 to 14. An election is held before years 0, 5 and 10.
     - ``economy`` (0 to 10) and ``assets`` (what is left to sell).
-    - ``formation``, ``vote``: the process under way, if there is one.
+    - ``deals`` and ``market``: the lobbies dealt at the start, and those that
+      nobody has signed.
+    - ``order_paper``: the bills lying open, as numbers in ``cards.BILLS``.
+    - ``long_grass``: scandals that were kicked there and have not come back yet.
+    - ``formation``, ``vote``, ``scandal``, ``debate``: the process under way,
+      if there is one.
     - ``results``: the last election by region, for the results screen.
     - ``bulletin``, ``log``: the latest news, and the history of the game.
     - ``events``: sound-worthy moments since the window last looked.
@@ -107,7 +173,7 @@ class LongGrassGame:
 
     def __init__(self, table: list[tuple[str, bool, str]], seed: int | None = None,
                  ai_profile: str = "minister") -> None:
-        """Start a game with the opening election.
+        """Start a game with the lobby draft and the opening election.
 
         ``table`` lists four seats as (name, is human, party key); every party
         must be different. ``seed`` makes all luck repeatable.
@@ -135,19 +201,35 @@ class LongGrassGame:
         self._acting = 0
         self.dice = (0, 0)
         self.motion_used = False    # one motion of no confidence a year
+        self.bill_used = False      # one government bill a year (sessions are extra)
         self.snap_used = False      # one snap election a term
         self.election_count = 0
         self.results: dict[str, dict[Holder, int]] | None = None
         self._judged: frozenset[int] = frozenset()    # who was in office at the last election
 
+        lobbies = list(LOBBIES)
+        self.rng.shuffle(lobbies)
+        self.deals = list(zip(lobbies[::2], lobbies[1::2], strict=True))
+        self.market: list[str] = []
+        self.long_grass: list[BuriedFile] = []
+        self.scandal_deck = Deck(len(SCANDALS))
+        self.headline_deck = Deck(len(HEADLINES))
+        self.question_deck = Deck(len(QUESTIONS))
+        self.bill_deck = Deck(len(BILLS))
+        self.order_paper: list[int] = []
+        self._fill_order_paper()
+
         self.formation: Formation | None = None
+        self.scandal: Scandal | None = None
+        self.debate: Debate | None = None
         self.vote: Vote | None = None
         self.last_vote: VoteRecord | None = None
         self.bulletin: Bulletin | None = None
         self.log: list[str] = []
         self.events: list[str] = []
 
-        self.agenda: list[tuple] = [("election", False), *self._year_plan()]
+        drafts: list[tuple] = [("draft", seat) for seat in range(TOTAL_PLAYERS)]
+        self.agenda: list[tuple] = [*drafts, ("election", False), *self._year_plan()]
         self._advance()
 
     # ------------------------------------------------------------------
@@ -244,7 +326,8 @@ class LongGrassGame:
         """Return the crores a party will receive at the end of this year."""
 
         ministries = self.posts_of(player.index) * self.assets // ASSETS_PER_CRORE
-        return YEARLY_FUNDS + player.seats // SEATS_PER_CRORE + ministries
+        diggers = DIGGERS_FUNDS if self.has_perk(player, "diggers") else 0
+        return YEARLY_FUNDS + player.seats // SEATS_PER_CRORE + ministries + diggers
 
     def standings(self) -> list[PartyState]:
         """Return the players from first to last: by months in power, then seats, then money."""
@@ -261,7 +344,9 @@ class LongGrassGame:
         player = self.players[self._acting]
         state = self.awaiting
         found: list[Option] = []
-        if state == "recount":
+        if state == "draft":
+            found = [("pick_lobby", (key,)) for key in self.deals[player.index]]
+        elif state == "recount":
             found = [("accept_result", ()), *(("demand_recount", (region,)) for region in REGION_KEYS)]
         elif state == "formation":
             found = [("pass_formation", ()), *(("propose_government", plan) for plan in self.simple_coalitions())]
@@ -273,6 +358,18 @@ class LongGrassGame:
             found = [("choose_die", (0,)), ("choose_die", (1,))]
         elif state == "rally":
             found = [("hold_rally", (False,)), ("hold_rally", (True,))]
+        elif state == "scandal":
+            found = [("respond_scandal", (choice,)) for choice in self.scandal_choices()]
+        elif state == "debate_invite":
+            found = [("join_debate", (True,)), ("join_debate", (False,))]
+        elif state == "debate":
+            found = [("answer_question", (choice,)) for choice in (0, 1, 2, None)]
+        elif state == "lobby":
+            found = [("sign_lobby", (key,)) for key in (None, *self.lobby_offers(player))]
+        elif state == "session":
+            found = [("table_bill", (None,)), *(("table_bill", (index,)) for index in self.bills_for(player))]
+        elif state == "inquiry":
+            found = [("open_inquiry", (seat,)) for seat in range(TOTAL_PLAYERS) if seat != player.index]
         elif state == "resort":
             found = [("poach", (None,)), *(("poach", (target,)) for target in self.poach_targets(player))]
         elif state == "vote":
@@ -287,6 +384,8 @@ class LongGrassGame:
         found: list[Option] = [("save_money", ())]
         found += [("campaign", (region,)) for region in REGION_KEYS if self.can_campaign(player, region)]
         found += [("court", (bloc,)) for bloc in BLOCS if self.can_court(player, bloc)]
+        found += [("table_bill", (index,)) for index in range(len(self.order_paper)) if self.can_table(player, index)]
+        found += [("water_grass", (index,)) for index in range(len(self.long_grass)) if self.can_water(player, index)]
         if self.can_move_motion(player):
             found.append(("move_no_confidence", ()))
         return found
@@ -339,6 +438,20 @@ class LongGrassGame:
                 return
             region = self.rng.choices(REGION_KEYS, weights=[table[key] for key in REGION_KEYS])[0]
             self._change_support(player, region, -1)
+
+    def _gain_support(self, player: PartyState, points: int) -> None:
+        """Give points one at a time in random regions that have room for them."""
+
+        for _ in range(points):
+            open_regions = [region for region in REGION_KEYS if player.support[region] < MAX_SUPPORT]
+            if not open_regions:
+                return
+            self._change_support(player, self.rng.choice(open_regions), 1)
+
+    def _change_economy(self, points: int) -> None:
+        """Move the economy up or down, staying within 0 and 10."""
+
+        self.economy = max(0, min(MAX_ECONOMY, self.economy + points))
 
     # ------------------------------------------------------------------
     # Elections
@@ -423,7 +536,7 @@ class LongGrassGame:
         if formation.fallen and not self.snap_used:
             self.snap_used = True
             self.formation = None
-            self.agenda.insert(0, ("election", True))
+            self.agenda[:0] = [("dig",), ("election", True)]
             return False
         largest = max(self.players, key=lambda player: player.seats)
         self._install(Government(largest.index))
@@ -615,6 +728,8 @@ class LongGrassGame:
         player = self.players[self.current]
         for _ in range(steps):
             player.position = (player.position + 1) % len(SPACES)
+            if player.position in CORNERS:
+                self._pay_toll(player)
             if player.position == CORNERS[0]:
                 player.funds += PARLIAMENT_ALLOWANCE
                 self._note(f"{self.label(player.index)} draws its allowance (+{PARLIAMENT_ALLOWANCE})")
@@ -629,14 +744,17 @@ class LongGrassGame:
         """
 
         player = self.players[self.current]
-        space = SPACES[player.position]
-        handler = getattr(self, f"_land_{space.kind}", None)
-        return handler(player) if handler is not None else False
+        return getattr(self, f"_land_{SPACES[player.position].kind}")(player)
+
+    def _land_parliament(self, player: PartyState) -> bool:
+        """Parliament: the allowance was paid on the way in, and nothing else happens here."""
+
+        return False
 
     def _land_rally(self, player: PartyState) -> bool:
         """A rally: a small one is free, a big one costs money."""
 
-        if player.funds >= RALLY_COST:
+        if player.funds >= self.campaign_price(player, RALLY_COST):
             return self._wait("rally", player.index)
         self._rally(player, big=False)
         return False
@@ -658,7 +776,8 @@ class LongGrassGame:
         assert region is not None, "every rally space has a region"
         gain = BIG_RALLY_GAIN if big else RALLY_GAIN
         if big:
-            player.funds -= RALLY_COST
+            player.funds -= self.campaign_price(player, RALLY_COST)
+        player.campaigns += 1
         self._change_support(player, region, gain)
         self._note(f"{self.label(player.index)} rallies in the {region_name(region)} (+{gain})")
         self._emit("rally")
@@ -698,10 +817,15 @@ class LongGrassGame:
         """Pay for the rooms and roll to see who checks in."""
 
         player.funds -= POACH_COST
-        if self.rng.randint(1, 6) < POACH_SUCCESS:
+        player.deals += 1
+        discreet = self.has_perk(player, "resort")
+        die = self.rng.randint(1, 6)
+        if die < POACH_SUCCESS - discreet:
             self._announce("resort", f"Nobody from {self.label(target)} checks in",
                            f"{self.label(player.index)} pays for the rooms anyway.")
             self._emit("poach_fail")
+            if die == 1 and not discreet:
+                self._new_scandal(player)
             return
         moved = min(self.house()[target], POACH_BASE + self.rng.randint(1, 6))
         if isinstance(target, str):
@@ -724,7 +848,13 @@ class LongGrassGame:
     def can_campaign(self, player: PartyState, region: str) -> bool:
         """True if the player can afford a campaign and the region has room for more support."""
 
-        return player.funds >= CAMPAIGN_COST and player.support.get(region, MAX_SUPPORT) < MAX_SUPPORT
+        return (player.funds >= self.campaign_price(player, CAMPAIGN_COST)
+                and player.support.get(region, MAX_SUPPORT) < MAX_SUPPORT)
+
+    def campaign_price(self, player: PartyState, price: int) -> int:
+        """Return what a campaign or a big rally costs this player: half with garlands."""
+
+        return price // 2 if self.has_perk(player, "garland") else price
 
     def campaign(self, region: str) -> bool:
         """Spend money to win support in one region."""
@@ -732,7 +862,8 @@ class LongGrassGame:
         player = self.players[self._acting]
         if self.awaiting != "action" or not self.can_campaign(player, region):
             return False
-        player.funds -= CAMPAIGN_COST
+        player.funds -= self.campaign_price(player, CAMPAIGN_COST)
+        player.campaigns += 1
         self._change_support(player, region, CAMPAIGN_GAIN)
         self._note(f"{self.label(player.index)} campaigns in the {region_name(region)} (+{CAMPAIGN_GAIN})")
         self._emit("campaign")
@@ -752,6 +883,7 @@ class LongGrassGame:
         if self.awaiting != "action" or not self.can_court(player, bloc):
             return False
         player.funds -= COURT_COST
+        player.deals += 1
         self.goodwill[bloc][player.index] += 1
         self._note(f"{self.label(player.index)} has tea with {self.label(bloc)}")
         self._emit("court")
@@ -792,12 +924,12 @@ class LongGrassGame:
         self._open_vote("motion", player.index, {player.index: "aye", self.government.pm: "no"})
         return True
 
-    def _open_vote(self, kind: str, mover: int, votes: dict[Holder, str]) -> None:
+    def _open_vote(self, kind: str, mover: int, votes: dict[Holder, str], bill: int | None = None) -> None:
         """Start a vote. Seats already in ``votes`` are not asked; the rest vote in turn after the mover."""
 
         after = [(mover + place) % TOTAL_PLAYERS for place in range(1, TOTAL_PLAYERS)]
         self.vote = Vote(kind, mover, votes,
-                         [seat for seat in after if seat not in votes and self.players[seat].seats])
+                         [seat for seat in after if seat not in votes and self.players[seat].seats], bill)
         self.agenda.insert(0, ("vote",))
         self._advance()
 
@@ -850,8 +982,12 @@ class LongGrassGame:
         house = self.house()
         votes = dict(vote.votes)
         votes.update((bloc, self.bloc_vote(bloc, vote.votes)) for bloc in BLOCS if self.bloc_seats[bloc])
-        self.last_vote = VoteRecord(vote.kind, "No confidence", votes, parliament.tally(votes, house))
-        self._settle_motion(vote.mover, self.last_vote)
+        title = "No confidence" if vote.bill is None else BILLS[vote.bill].title
+        self.last_vote = VoteRecord(vote.kind, title, votes, parliament.tally(votes, house))
+        if vote.bill is None:
+            self._settle_motion(vote.mover, self.last_vote)
+        else:
+            self._settle_bill(self.players[vote.mover], BILLS[vote.bill], self.last_vote)
 
     def _settle_motion(self, mover: int, record: VoteRecord) -> None:
         """Bring the government down, or let the mover pay for failing."""
@@ -882,6 +1018,544 @@ class LongGrassGame:
         self.agenda.insert(0, ("form", first, fallen))
 
     # ------------------------------------------------------------------
+    # Bills
+    # ------------------------------------------------------------------
+    def _fill_order_paper(self) -> None:
+        """Lay out bills until three are open, leaving out sell-offs once nothing is left to sell."""
+
+        def sellable(bill: int) -> bool:
+            """Return False for a sell-off without anything to sell."""
+
+            return bool(self.assets) or BILLS[bill].kind != "sell_off"
+
+        self.order_paper = [bill for bill in self.order_paper if sellable(bill)]
+        while len(self.order_paper) < ORDER_PAPER:
+            bill = self.bill_deck.draw(self.rng)
+            if sellable(bill) and bill not in self.order_paper:
+                self.order_paper.append(bill)
+
+    def bills_for(self, player: PartyState) -> list[int]:
+        """Return the places on the order paper this player may use: money bills are the PM's alone."""
+
+        is_pm = self.government is not None and self.government.pm == player.index
+        return [index for index, bill in enumerate(self.order_paper)
+                if player.seats and (is_pm or BILLS[bill].kind != "money")]
+
+    def can_table(self, player: PartyState, index: int) -> bool:
+        """True if the player may table this bill as their action: only the PM, once a year."""
+
+        is_pm = self.government is not None and self.government.pm == player.index
+        return is_pm and not self.bill_used and index in self.bills_for(player)
+
+    def _land_session(self, player: PartyState) -> bool:
+        """A session of Parliament: anybody may table a bill."""
+
+        return bool(self.bills_for(player)) and self._wait("session", player.index)
+
+    def table_bill(self, index: int | None) -> bool:
+        """Bring a bill from the order paper to a vote. In a session, None passes up the chance."""
+
+        player = self.players[self._acting]
+        if self.awaiting == "session" and index is None:
+            self._advance()
+            return True
+        allowed = {"session": index in self.bills_for(player),
+                   "action": index is not None and self.can_table(player, index)}
+        if index is None or not allowed.get(self.awaiting, False):
+            return False
+        self.bill_used = self.bill_used or self.awaiting == "action"
+        bill = self.order_paper.pop(index)
+        self._fill_order_paper()
+        self._note(f"{self.label(player.index)} tables {BILLS[bill].title}")
+        self._emit("bill")
+        self._open_vote("bill", player.index, {player.index: "aye"}, bill)
+        return True
+
+    def lobby_wishes(self, kind: str) -> dict[int, tuple[str, str]]:
+        """Return whose lobby expects which vote on a kind of bill: {seat: (lobby, "aye" or "no")}."""
+
+        wishes = {}
+        for player in self.players:
+            for deal in player.lobbies:
+                wanted = wanted_vote(deal.key, kind)
+                if wanted is not None:
+                    wishes[player.index] = (deal.key, wanted)
+        return wishes
+
+    def _settle_bill(self, mover: PartyState, bill: BillCard, record: VoteRecord) -> None:
+        """Carry out a bill or bury it, and see who disappointed a lobby."""
+
+        ayes, noes = record.tally.ayes, record.tally.noes
+        if record.tally.carried:
+            self._announce("vote", f"{bill.title} passes, {ayes} to {noes}", bill.text)
+            self._emit("vote_won")
+            getattr(self, f"_pass_{bill.kind}")(mover, bill, record.votes)
+        else:
+            self._announce("vote", f"{bill.title} is lost, {noes} to {ayes}", bill.text)
+            self._emit("vote_lost")
+            if bill.kind == "money":
+                self._government_falls("A government that loses a money bill cannot stay.")
+            else:
+                self._lose_support(mover, LOST_BILL_LOSS)
+        for seat, (key, wanted) in self.lobby_wishes(bill.kind).items():
+            said_aye = record.votes.get(seat) == "aye"
+            if seat in record.votes and said_aye != (wanted == "aye"):
+                self._break_string(self.players[seat], key)
+                self._gain_support(self.players[seat], CONSCIENCE_GAIN)
+
+    def _pass_populist(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
+        """Everybody who helped is popular in the bill's regions, and the economy pays."""
+
+        for player in self.players:
+            vote = votes.get(player.index)
+            gain = POPULIST_MOVER if player is mover else {"aye": POPULIST_AYE, "no": POPULIST_NO}.get(vote or "", 0)
+            gain += GIFTS_GAIN * self.has_perk(player, "gifts")
+            for region in bill.regions:
+                self._change_support(player, region, gain)
+        self._change_economy(POPULIST_ECONOMY)
+
+    def _pass_reform(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
+        """The economy gains, and one region never forgives the mover."""
+
+        self._change_economy(REFORM_ECONOMY)
+        self._change_support(mover, bill.regions[0], -1)
+
+    def _pass_sell_off(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
+        """Money now, and one public asset fewer for every ministry to live on."""
+
+        mover.funds += SELL_OFF_FUNDS
+        self.assets -= 1
+        self._change_support(mover, bill.regions[0], -1)
+        self._fill_order_paper()
+
+    def _pass_money(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
+        """The government pays itself."""
+
+        assert self.government is not None, "only a PM can bring a money bill"
+        mover.funds += MONEY_BILL_PM
+        for seat in self.government.partners:
+            self.players[seat].funds += MONEY_BILL_PARTNER
+
+    # ------------------------------------------------------------------
+    # Lobbies
+    # ------------------------------------------------------------------
+    def _step_draft(self, seat: int) -> bool:
+        """Offer a player the two lobbies they were dealt."""
+
+        return self._wait("draft", seat)
+
+    def pick_lobby(self, key: str) -> bool:
+        """Keep one of the two lobbies dealt at the start; the other goes on offer."""
+
+        if self.awaiting != "draft" or key not in self.deals[self._acting]:
+            return False
+        self.players[self._acting].lobbies.append(LobbyDeal(key))
+        self.market += [other for other in self.deals[self._acting] if other != key]
+        self._note(f"{self.label(self._acting)} signs the {LOBBIES[key].name}")
+        self._emit("lobby")
+        self._advance()
+        return True
+
+    def has_perk(self, player: PartyState, key: str) -> bool:
+        """True if the player has signed this lobby and it is not sulking."""
+
+        return any(deal.key == key and deal.upset_until < self.year for deal in player.lobbies)
+
+    def lobby_offers(self, player: PartyState) -> list[str]:
+        """Return the lobbies this player could sign: those on offer, and rivals' upset ones."""
+
+        if len(player.lobbies) >= MAX_LOBBIES:
+            return []
+        upset = [deal.key for rival in self.players if rival is not player
+                 for deal in rival.lobbies if deal.upset_until >= self.year]
+        return [*self.market, *upset]
+
+    def _land_lobby(self, player: PartyState) -> bool:
+        """A quiet word with a lobby, or only tea if there is nobody to sign."""
+
+        if self.lobby_offers(player):
+            return self._wait("lobby", player.index)
+        player.funds += LOBBY_TEA
+        self._note(f"{self.label(player.index)} is given tea and a small donation (+{LOBBY_TEA})")
+        self._emit("funds")
+        return False
+
+    def sign_lobby(self, key: str | None) -> bool:
+        """Sign a lobby that is on offer or unhappy with a rival; None declines."""
+
+        player = self.players[self._acting]
+        if self.awaiting != "lobby" or (key is not None and key not in self.lobby_offers(player)):
+            return False
+        if key is not None:
+            self.market = [other for other in self.market if other != key]
+            for rival in self.players:
+                rival.lobbies = [deal for deal in rival.lobbies if deal.key != key]
+            self._add_lobby(player, key)
+            self._note(f"{self.label(player.index)} signs the {LOBBIES[key].name}")
+            self._emit("lobby")
+        self._advance()
+        return True
+
+    def _add_lobby(self, player: PartyState, key: str) -> None:
+        """Give a player a lobby whose promises count from the next full term."""
+
+        player.lobbies.append(LobbyDeal(key, since_term=self.year // YEARS_PER_TERM + 1))
+
+    def _break_string(self, player: PartyState, key: str) -> None:
+        """A promise to a lobby was broken: it sulks, or after the second time walks out."""
+
+        deal = next(deal for deal in player.lobbies if deal.key == key)
+        deal.breaks += 1
+        if deal.breaks < BREAKS_BEFORE_WALKOUT:
+            deal.upset_until = self.year + 1
+            self._note(f"{self.label(player.index)} upsets the {LOBBIES[key].name}")
+            self._emit("lobby_upset")
+            return
+        player.lobbies.remove(deal)
+        taken = min(WALKOUT_FUNDS, player.funds)
+        player.funds -= taken
+        # There are eight lobbies and three rivals with room for three each, so
+        # somebody always has a free place.
+        after = [self.players[(player.index + place) % TOTAL_PLAYERS] for place in range(1, TOTAL_PLAYERS)]
+        host = min((rival for rival in after if len(rival.lobbies) < MAX_LOBBIES),
+                   key=lambda rival: len(rival.lobbies))
+        self._add_lobby(host, key)
+        self._announce("lobby", f"The {LOBBIES[key].name} walks out",
+                       f"It leaves {self.label(player.index)} for {self.label(host.index)}"
+                       + (f" and takes Rs {taken} cr along." if taken else "."))
+        self._emit("lobby_walkout")
+
+    def _check_term_promises(self, player: PartyState) -> None:
+        """At the end of a term, see whether the garland makers and the resort owners got enough."""
+
+        term = self.year // YEARS_PER_TERM
+        kept = {"garland": player.campaigns >= GARLAND_PROMISE, "resort": player.deals >= RESORT_PROMISE}
+        for deal in list(player.lobbies):
+            if deal.since_term <= term and not kept.get(deal.key, True):
+                self._break_string(player, deal.key)
+
+    def _pay_toll(self, player: PartyState) -> None:
+        """At a corner, pay the rival whose lobby runs the toll plaza."""
+
+        for owner in self.players:
+            if owner is not player and self.has_perk(owner, "toll"):
+                fee = min(TOLL, player.funds)
+                player.funds -= fee
+                owner.funds += fee
+                self._note(f"{self.label(player.index)} pays {self.label(owner.index)} a toll ({fee})")
+                self._emit("toll")
+
+    # ------------------------------------------------------------------
+    # Scandals and the long grass
+    # ------------------------------------------------------------------
+    def _land_scandal(self, player: PartyState) -> bool:
+        """Something has come out."""
+
+        self._new_scandal(player)
+        return False
+
+    def _new_scandal(self, player: PartyState) -> None:
+        """Draw a scandal. Each lobby after the first makes it worse, because somebody asks who paid."""
+
+        card = self.scandal_deck.draw(self.rng)
+        severity = SCANDALS[card].severity + max(0, len(player.lobbies) - 1)
+        self.agenda.insert(0, ("scandal", player.index, card, min(WORST_NEW_SCANDAL, severity), False))
+
+    def _step_scandal(self, seat: int, card: int, severity: int, dug_up: bool) -> bool:
+        """Confront a party with a scandal."""
+
+        self.scandal = Scandal(seat, card, severity, dug_up)
+        origin = "Dug up from the long grass. " if dug_up else ""
+        self._announce("scandal", f"{self.label(seat)}: {SCANDALS[card].title}", origin + SCANDALS[card].text)
+        self._emit("scandal")
+        return self._wait("scandal", seat)
+
+    def _require_scandal(self) -> Scandal:
+        """Return the open scandal, on code paths that only run during one."""
+
+        assert self.scandal is not None, "there is no scandal"
+        return self.scandal
+
+    def deny_needs(self) -> int:
+        """Return the lowest die that makes denying the open scandal work."""
+
+        return self._require_scandal().severity + DENY_BASE
+
+    def kick_price(self) -> int:
+        """Return the crores it takes to kick the open scandal into the long grass."""
+
+        return self._require_scandal().severity * KICK_COST
+
+    def predecessor(self, seat: int) -> int | None:
+        """Return the last other party that led a government, or None."""
+
+        return next((pm for pm in reversed(self.past_pms) if pm != seat), None)
+
+    def scandal_choices(self) -> list[str]:
+        """Return the answers open to the party in trouble."""
+
+        scandal = self._require_scandal()
+        player = self.players[scandal.owner]
+        before = self.predecessor(scandal.owner)
+        choices = ["admit"]
+        if scandal.severity < MAX_SEVERITY:
+            choices.append("deny")
+        if (before is not None and self.in_office(scandal.owner) and not self.in_office(before)
+                and not player.blamed):
+            choices.append("blame")
+        if not scandal.dug_up and player.funds >= self.kick_price():
+            choices.append("kick")
+        return choices
+
+    def respond_scandal(self, choice: str) -> bool:
+        """Answer the open scandal: "admit", "deny", "blame" or "kick" it into the long grass."""
+
+        if self.awaiting != "scandal" or choice not in self.scandal_choices():
+            return False
+        scandal = self._require_scandal()
+        player = self.players[scandal.owner]
+        if choice == "deny" and self.rng.randint(1, 6) < self.deny_needs():
+            scandal.severity += 1
+            self._note(f"Nobody believes {self.label(player.index)}. It gets worse.")
+            self._emit("deny_fail")
+            return True
+        getattr(self, f"_answer_{choice}")(player, scandal)
+        self.scandal = None
+        self._advance()
+        return True
+
+    def _answer_admit(self, player: PartyState, scandal: Scandal) -> None:
+        """Own up. It costs support, and the kursi makers hate it."""
+
+        self._lose_support(player, scandal.severity * SCANDAL_LOSS)
+        self._note(f"{self.label(player.index)} admits it (-{scandal.severity * SCANDAL_LOSS})")
+        self._emit("admit")
+        if self.in_office(player.index) and any(deal.key == "kursi" for deal in player.lobbies):
+            self._break_string(player, "kursi")
+
+    def _answer_deny(self, player: PartyState, scandal: Scandal) -> None:
+        """The denial worked."""
+
+        self._note(f"{self.label(player.index)} denies it, and it works")
+        self._emit("deny_ok")
+
+    def _answer_blame(self, player: PartyState, scandal: Scandal) -> None:
+        """Share the damage with whoever governed before."""
+
+        before = self.predecessor(player.index)
+        assert before is not None, "blaming needs a predecessor"
+        total = scandal.severity * SCANDAL_LOSS
+        self._lose_support(player, total // 2)
+        self._lose_support(self.players[before], total - total // 2)
+        player.blamed = True
+        self._note(f"{self.label(player.index)} blames {self.label(before)}. Both suffer.")
+        self._emit("blame")
+
+    def _answer_kick(self, player: PartyState, scandal: Scandal) -> None:
+        """Pay to make the file disappear, for now."""
+
+        player.funds -= self.kick_price()
+        self.long_grass.append(BuriedFile(player.index, scandal.card, scandal.severity))
+        self._note(f"{self.label(player.index)} kicks it into the long grass")
+        self._emit("kick")
+
+    def _grow_grass(self) -> None:
+        """Every buried file gets worse with the years, half as fast with the paperwork union's help."""
+
+        for file in self.long_grass:
+            file.years += 1
+            slow = self.has_perk(self.players[file.owner], "paperwork")
+            if not slow or file.years % 2 == 0:
+                file.severity = min(MAX_SEVERITY, file.severity + 1)
+
+    def _dig_up(self, file: BuriedFile) -> None:
+        """Bring a file back into the light. Its owner has to answer at once."""
+
+        self.long_grass.remove(file)
+        self._emit("dig")
+        self.agenda.insert(0, ("scandal", file.owner, file.card, file.severity, True))
+
+    def _step_dig(self) -> bool:
+        """Before an election somebody finds the worst file in the long grass."""
+
+        if self.long_grass:
+            self._dig_up(max(self.long_grass, key=lambda file: file.severity))
+        return False
+
+    def _land_long_grass(self, player: PartyState) -> bool:
+        """The Long Grass: whoever walks here trips over a file, and it may be anybody's."""
+
+        if self.long_grass:
+            self._dig_up(self.rng.choice(self.long_grass))
+        else:
+            self._note(f"{self.label(player.index)} finds only grass in the long grass")
+        return False
+
+    def can_water(self, player: PartyState, index: int) -> bool:
+        """True if the player can afford to water the grass over this file, and it is theirs."""
+
+        return (player.funds >= WATER_COST and 0 <= index < len(self.long_grass)
+                and self.long_grass[index].owner == player.index)
+
+    def water_grass(self, index: int) -> bool:
+        """Water the long grass: one of your files gets harder to find, or is forgotten."""
+
+        player = self.players[self._acting]
+        if self.awaiting != "action" or not self.can_water(player, index):
+            return False
+        player.funds -= WATER_COST
+        file = self.long_grass[index]
+        file.severity -= 1
+        if not file.severity:
+            self.long_grass.pop(index)
+        self._note(f"{self.label(player.index)} waters the long grass")
+        self._emit("water")
+        self._advance()
+        return True
+
+    def _land_inquiry(self, player: PartyState) -> bool:
+        """The Inquiry Committee: this player chooses whom to investigate."""
+
+        return self._wait("inquiry", player.index)
+
+    def open_inquiry(self, target: int) -> bool:
+        """Investigate a rival: find their worst buried file, or at least embarrass them."""
+
+        if self.awaiting != "inquiry" or target == self._acting or target not in range(TOTAL_PLAYERS):
+            return False
+        files = [file for file in self.long_grass if file.owner == target]
+        name = self.label(target)
+        if files:
+            self._note(f"The inquiry into {name} finds something")
+            self._dig_up(max(files, key=lambda file: file.severity))
+        else:
+            self._announce("inquiry", f"The inquiry into {name} finds nothing", "Which looks suspicious.")
+            self._lose_support(self.players[target], INQUIRY_LOSS)
+            self._emit("inquiry")
+        self._advance()
+        return True
+
+    # ------------------------------------------------------------------
+    # News and debates
+    # ------------------------------------------------------------------
+    def _land_headline(self, player: PartyState) -> bool:
+        """Breaking news."""
+
+        card = HEADLINES[self.headline_deck.draw(self.rng)]
+        effects = ", ".join(describe(effect) for effect in card.effects)
+        self._announce("headline", card.title, f"{card.text} {effects}.")
+        self._emit("headline")
+        self._apply_headline(player, card)
+        return False
+
+    def _apply_headline(self, player: PartyState, card: HeadlineCard) -> None:
+        """Carry out a headline's effects; ``player`` is the "you" of the card."""
+
+        ranking = self.standings()
+        targets = {
+            "you": [player],
+            "government": [other for other in self.players if self.in_office(other.index)],
+            "opposition": [other for other in self.players if not self.in_office(other.index)],
+            "everyone": self.players,
+            "leader": ranking[:1],
+            "last": ranking[-1:],
+        }
+        for effect in card.effects:
+            if effect.what == "economy":
+                self._change_economy(effect.amount)
+            elif effect.what == "goodwill":
+                self._make_a_friend(player)
+            for target in targets[effect.who]:
+                if effect.what == "funds":
+                    target.funds = max(0, target.funds + effect.amount)
+                elif effect.what == "support":
+                    self._gain_support(target, max(0, effect.amount))
+                    self._lose_support(target, max(0, -effect.amount))
+
+    def _make_a_friend(self, player: PartyState) -> None:
+        """Let a random bloc like the player a little more."""
+
+        open_blocs = [bloc for bloc, seats in self.bloc_seats.items()
+                      if seats and self.goodwill[bloc][player.index] < MAX_GOODWILL]
+        if open_blocs:
+            self.goodwill[self.rng.choice(open_blocs)][player.index] += 1
+
+    def _land_debate(self, player: PartyState) -> bool:
+        """An invitation to a TV debate."""
+
+        return self._wait("debate_invite", player.index)
+
+    def join_debate(self, attend: bool) -> bool:
+        """Go on air, or refuse to appear."""
+
+        player = self.players[self._acting]
+        if self.awaiting != "debate_invite":
+            return False
+        if not attend:
+            self._lose_support(player, DEBATE_REFUSAL_LOSS)
+            self._note(f"{self.label(player.index)} refuses to appear (-{DEBATE_REFUSAL_LOSS})")
+            self._emit("debate_refused")
+            if any(deal.key == "panel" for deal in player.lobbies):
+                self._break_string(player, "panel")
+            self._advance()
+            return True
+        questions: list[int | str] = [self.question_deck.draw(self.rng) for _ in range(DEBATE_QUESTIONS)]
+        if player.lobbies:
+            questions[self.rng.randrange(DEBATE_QUESTIONS)] = self.rng.choice(player.lobbies).key
+        self.debate = Debate(questions, [self.rng.sample(LINE_KINDS, len(LINE_KINDS)) for _ in questions])
+        self._emit("debate")
+        self._wait("debate", player.index)
+        return True
+
+    def debate_questions(self) -> list[Question]:
+        """Return the questions of the debate under way."""
+
+        assert self.debate is not None, "nobody is on air"
+        return [LOBBY_QUESTIONS[key] if isinstance(key, str) else QUESTIONS[key] for key in self.debate.questions]
+
+    def debate_lines(self) -> tuple[Question, list[str]]:
+        """Return the question being asked and its three lines in the order they are shown."""
+
+        questions = self.debate_questions()
+        assert self.debate is not None, "nobody is on air"
+        question = questions[self.debate.index]
+        return question, [question.lines[kind] for kind in self.debate.orders[self.debate.index]]
+
+    def answer_question(self, choice: int | None) -> bool:
+        """Say one of the three lines (0 to 2), or None if time ran out."""
+
+        if self.awaiting != "debate" or choice not in (0, 1, 2, None):
+            return False
+        debate = self.debate
+        assert debate is not None, "nobody is on air"
+        player = self.players[self._acting]
+        mark = "silence" if choice is None else debate.orders[debate.index][choice]
+        if mark == "gaffe" and "forgiven" not in debate.marks and self.has_perk(player, "panel"):
+            mark = "forgiven"
+        debate.marks.append(mark)
+        debate.index += 1
+        self._emit(f"mark_{mark}")
+        if debate.index == len(debate.questions):
+            self._end_debate(player, debate)
+            self._advance()
+        return True
+
+    def _end_debate(self, player: PartyState, debate: Debate) -> None:
+        """Count what the evening was worth."""
+
+        points = award(debate.marks)
+        self._gain_support(player, max(0, points))
+        self._lose_support(player, max(0, -points))
+        self.debate = None
+        dodged = debate.marks.count("evasive")
+        verdict = ("The country has learnt nothing, and loved it." if points > 0
+                   else "The country has learnt something. It was not impressed." if points < 0
+                   else "Opinions differ on what was said, if anything was.")
+        self._announce("debate", f"{self.label(player.index)} dodges {dodged} of {len(debate.marks)} questions",
+                       f"{verdict} Support {points:+d}." if points else verdict)
+        self._emit("debate_over")
+
+    # ------------------------------------------------------------------
     # The calendar
     # ------------------------------------------------------------------
     def _step_year_end(self) -> bool:
@@ -893,27 +1567,40 @@ class LongGrassGame:
             player.funds += self.yearly_income(player)
             if player.index == government.pm:
                 player.months += MONTHS_PM
-                self._lose_support(player, WEARINESS_PM)
+                self._tire_voters(player, WEARINESS_PM)
             elif player.index in government.partners:
                 player.months += MONTHS_PARTNER
-                self._lose_support(player, WEARINESS_PARTNER)
+                self._tire_voters(player, WEARINESS_PARTNER)
+        self._grow_grass()
         self._note(f"Year {self.year + 1} ends: {self.label(government.pm)} was in power")
         self._emit("year_end")
+        if self.year + 1 == TOTAL_YEARS:
+            self.year += 1
+            return self._finish()
+        if (self.year + 1) % YEARS_PER_TERM == 0:
+            self._end_term()
         self.year += 1
         self.motion_used = False
-        if self.year == TOTAL_YEARS:
-            return self._finish()
-        if self.year % YEARS_PER_TERM == 0:
-            self._end_term()
+        self.bill_used = False
         self.agenda += self._year_plan()
         return False
 
-    def _end_term(self) -> None:
-        """Let old favours fade and call the next election."""
+    def _tire_voters(self, player: PartyState, points: int) -> None:
+        """Take the support that a year in office costs."""
 
+        self._lose_support(player, points - KURSI_RELIEF * self.has_perk(player, "kursi"))
+
+    def _end_term(self) -> None:
+        """Check the promises made for a term, let old favours fade, and call the next election."""
+
+        for player in self.players:
+            self._check_term_promises(player)
+            player.blamed = False
+            player.campaigns = 0
+            player.deals = 0
         self.snap_used = False
         self.goodwill = {bloc: [max(0, liking - 1) for liking in row] for bloc, row in self.goodwill.items()}
-        self.agenda.append(("election", False))
+        self.agenda += [("dig",), ("election", False)]
 
     def _finish(self) -> bool:
         """End the game after the last year."""
@@ -931,6 +1618,143 @@ class LongGrassGame:
     def to_dict(self) -> dict:
         """Return the whole game as plain data. Only the start of a turn can be saved."""
 
-        if self.awaiting != "pre_roll":
+        government = self.government
+        if self.awaiting != "pre_roll" or government is None:
             raise ValueError("Only the start of a turn can be saved.")
-        return {"year": self.year}
+        return {
+            "version": SAVE_VERSION,
+            "ai_profile": self.ai_profile,
+            "players": [asdict(player) for player in self.players],
+            "bloc_seats": dict(self.bloc_seats),
+            "goodwill": {bloc: list(row) for bloc, row in self.goodwill.items()},
+            "government": {
+                "pm": government.pm,
+                # JSON keys are always text.
+                "partners": {str(seat): posts for seat, posts in government.partners.items()},
+                "blocs": dict(government.blocs),
+            },
+            "past_pms": list(self.past_pms),
+            "economy": self.economy,
+            "assets": self.assets,
+            "year": self.year,
+            "current": self.current,
+            "motion_used": self.motion_used,
+            "bill_used": self.bill_used,
+            "snap_used": self.snap_used,
+            "election_count": self.election_count,
+            "market": list(self.market),
+            "order_paper": list(self.order_paper),
+            "decks": {name: list(deck.order) for name, deck in self._decks().items()},
+            "long_grass": [asdict(file) for file in self.long_grass],
+        }
+
+    def _decks(self) -> dict[str, Deck]:
+        """Return the four decks by the name they are saved under."""
+
+        return {"scandal": self.scandal_deck, "headline": self.headline_deck,
+                "question": self.question_deck, "bill": self.bill_deck}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> LongGrassGame:
+        """Rebuild a game from ``to_dict``'s data, waiting for the same player to roll.
+
+        Anything a real game could not have saved raises ValueError (or
+        KeyError or TypeError, where a part is missing or misshapen), so a
+        damaged file can never lead to a broken game.
+        """
+
+        if data["version"] != SAVE_VERSION:
+            raise ValueError(f"Unknown save version: {data['version']}")
+        game = cls([(str(saved["name"]), saved["is_human"] is True, saved["party"]) for saved in data["players"]],
+                   ai_profile=str(data["ai_profile"]))
+        for player, saved in zip(game.players, data["players"], strict=True):
+            _load_player(player, saved)
+        game.bloc_seats = {bloc: _whole(seats, 0, TOTAL_SEATS) for bloc, seats in data["bloc_seats"].items()}
+        if set(game.bloc_seats) != set(BLOCS) or sum(game.house().values()) != TOTAL_SEATS:
+            raise ValueError("The saved House is not full.")
+        game.goodwill = {bloc: [_whole(liking, 0, MAX_GOODWILL) for liking in data["goodwill"][bloc]] for bloc in BLOCS}
+        if any(len(row) != TOTAL_PLAYERS for row in game.goodwill.values()):
+            raise ValueError("Saved goodwill does not match the players.")
+        game.government = _load_government(data["government"])
+        game.past_pms = [_whole(seat, 0, TOTAL_PLAYERS - 1) for seat in data["past_pms"]]
+        game.economy = _whole(data["economy"], 0, MAX_ECONOMY)
+        game.assets = _whole(data["assets"], 0, PUBLIC_ASSETS)
+        game.year = _whole(data["year"], 0, TOTAL_YEARS - 1)
+        game.motion_used, game.bill_used, game.snap_used = (
+            data[name] is True for name in ("motion_used", "bill_used", "snap_used"))
+        game.election_count = _whole(data["election_count"], 1, TOTAL_YEARS * TOTAL_PLAYERS)
+        game.market = list(data["market"])
+        if sorted([*game.market, *(deal.key for player in game.players for deal in player.lobbies)]) != sorted(LOBBIES):
+            raise ValueError("Every lobby must be signed once or on offer.")
+        for name, deck in game._decks().items():
+            deck.order = _card_numbers(data["decks"][name], deck.size)
+        game.order_paper = _card_numbers(data["order_paper"], len(BILLS))
+        if len(game.order_paper) != ORDER_PAPER:
+            raise ValueError("The saved order paper is not full.")
+        game.long_grass = [
+            BuriedFile(_whole(saved["owner"], 0, TOTAL_PLAYERS - 1), _whole(saved["card"], 0, len(SCANDALS) - 1),
+                       _whole(saved["severity"], 1, MAX_SEVERITY), _whole(saved["years"], 0, TOTAL_YEARS))
+            for saved in data["long_grass"]
+        ]
+
+        current = _whole(data["current"], 0, TOTAL_PLAYERS - 1)
+        order = game.turn_order()
+        still_to_play = order[order.index(current) + 1:]
+        game.agenda = [*(("turn", seat) for seat in still_to_play), ("year_end",)]
+        game.log, game.events, game.bulletin, game.results = [], [], None, None
+        game._note("A saved game is resumed")
+        game._step_turn(current)
+        return game
+
+
+def _whole(value: Any, low: int, high: int) -> int:
+    """Return ``value`` if it is a whole number from ``low`` to ``high``; raise ValueError if not."""
+
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValueError(f"{value!r} should be a whole number from {low} to {high}.")
+    return value
+
+
+def _card_numbers(numbers: Any, size: int) -> list[int]:
+    """Return saved card numbers, checking that each exists and none appears twice."""
+
+    checked = [_whole(number, 0, size - 1) for number in numbers]
+    if len(set(checked)) != len(checked):
+        raise ValueError("The same card appears twice in a saved pile.")
+    return checked
+
+
+def _load_player(player: PartyState, saved: dict) -> None:
+    """Fill a fresh player with saved values, checking each."""
+
+    player.support = {region: _whole(saved["support"][region], 0, MAX_SUPPORT) for region in REGION_KEYS}
+    player.seats = _whole(saved["seats"], 0, TOTAL_SEATS)
+    player.funds = _whole(saved["funds"], 0, MOST_FUNDS)
+    player.months = _whole(saved["months"], 0, TOTAL_YEARS * MONTHS_PM)
+    player.position = _whole(saved["position"], 0, len(SPACES) - 1)
+    player.recounts = _whole(saved["recounts"], 0, MAX_RECOUNTS)
+    player.blamed = saved["blamed"] is True
+    player.campaigns = _whole(saved["campaigns"], 0, MOST_FUNDS)
+    player.deals = _whole(saved["deals"], 0, MOST_FUNDS)
+    player.lobbies = [
+        LobbyDeal(str(deal["key"]), _whole(deal["breaks"], 0, BREAKS_BEFORE_WALKOUT - 1),
+                  _whole(deal["upset_until"], -1, TOTAL_YEARS), _whole(deal["since_term"], 0, TOTAL_YEARS))
+        for deal in saved["lobbies"]
+    ]
+    if len(player.lobbies) > MAX_LOBBIES:
+        raise ValueError("A saved party has too many lobbies.")
+
+
+def _load_government(saved: dict) -> Government:
+    """Rebuild a government, checking its members and that its cabinet posts add up."""
+
+    government = Government(
+        _whole(saved["pm"], 0, TOTAL_PLAYERS - 1),
+        {_whole(int(seat), 0, TOTAL_PLAYERS - 1): _whole(posts, 1, CABINET_POSTS)
+         for seat, posts in saved["partners"].items()},
+        {bloc: _whole(posts, 1, CABINET_POSTS) for bloc, posts in saved["blocs"].items()},
+    )
+    given = sum(government.partners.values()) + sum(government.blocs.values())
+    if government.pm in government.partners or not set(government.blocs) <= set(BLOCS) or given >= CABINET_POSTS:
+        raise ValueError("The saved government is impossible.")
+    return government

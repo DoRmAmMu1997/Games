@@ -11,7 +11,7 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import finish_year, govern, make_game, new_game, set_house, settle, skip_to, to_action
+from table import finish_year, govern, make_game, new_house, set_house, settle, skip_to, to_action, vote
 
 import parliament
 import settings
@@ -25,7 +25,7 @@ class ElectionTests(unittest.TestCase):
     def test_the_game_opens_with_an_election(self) -> None:
         """All 543 seats are filled and seat 0 is asked first whether to accept."""
 
-        game = new_game()
+        game = new_house()
         self.assertEqual((game.awaiting, game.actor(), game.election_count), ("recount", 0, 1))
         self.assertEqual(sum(game.house().values()), TOTAL_SEATS)
         self.assertIsNone(game.government)
@@ -33,7 +33,7 @@ class ElectionTests(unittest.TestCase):
     def test_a_recount_draws_one_region_again(self) -> None:
         """Only that region changes, the House stays full, and the recount is used up."""
 
-        game = new_game()
+        game = new_house()
         assert game.results is not None
         before = {region: dict(result) for region, result in game.results.items()}
         with mock.patch.object(parliament, "SWING", 0.9):
@@ -48,12 +48,12 @@ class ElectionTests(unittest.TestCase):
     def test_a_party_without_recounts_is_not_asked(self) -> None:
         """Accepting keeps the recount for later; spending it means the next result just stands."""
 
-        game = new_game()
+        game = new_house()
         game.demand_recount("north")
         settle(game)
         for _ in range(settings.YEARS_PER_TERM):
             finish_year(game)
-        game = new_game()
+        game = new_house()
         game.demand_recount("north")
         while game.awaiting == "recount":
             game.accept_result()
@@ -87,7 +87,7 @@ class FormationTests(unittest.TestCase):
     def hung_house(self, seats: tuple[int, int, int, int] = (150, 120, 90, 60), **blocs: int) -> LongGrassGame:
         """Return a game in which seat 0's party has been asked to form a government."""
 
-        game = new_game()
+        game = new_house()
         while game.awaiting == "recount":
             game.accept_result()
         set_house(game, seats, blocs or {"tdp": 40, "jdu": 30, "bjd": 20})
@@ -197,6 +197,22 @@ class FormationTests(unittest.TestCase):
         self.assertTrue(game.is_minority())
         self.assertEqual(game.awaiting, "pre_roll")
 
+    def test_the_simple_coalitions_are_ready_to_propose(self) -> None:
+        """Each of the suggestions is legal as it stands, and one needs no rival if the blocs are enough."""
+
+        game = self.hung_house((200, 120, 80, 40), tdp=40, jdu=40, bjd=20)
+        suggestions = game.simple_coalitions()
+        self.assertGreaterEqual(len(suggestions), 4)
+        for blocs, offers in suggestions:
+            self.assertIsNone(game.proposal_error(blocs, offers))
+        self.assertIn({}, [offers for _blocs, offers in suggestions])
+
+    def test_a_government_needs_somebody_forming_it(self) -> None:
+        """Outside a formation no proposal makes sense, and nobody holds a post while there is no government."""
+
+        self.assertIsNotNone(make_game().proposal_error((), {}))
+        self.assertEqual(self.hung_house().posts_of(0), 0)
+
     def test_a_party_without_seats_is_never_asked(self) -> None:
         """Nor can it be invited."""
 
@@ -220,12 +236,6 @@ class MotionTests(unittest.TestCase):
         govern(game, 0, partners, blocs)
         to_action(game)
         return game
-
-    def vote(self, game: LongGrassGame, **votes: str) -> None:
-        """Cast the named seats' votes ("p2" is seat 2) in whatever order they are asked."""
-
-        while game.awaiting == "vote":
-            game.cast_vote(votes[f"p{game.actor()}"])
 
     def test_only_the_opposition_can_move_and_once_a_year(self) -> None:
         """Neither the PM nor a partner may, and a second motion must wait."""
@@ -255,7 +265,7 @@ class MotionTests(unittest.TestCase):
 
         game = self.ready()
         game.move_no_confidence()
-        self.vote(game, p2="aye", p3="aye")
+        vote(game, p2="aye", p3="aye")
         self.assertIsNone(game.government)
         asked = [game.actor()]
         while game.awaiting == "formation" and len(asked) < 4:
@@ -269,7 +279,7 @@ class MotionTests(unittest.TestCase):
         game = self.ready(blocs={"tdp": 4, "jdu": 3})
         before = sum(game.players[1].support.values())
         game.move_no_confidence()
-        self.vote(game, p2="abstain", p3="abstain")
+        vote(game, p2="abstain", p3="abstain")
         assert game.government is not None
         self.assertEqual(game.government.pm, 0)
         self.assertEqual(sum(game.players[1].support.values()), before - settings.FAILED_MOTION_LOSS)
@@ -280,7 +290,7 @@ class MotionTests(unittest.TestCase):
 
         game = self.ready(blocs={"tdp": 4, "jdu": 3})
         game.move_no_confidence()
-        self.vote(game, p2="aye", p3="abstain")
+        vote(game, p2="aye", p3="abstain")
         assert game.last_vote is not None
         self.assertEqual((game.last_vote.tally.ayes, game.last_vote.tally.noes), (210, 250))
 
@@ -290,7 +300,7 @@ class MotionTests(unittest.TestCase):
         game = self.ready(blocs={"tdp": 4, "jdu": 3})
         game.goodwill["tdp"] = [0, settings.MAX_GOODWILL, 0, 0]
         game.move_no_confidence()
-        self.vote(game, p2="abstain", p3="no")
+        vote(game, p2="abstain", p3="no")
         assert game.last_vote is not None and game.government is not None
         self.assertEqual(game.last_vote.votes["tdp"], "aye")
         self.assertEqual(game.last_vote.votes["jdu"], "no")
@@ -303,7 +313,7 @@ class MotionTests(unittest.TestCase):
         game = self.ready()
         game.goodwill["jdu"] = [2, 0, 0, 0]
         game.move_no_confidence()
-        self.vote(game, p2="abstain", p3="abstain")
+        vote(game, p2="abstain", p3="abstain")
         assert game.last_vote is not None
         self.assertEqual((game.last_vote.votes["jdu"], game.last_vote.votes["tdp"]), ("no", "abstain"))
 
@@ -312,7 +322,7 @@ class MotionTests(unittest.TestCase):
 
         game = self.ready(mover=2, partners={1: 3, 3: 1}, blocs={"tdp": 4, "jdu": 3})
         game.move_no_confidence()
-        self.vote(game, p1="no", p3="aye")
+        vote(game, p1="no", p3="aye")
         assert game.government is not None
         self.assertEqual(game.government.partners, {1: 3})
 
@@ -322,7 +332,7 @@ class MotionTests(unittest.TestCase):
         game = self.ready()
         elections, year = game.election_count, game.year
         game.move_no_confidence()
-        self.vote(game, p2="aye", p3="aye")
+        vote(game, p2="aye", p3="aye")
         for _ in range(4):
             game.pass_formation()
         self.assertEqual((game.election_count, game.awaiting), (elections + 1, "recount"))
@@ -334,11 +344,20 @@ class MotionTests(unittest.TestCase):
         game.current = 1
         to_action(game)
         game.move_no_confidence()
-        self.vote(game, p2="aye", p3="aye")
+        vote(game, p2="aye", p3="aye")
         settle(game)
         self.assertEqual(game.election_count, elections + 1)
         assert game.government is not None
         self.assertTrue(game.is_minority())
+
+    def test_a_motion_can_be_moved_again_next_year(self) -> None:
+        """The limit is one a year, not one a game."""
+
+        game = self.ready(blocs={"tdp": 4, "jdu": 3})
+        game.move_no_confidence()
+        vote(game, p2="abstain", p3="abstain")
+        finish_year(game)
+        self.assertFalse(game.motion_used)
 
     def test_votes_must_be_real_votes(self) -> None:
         """Anything but aye, no or abstain is ignored."""

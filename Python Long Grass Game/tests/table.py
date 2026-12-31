@@ -17,13 +17,16 @@ if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
 from board_data import BLOCS, TOTAL_SEATS
+from cards import BILLS
 from game import LongGrassGame
-from models import Government
+from models import Government, LobbyDeal
 
 PARTY_KEYS = ("bjp", "inc", "aap", "tmc")
 
-# What `settle` answers in each state it may have to pass through.
+# What `settle` answers in each state it may have to pass through. A lobby is
+# picked separately, because the answer depends on the deal.
 QUIET_ANSWERS = {
+    "scandal": ("respond_scandal", ("admit",)),
     "recount": ("accept_result", ()),
     "formation": ("pass_formation", ()),
     "invitation": ("answer_invitation", (False,)),
@@ -64,6 +67,15 @@ def new_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ..
     return LongGrassGame([(f"P{seat + 1}", seat in chosen, party) for seat, party in enumerate(parties)], seed=seed)
 
 
+def new_house(seed: int = 5) -> LongGrassGame:
+    """Return a game whose opening election has just been counted: every player has signed a lobby."""
+
+    game = new_game(seed=seed)
+    while game.awaiting == "draft":
+        game.pick_lobby(game.deals[game.actor()][0])
+    return game
+
+
 def settle(game: LongGrassGame) -> None:
     """Answer everything quietly until somebody may roll the dice.
 
@@ -71,15 +83,21 @@ def settle(game: LongGrassGame) -> None:
     """
 
     while game.awaiting != "pre_roll":
+        if game.awaiting == "draft":
+            game.pick_lobby(game.deals[game.actor()][0])
+            continue
         name, arguments = QUIET_ANSWERS[game.awaiting]
         getattr(game, name)(*arguments)
 
 
 def make_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ...] = PARTY_KEYS) -> LongGrassGame:
-    """Return a game in its first year, waiting for seat 0 to roll."""
+    """Return a game in its first year, waiting for seat 0 to roll, in which nobody has a lobby."""
 
     game = new_game(humans, seed, parties)
     settle(game)
+    for player in game.players:
+        game.market += [deal.key for deal in player.lobbies]
+        player.lobbies = []
     return game
 
 
@@ -105,6 +123,38 @@ def skip_to(game: LongGrassGame, seat: int) -> None:
 
     while (game.awaiting, game.current) != ("pre_roll", seat):
         game._advance()
+
+
+def sign(game: LongGrassGame, seat: int, *keys: str) -> None:
+    """Sign lobbies for a player, taking them from wherever they are now."""
+
+    for key in keys:
+        for player in game.players:
+            player.lobbies = [deal for deal in player.lobbies if deal.key != key]
+        game.market = [other for other in game.market if other != key]
+        game.players[seat].lobbies.append(LobbyDeal(key))
+
+
+def break_scandal(game: LongGrassGame, seat: int, severity: int = 1, dug_up: bool = False) -> None:
+    """Confront a player with a scandal of exactly this severity."""
+
+    game.agenda.insert(0, ("scandal", seat, 0, severity, dug_up))
+    game._advance()
+
+
+def table_bill(game: LongGrassGame, kind: str, title: str | None = None) -> int:
+    """Put a bill of this kind (or this very one) first on the order paper; return its number in ``BILLS``."""
+
+    number = next(index for index, bill in enumerate(BILLS) if bill.kind == kind and title in (None, bill.title))
+    game.order_paper = [number, *(other for other in game.order_paper if other != number)][:len(game.order_paper)]
+    return number
+
+
+def vote(game: LongGrassGame, **votes: str) -> None:
+    """Cast the named seats' votes ("p2" is seat 2) in whatever order they are asked."""
+
+    while game.awaiting == "vote":
+        game.cast_vote(votes[f"p{game.actor()}"])
 
 
 def to_action(game: LongGrassGame, position: int = 0) -> None:
