@@ -50,6 +50,7 @@ from settings import (
     INQUIRY_LOSS,
     LOBBY_TEA,
     LOST_BILL_LOSS,
+    MAX_ECONOMY,
     MAX_RECOUNTS,
     MAX_SEVERITY,
     MONEY_BILL_PARTNER,
@@ -285,7 +286,7 @@ class Mind:
         tables = [player.support for player in game.players]
         office = [seat for seat in range(len(tables)) if game.in_office(seat)]
         before = parliament.expected_seats(tables, office, game.economy)
-        after = parliament.expected_seats(tables, office, max(0, game.economy + points))
+        after = parliament.expected_seats(tables, office, max(0, min(MAX_ECONOMY, game.economy + points)))
         return (after[self.me.index] - before[self.me.index]) * SEAT_MONTHS * self.election_weight
 
     def _money(self, crores: float) -> float:
@@ -654,7 +655,9 @@ class Mind:
     def judge_court(self, bloc: str) -> float:
         """A friendly bloc is cheaper to govern with, and may change sides in a vote."""
 
-        friend = FRIEND_MONTHS * self.game.bloc_seats[bloc] if self.years_to_play > 1 else 0.0
+        # Every bloc forgets a point at the end of a term, so a first one won in its last year does not last.
+        lasting = self.years_to_play > 1 and (self.years > 1 or self.game.goodwill[bloc][self.me.index] > 0)
+        friend = FRIEND_MONTHS * self.game.bloc_seats[bloc] if lasting else 0.0
         promise = self._promise("resort", self.me.deals, RESORT_PROMISE)
         return friend + self._intrigue(courted=bloc) + promise - self._money(COURT_COST)
 

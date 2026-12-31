@@ -333,6 +333,33 @@ class OtherDecisionTests(unittest.TestCase):
                 ai.take_action(game, SHARP)
                 self.assertEqual(len(game.players[game.current].lobbies), signed)
 
+    def test_a_full_economy_cannot_be_reformed_any_further(self) -> None:
+        """The bill would still cost support in one region, so it stays on the paper."""
+
+        game = make_game()
+        set_house(game, (300, 100, 80, 63))
+        govern(game, 0)
+        table_bill(game, "reform")
+        to_action(game)
+        self.assertGreater(ai.Mind(game, SHARP).judge_table_bill(0), 0)
+        game.economy = settings.MAX_ECONOMY
+        mind = ai.Mind(game, SHARP)
+        self.assertEqual(mind._economy(settings.REFORM_ECONOMY), 0)
+        self.assertLess(mind.judge_table_bill(0), 0)
+
+    def test_tea_is_wasted_if_it_will_be_forgotten_before_it_helps(self) -> None:
+        """Every bloc forgets a point at the end of a term. A first one, won in the last year, does not last."""
+
+        game = make_game()
+        set_house(game, (150, 120, 90, 60), {"tdp": 60})
+        govern(game, 1)
+        game.year = settings.YEARS_PER_TERM - 1
+        to_action(game)
+        mind = ai.Mind(game, SHARP)
+        self.assertEqual(mind.judge_court("tdp"), -mind._money(settings.COURT_COST))
+        game.goodwill["tdp"][0] = 1
+        self.assertGreater(ai.Mind(game, SHARP).judge_court("tdp"), mind.judge_court("sad"))
+
     def test_wit_decides_how_a_debate_goes(self) -> None:
         """A perfect player dodges everything, and one without wit dodges nothing."""
 
