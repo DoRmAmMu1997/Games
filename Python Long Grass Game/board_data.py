@@ -17,26 +17,31 @@ class Region:
     """One of the seven parts of the country that vote separately.
 
     ``seats`` is how many of the Lok Sabha's 543 seats its states elect
-    together, and ``states`` names them for the player.
+    together, and ``states`` names them for the player. ``campaign`` is the
+    support that one campaign wins there. A small region is easier to cover,
+    which makes up for its few seats.
     """
 
     key: str
     name: str
     seats: int
+    campaign: int
     states: str
 
 
 REGIONS = (
-    Region("heartland", "Heartland", 139, "Uttar Pradesh, Bihar, Jharkhand, Uttarakhand"),
-    Region("south", "South", 132, "Tamil Nadu, Karnataka, Andhra Pradesh, Kerala, Telangana and the islands"),
-    Region("west", "West", 78, "Maharashtra, Gujarat, Goa, Daman and Diu"),
-    Region("north", "North", 66, "Rajasthan, Punjab, Haryana, Delhi, Himachal, Jammu and Kashmir, Ladakh"),
-    Region("east", "East", 63, "West Bengal, Odisha"),
-    Region("central", "Central", 40, "Madhya Pradesh, Chhattisgarh"),
-    Region("northeast", "North-East", 25, "Assam, Arunachal, Manipur, Meghalaya, Mizoram, Nagaland, Sikkim, Tripura"),
+    Region("heartland", "Heartland", 139, 2, "Uttar Pradesh, Bihar, Jharkhand, Uttarakhand"),
+    Region("south", "South", 132, 2, "Tamil Nadu, Karnataka, Andhra Pradesh, Kerala, Telangana and the islands"),
+    Region("west", "West", 78, 3, "Maharashtra, Gujarat, Goa, Daman and Diu"),
+    Region("north", "North", 66, 4, "Rajasthan, Punjab, Haryana, Delhi, Himachal, Jammu and Kashmir, Ladakh"),
+    Region("east", "East", 63, 4, "West Bengal, Odisha"),
+    Region("central", "Central", 40, 5, "Madhya Pradesh, Chhattisgarh"),
+    Region("northeast", "North-East", 25, 7,
+           "Assam, Arunachal, Manipur, Meghalaya, Mizoram, Nagaland, Sikkim, Tripura"),
 )
 REGION_KEYS = tuple(region.key for region in REGIONS)
 REGION_SEATS = {region.key: region.seats for region in REGIONS}
+REGION_CAMPAIGNS = {region.key: region.campaign for region in REGIONS}
 TOTAL_SEATS = sum(REGION_SEATS.values())
 # The fewest seats that are more than half of the House: 272 of 543.
 MAJORITY = TOTAL_SEATS // 2 + 1
@@ -73,29 +78,29 @@ def _support(*by_region: int) -> dict[str, int]:
     return dict(zip(REGION_KEYS, by_region, strict=True))
 
 
-# Weighted by each region's seats, every row adds up to nearly the same total
-# (a test holds them within 1%), so choosing a party changes where a player
-# starts strong but never how strong. The columns are Heartland, South, West,
-# North, East, Central and North-East.
+# Over all possible tables of four, every party wins the same number of seats
+# on average (a test holds them within 1%), so choosing a party changes where a
+# player starts strong but never how strong. The columns are Heartland, South,
+# West, North, East, Central and North-East.
 PARTIES = {
     party.key: party
     for party in (
         Party("bjp", "BJP", "Bharatiya Janata Party", (240, 126, 38), (40, 120, 62),
-              _support(8, 3, 10, 9, 5, 12, 6)),
+              _support(7, 3, 10, 9, 5, 12, 6)),
         Party("inc", "Congress", "Indian National Congress", (74, 168, 226), (240, 146, 60),
-              _support(5, 8, 8, 8, 6, 9, 7)),
+              _support(4, 8, 7, 8, 6, 9, 7)),
         Party("aap", "AAP", "Aam Aadmi Party", (0, 116, 148), (244, 208, 78),
               _support(8, 3, 9, 16, 3, 7, 2)),
         Party("tmc", "TMC", "All India Trinamool Congress", (52, 160, 82), (232, 240, 232),
               _support(7, 4, 6, 5, 16, 3, 14)),
         Party("sp", "SP", "Samajwadi Party", (222, 48, 48), (44, 150, 70),
-              _support(15, 2, 6, 7, 3, 8, 0)),
+              _support(14, 3, 6, 7, 3, 8, 1)),
         Party("dmk", "DMK", "Dravida Munnetra Kazhagam", (66, 56, 62), (214, 42, 42),
               _support(4, 16, 6, 3, 5, 2, 2)),
         Party("bsp", "BSP", "Bahujan Samaj Party", (62, 72, 176), (240, 240, 250),
               _support(14, 2, 5, 10, 2, 10, 1)),
         Party("cpim", "CPI(M)", "Communist Party of India (Marxist)", (158, 22, 56), (246, 212, 90),
-              _support(2, 14, 3, 3, 14, 1, 12)),
+              _support(2, 14, 3, 3, 14, 0, 12)),
     )
 }
 

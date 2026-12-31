@@ -36,10 +36,9 @@ class PartyState:
     ``index`` is the seat (0 to 3), ``party`` a key of ``board_data.PARTIES``,
     ``support`` a value from 0 to 20 for each region, ``seats`` the party's
     members of the House, and ``months`` the score: months spent in power.
-    ``blamed``, ``aired``, ``campaigns`` and ``deals`` remember what happened
-    this term: whether a predecessor was blamed and a debate called, how often
-    the party campaigned or rallied, and how often it courted a bloc or
-    invited members to the resort.
+    ``blamed``, ``campaigns`` and ``deals`` remember what happened this term:
+    whether a predecessor was blamed, how often the party campaigned, and how
+    often it courted a bloc or invited members to the resort.
     """
 
     index: int
@@ -54,7 +53,6 @@ class PartyState:
     recounts: int = STARTING_RECOUNTS
     lobbies: list[LobbyDeal] = field(default_factory=list)
     blamed: bool = False
-    aired: bool = False
     campaigns: int = 0
     deals: int = 0
 
@@ -120,12 +118,11 @@ class Scandal:
 
 @dataclass
 class BuriedFile:
-    """A scandal in the long grass. It gets worse every year; ``years`` counts them."""
+    """A scandal in the long grass. It gets worse every year."""
 
     owner: int
     card: int
     severity: int
-    years: int = 0
 
 
 @dataclass

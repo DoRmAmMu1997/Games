@@ -29,9 +29,9 @@ import debate
 import settings
 from board_data import REGION_KEYS
 from cards import BILLS
+from debate import MARKS
 from game import LongGrassGame
 from lobbies import LOBBIES
-from models import BuriedFile
 
 
 def happy(game: LongGrassGame, seat: int, key: str) -> bool:
@@ -117,17 +117,18 @@ class PerkTests(unittest.TestCase):
     """What each lobby is good for."""
 
     def test_kursi_makers_slow_the_loss_of_support(self) -> None:
-        """The PM loses two points a year instead of three."""
+        """A PM loses less each year. It is one chair, so a partner gets nothing out of it."""
 
         losses = []
-        for lobbies in ((), ("kursi",)):
+        for lobbies, pm in (((), 0), (("kursi",), 0), (("kursi",), 1)):
             game = make_game()
-            govern(game, 0)
+            govern(game, pm, {1 - pm: 3})
             sign(game, 0, *lobbies)
             before = sum(game.players[0].support.values())
             finish_year(game)
             losses.append(before - sum(game.players[0].support.values()))
-        self.assertEqual(losses, [settings.WEARINESS_PM, settings.WEARINESS_PM - settings.KURSI_RELIEF])
+        self.assertEqual(losses, [settings.WEARINESS_PM, settings.WEARINESS_PM - settings.KURSI_RELIEF,
+                                  settings.WEARINESS_PARTNER])
 
     def test_road_diggers_pay_every_year(self) -> None:
         """On top of the ordinary income."""
@@ -137,20 +138,8 @@ class PerkTests(unittest.TestCase):
         sign(game, 0, "diggers")
         self.assertEqual(game.yearly_income(game.players[0]), plain + settings.DIGGERS_FUNDS)
 
-    def test_paperwork_makes_files_grow_half_as_fast(self) -> None:
-        """Only its own party's files, and only every second year."""
-
-        game = make_game()
-        sign(game, 0, "paperwork")
-        game.long_grass = [BuriedFile(0, 0, 1), BuriedFile(1, 0, 1)]
-        sizes = []
-        for _ in range(3):
-            finish_year(game)
-            sizes.append([file.severity for file in game.long_grass])
-        self.assertEqual(sizes, [[1, 2], [2, 3], [2, 4]])
-
     def test_gift_suppliers_reward_populist_bills(self) -> None:
-        """One point in every region the bill names, whoever brought it."""
+        """One point in the first region the bill names, whoever brought it."""
 
         game = make_game()
         set_house(game, (150, 120, 90, 60))
@@ -161,9 +150,8 @@ class PerkTests(unittest.TestCase):
         to_action(game)
         game.table_bill(0)
         vote(game, p1="abstain", p2="aye", p3="abstain")
-        for region in bill.regions:
-            self.assertEqual(game.players[2].support[region],
-                             before[region] + settings.POPULIST_AYE + settings.GIFTS_GAIN)
+        gains = [game.players[2].support[region] - before[region] for region in bill.regions]
+        self.assertEqual(gains, [settings.POPULIST_AYE + settings.GIFTS_GAIN, settings.POPULIST_AYE])
 
     def test_toll_operators_collect_at_every_corner(self) -> None:
         """A rival that reaches or passes a corner pays; the owner does not, and nobody goes into debt."""
@@ -181,8 +169,8 @@ class PerkTests(unittest.TestCase):
                 if seat:
                     self.assertEqual(game.players[seat].funds, funds - paid)
 
-    def test_panel_shows_forgive_one_gaffe_a_debate(self) -> None:
-        """The first counts for nothing, the second in full."""
+    def test_panel_shows_mistake_one_gaffe_for_wisdom(self) -> None:
+        """The first is as good as an evasion, the second counts in full."""
 
         game = make_game()
         sign(game, 0, "panel")
@@ -193,84 +181,42 @@ class PerkTests(unittest.TestCase):
         assert game.debate is not None
         for _ in range(2):
             game.answer_question(game.debate.orders[game.debate.index].index("gaffe"))
-        self.assertEqual(game.debate.marks, ["forgiven", "gaffe"])
+        self.assertEqual(game.debate.marks, ["wisdom", "gaffe"])
+        self.assertEqual(MARKS["wisdom"], MARKS["evasive"])
 
-    def test_panel_shows_put_you_on_air_once_a_term(self) -> None:
-        """As the turn's action, without landing on a debate space."""
-
-        game = make_game()
-        to_action(game)
-        self.assertFalse(game.go_on_air())
-        sign(game, 0, "panel")
-        self.assertIn(("go_on_air", ()), game.options())
-        self.assertTrue(game.go_on_air())
-        for _ in range(settings.DEBATE_QUESTIONS):
-            self.assertEqual((game.awaiting, game.actor()), ("debate", 0))
-            game.answer_question(0)
-        self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
-        finish_year(game)
-        to_action(game)
-        self.assertFalse(game.go_on_air())
-        game.year = settings.YEARS_PER_TERM - 1
-        finish_year(game)
-        skip_to(game, 0)
-        to_action(game)
-        self.assertTrue(game.go_on_air())
-
-    def test_garland_makers_halve_the_cost_of_campaigning(self) -> None:
-        """Campaigns and big rallies alike."""
+    def test_garland_makers_keep_campaigns_cheap(self) -> None:
+        """Each further one this term costs a little more, but not as much more as everybody else pays."""
 
         game = make_game()
+        game.players[0].campaigns = game.players[1].campaigns = 3
         sign(game, 0, "garland")
-        game.players[0].position = 0
-        load_dice(game, 1, 1)
-        game.roll()
-        game.hold_rally(True)
-        spent = settings.RALLY_COST // 2
-        self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - spent)
-        game.campaign("south")
-        self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - spent - settings.CAMPAIGN_COST // 2)
+        steps = (settings.GARLAND_STEP, settings.CAMPAIGN_STEP)
+        self.assertLess(*steps)
+        self.assertEqual([game.campaign_price(player) for player in game.players[:2]],
+                         [settings.CAMPAIGN_COST + 3 * step for step in steps])
 
-    def test_resort_owners_let_you_poach_as_an_action(self) -> None:
-        """From anywhere on the board, for the usual price, and it ends the turn."""
-
-        game = make_game()
-        set_house(game, (150, 120, 90, 60))
-        to_action(game)
-        self.assertFalse(game.poach(1))
-        sign(game, 0, "resort")
-        self.assertIn(("poach", (1,)), game.options())
-        self.assertFalse(game.poach(None))
-        load_dice(game, 6, 1)
-        self.assertTrue(game.poach(1))
-        self.assertEqual((game.players[0].seats, game.players[0].funds),
-                         (154, settings.STARTING_FUNDS - settings.POACH_COST))
-        self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
-
-    def test_paperwork_halves_the_price_of_a_kick(self) -> None:
-        """Losing files is what the union does best."""
+    def test_the_paperwork_union_loses_files_for_good(self) -> None:
+        """Kicking costs nothing, and the file never reaches the long grass."""
 
         game = make_game()
         sign(game, 0, "paperwork")
+        game.players[0].funds = 0
         break_scandal(game, 0, 3)
-        self.assertEqual(game.kick_price(), 3 * settings.KICK_COST // 2)
-        game.respond_scandal("kick")
-        self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - 3 * settings.KICK_COST // 2)
+        self.assertEqual(game.kick_price(), 0)
+        self.assertTrue(game.respond_scandal("kick"))
+        self.assertEqual((game.players[0].funds, game.long_grass, game.scandal), (0, [], None))
 
-    def test_resort_owners_make_poaching_safer(self) -> None:
-        """A 3 is enough, and even a 1 never becomes a scandal."""
+    def test_resort_owners_win_a_friend_every_year(self) -> None:
+        """One bloc with members enjoys the hospitality and likes the party more."""
 
-        for die, moved, state in ((3, 5, "action"), (1, 0, "action")):
-            with self.subTest(die=die):
-                game = make_game()
-                set_house(game, (150, 120, 90, 60))
-                sign(game, 0, "resort")
-                game.players[0].position = 18
-                load_dice(game, 1, 1)
-                game.roll()
-                load_dice(game, die, 2)
-                game.poach(1)
-                self.assertEqual((game.players[0].seats, game.awaiting), (150 + moved, state))
+        game = make_game()
+        set_house(game, (150, 120, 90, 60), {"tdp": 30, "jdu": 20})
+        sign(game, 0, "resort")
+        for _ in range(3):
+            finish_year(game)
+        liking = {bloc: row for bloc, row in game.goodwill.items() if any(row)}
+        self.assertLessEqual(set(liking), {"tdp", "jdu", "ind"})
+        self.assertEqual([sum(row[seat] for row in liking.values()) for seat in range(4)], [3, 0, 0, 0])
 
 
 class StringTests(unittest.TestCase):
@@ -384,8 +330,8 @@ class StringTests(unittest.TestCase):
         self.assertFalse(happy(self.end_term("resort", deals=0), 0, "resort"))
         self.assertTrue(happy(self.end_term("resort", deals=1), 0, "resort"))
 
-    def test_campaigns_rallies_courting_and_poaching_are_counted(self) -> None:
-        """And the counters start again with a new term."""
+    def test_campaigns_courting_and_poaching_are_counted(self) -> None:
+        """A rally is not a campaign, and the counters start again with a new term."""
 
         game = make_game()
         player = game.players[0]
@@ -394,7 +340,7 @@ class StringTests(unittest.TestCase):
         game.roll()
         game.hold_rally(False)
         game.campaign("south")
-        self.assertEqual((player.campaigns, player.deals), (2, 0))
+        self.assertEqual((player.campaigns, player.deals), (1, 0))
         to_action(game)
         player.funds = 100
         game.players[game.current].funds = 100

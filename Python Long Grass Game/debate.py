@@ -15,8 +15,8 @@ from settings import DEBATE_AWARDS
 
 LINE_KINDS = ("evasive", "answer", "gaffe")
 # What each reply adds to the score. "silence" is a question that nobody
-# answered in time, and "forgiven" a gaffe that nobody heard.
-MARKS = {"evasive": 1, "answer": -1, "gaffe": -2, "silence": -1, "forgiven": 0}
+# answered in time, and "wisdom" a gaffe that a friendly panel misunderstood.
+MARKS = {"evasive": 1, "answer": -1, "gaffe": -2, "silence": -1, "wisdom": 1}
 
 
 @dataclass(frozen=True)

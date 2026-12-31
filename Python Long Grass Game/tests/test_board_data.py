@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sys
 import unittest
 from collections import Counter
@@ -11,6 +12,7 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
+import parliament
 from board_data import (
     BLOCS,
     CORNERS,
@@ -22,7 +24,7 @@ from board_data import (
     TOTAL_SEATS,
     region_name,
 )
-from settings import MAX_SUPPORT, TOTAL_PLAYERS
+from settings import MAX_SUPPORT, STARTING_ECONOMY, TOTAL_PLAYERS
 
 
 class RegionTests(unittest.TestCase):
@@ -43,6 +45,19 @@ class RegionTests(unittest.TestCase):
             self.assertEqual(region_name(region.key), region.name)
             self.assertTrue(region.states)
 
+    def test_a_campaign_is_worth_a_similar_number_of_seats_everywhere(self) -> None:
+        """Small regions elect few members, so a campaign there wins more support. Otherwise nobody would go."""
+
+        average = {key: round(sum(party.support[key] for party in PARTIES.values()) / len(PARTIES))
+                   for key in REGION_KEYS}
+        won = []
+        for region in REGIONS:
+            tables = [average] * TOTAL_PLAYERS
+            before = parliament.expected_seats(tables, (), STARTING_ECONOMY)[0]
+            tables = [{**average, region.key: average[region.key] + region.campaign}, *tables[1:]]
+            won.append(parliament.expected_seats(tables, (), STARTING_ECONOMY)[0] - before)
+        self.assertGreater(min(won), max(won) / 2, won)
+
 
 class PartyTests(unittest.TestCase):
     """Eight parties that differ only in where they start strong."""
@@ -53,17 +68,19 @@ class PartyTests(unittest.TestCase):
         self.assertEqual(len(PARTIES), 8)
         self.assertGreater(len(PARTIES), TOTAL_PLAYERS)
 
-    def test_every_party_starts_with_the_same_total_strength(self) -> None:
-        """Support weighted by each region's seats is within 1% for all parties: nobody is favoured."""
+    def test_every_party_starts_equally_strong(self) -> None:
+        """Over all 70 possible tables, every party wins the same number of seats within 1%: nobody is favoured."""
 
-        totals = {
-            key: sum(party.support[region.key] * region.seats for region in REGIONS)
-            for key, party in PARTIES.items()
-        }
-        average = sum(totals.values()) / len(totals)
-        for key, total in totals.items():
-            with self.subTest(party=key):
-                self.assertAlmostEqual(total / average, 1.0, delta=0.01)
+        seats: dict[str, list[float]] = {key: [] for key in PARTIES}
+        for table in itertools.combinations(PARTIES, TOTAL_PLAYERS):
+            forecast = parliament.expected_seats([PARTIES[key].support for key in table], (), STARTING_ECONOMY)
+            for seat, key in enumerate(table):
+                seats[key].append(forecast[seat])
+        averages = {key: sum(values) / len(values) for key, values in seats.items()}
+        fair = sum(averages.values()) / len(averages)
+        for key, average in averages.items():
+            with self.subTest(key):
+                self.assertAlmostEqual(average, fair, delta=fair / 100)
 
     def test_support_is_given_for_every_region_and_in_range(self) -> None:
         """Each party has a value from 0 to the maximum in all seven regions."""

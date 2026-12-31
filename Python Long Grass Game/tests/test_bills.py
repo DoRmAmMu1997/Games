@@ -10,7 +10,18 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import finish_year, govern, load_dice, make_game, set_house, skip_to, table_bill, to_action, vote
+from table import (
+    finish_year,
+    govern,
+    load_dice,
+    make_game,
+    set_house,
+    settle_until,
+    skip_to,
+    table_bill,
+    to_action,
+    vote,
+)
 
 import settings
 from cards import BILLS
@@ -41,14 +52,18 @@ class TablingTests(unittest.TestCase):
         self.assertEqual(len(set(game.order_paper)), settings.ORDER_PAPER)
         self.assertNotIn(first, game.order_paper)
 
-    def test_the_pm_may_table_one_bill_a_year_as_an_action(self) -> None:
-        """Nobody else can use an action for it."""
+    def test_the_pm_may_table_one_bill_a_year_besides_the_action(self) -> None:
+        """The agenda belongs to the government: the bill is extra, and nobody else can bring one like this."""
 
         game = ready()
         table_bill(game, "reform")
         self.assertTrue(game.table_bill(0))
         vote(game, p1="no", p2="no", p3="no")
         self.assertTrue(game.bill_used)
+        self.assertEqual((game.awaiting, game.actor()), ("action", 0))
+        self.assertFalse(game.table_bill(0))
+        self.assertTrue(game.save_money())
+        self.assertEqual(game.current, 1)
         finish_year(game)
         self.assertFalse(game.bill_used)
         skip_to(game, 1)
@@ -57,6 +72,17 @@ class TablingTests(unittest.TestCase):
         game = ready()
         game.bill_used = True
         self.assertFalse(game.table_bill(0))
+
+    def test_a_fallen_pm_still_has_its_action(self) -> None:
+        """Losing a money bill ends the government, but not the turn."""
+
+        game = ready()
+        table_bill(game, "money")
+        game.table_bill(0)
+        vote(game, p1="no", p2="no", p3="no")
+        self.assertEqual(game.awaiting, "formation")
+        settle_until(game, "action")
+        self.assertEqual((game.actor(), game.current), (0, 0))
 
     def test_anybody_may_table_a_bill_in_a_session(self) -> None:
         """Landing on a session space is a free chance, and it can be declined."""

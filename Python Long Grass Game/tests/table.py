@@ -33,6 +33,15 @@ QUIET_ANSWERS = {
 }
 
 
+class QuietGame(LongGrassGame):
+    """A game in a country without newspapers: no scandal leaks at the start of a year."""
+
+    def _step_leak(self) -> bool:
+        """Report nothing."""
+
+        return False
+
+
 class LoadedDice(random.Random):
     """A random generator whose next dice are chosen by the test.
 
@@ -60,11 +69,13 @@ def load_dice(game: LongGrassGame, *rolls: int) -> None:
     game.rng = LoadedDice(1, rolls)
 
 
-def new_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ...] = PARTY_KEYS) -> LongGrassGame:
-    """Return a game that has only just been dealt."""
+def new_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ...] = PARTY_KEYS,
+             press: bool = True) -> LongGrassGame:
+    """Return a game that has only just been dealt. Without the ``press`` nothing leaks by itself."""
 
     chosen = set(humans)
-    return LongGrassGame([(f"P{seat + 1}", seat in chosen, party) for seat, party in enumerate(parties)], seed=seed)
+    table = [(f"P{seat + 1}", seat in chosen, party) for seat, party in enumerate(parties)]
+    return LongGrassGame(table, seed) if press else QuietGame(table, seed)
 
 
 def new_house(seed: int = 5) -> LongGrassGame:
@@ -77,12 +88,18 @@ def new_house(seed: int = 5) -> LongGrassGame:
 
 
 def settle(game: LongGrassGame) -> None:
-    """Answer everything quietly until somebody may roll the dice.
+    """Answer everything quietly until somebody may roll the dice."""
+
+    settle_until(game, "pre_roll")
+
+
+def settle_until(game: LongGrassGame, state: str) -> None:
+    """Answer everything quietly until the game waits for ``state``.
 
     Nobody forms a coalition, so the largest party ends up governing alone.
     """
 
-    while game.awaiting != "pre_roll":
+    while game.awaiting != state:
         if game.awaiting == "draft":
             game.pick_lobby(game.deals[game.actor()][0])
             continue
@@ -91,9 +108,9 @@ def settle(game: LongGrassGame) -> None:
 
 
 def make_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ...] = PARTY_KEYS) -> LongGrassGame:
-    """Return a game in its first year, waiting for seat 0 to roll, in which nobody has a lobby."""
+    """Return a quiet game in its first year, waiting for seat 0 to roll, in which nobody has a lobby."""
 
-    game = new_game(humans, seed, parties)
+    game = new_game(humans, seed, parties, press=False)
     settle(game)
     for player in game.players:
         game.market += [deal.key for deal in player.lobbies]

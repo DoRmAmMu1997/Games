@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 
 GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import break_scandal, finish_year, govern, load_dice, make_game, set_house, sign, to_action
+from table import (
+    break_scandal,
+    finish_year,
+    govern,
+    load_dice,
+    make_game,
+    new_game,
+    set_house,
+    settle,
+    settle_until,
+    sign,
+    to_action,
+)
 
 import settings
 from cards import SCANDALS
@@ -60,12 +73,12 @@ class ResponseTests(unittest.TestCase):
                 self.assertNotEqual(game.awaiting, "scandal")
 
     def test_a_denial_that_works_costs_nothing(self) -> None:
-        """The die must show at least the severity plus two."""
+        """The die must show at least the severity plus three, so even a small denial is an even bet."""
 
         game = self.ready(2)
-        self.assertEqual(game.deny_needs(), 4)
+        self.assertEqual(game.deny_needs(), 5)
         before = support(game)
-        load_dice(game, 4)
+        load_dice(game, 5)
         game.respond_scandal("deny")
         self.assertIsNone(game.scandal)
         self.assertEqual(support(game), before)
@@ -155,6 +168,41 @@ class ResponseTests(unittest.TestCase):
         self.assertFalse(game.respond_scandal("shrug"))
 
 
+class LeakTests(unittest.TestCase):
+    """One secret a year gets out by itself."""
+
+    def test_every_year_but_the_first_begins_with_a_leak(self) -> None:
+        """Before anybody rolls, one party has a fresh scandal to answer."""
+
+        game = new_game(seed=2)
+        settle(game)
+        self.assertEqual((game.year, game.scandal), (0, None))
+        for year in (1, 2, 3):
+            while game.year < year:
+                if game.awaiting == "pre_roll":
+                    to_action(game)
+                    game.save_money()
+                else:
+                    settle_until(game, "pre_roll")
+            self.assertEqual((game.awaiting, game.drain_events().count("scandal")), ("scandal", 1))
+            assert game.scandal is not None
+            self.assertFalse(game.scandal.dug_up)
+            settle(game)
+
+    def test_the_press_looks_harder_at_the_pm(self) -> None:
+        """Twice as hard: two leaks out of five are about the government's own party."""
+
+        game = make_game()
+        govern(game, 2)
+        owners: Counter[int] = Counter()
+        for _ in range(600):
+            game.agenda.clear()
+            self.assertFalse(LongGrassGame._step_leak(game))
+            owners[game.agenda[0][1]] += 1
+        self.assertAlmostEqual(owners[2] / 600, 0.4, delta=0.06)
+        self.assertGreater(min(owners[seat] for seat in (0, 1, 3)), 80)
+
+
 class LongGrassTests(unittest.TestCase):
     """What happens to buried files."""
 
@@ -175,7 +223,6 @@ class LongGrassTests(unittest.TestCase):
         game.long_grass = [BuriedFile(0, 0, 1), BuriedFile(2, 1, settings.MAX_SEVERITY)]
         finish_year(game)
         self.assertEqual([file.severity for file in game.long_grass], [2, settings.MAX_SEVERITY])
-        self.assertEqual(game.long_grass[0].years, 1)
 
     def test_landing_there_digs_up_anybodys_file(self) -> None:
         """Its owner has to answer, whoever landed, and then the turn goes on."""

@@ -10,11 +10,12 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import PARTY_KEYS, finish_year, govern, load_dice, make_game, new_game, set_house, to_action
+from table import PARTY_KEYS, finish_year, govern, load_dice, make_game, new_game, set_house, skip_to, to_action
 
 import settings
-from board_data import PARTIES, SPACES
+from board_data import PARTIES, REGION_CAMPAIGNS, SPACES
 from game import LongGrassGame
+from models import PartyState
 
 
 class SetupTests(unittest.TestCase):
@@ -117,7 +118,7 @@ class SpaceTests(unittest.TestCase):
         before = game.players[0].support["north"]
         self.assertEqual(game.awaiting, "rally")
         game.hold_rally(False)
-        self.assertEqual(game.players[0].support["north"], before + settings.RALLY_GAIN)
+        self.assertEqual(game.players[0].support["north"], before + REGION_CAMPAIGNS["north"] // 2)
         self.assertEqual((game.players[0].funds, game.awaiting), (40, "action"))
 
     def test_a_big_rally_costs_money(self) -> None:
@@ -126,7 +127,8 @@ class SpaceTests(unittest.TestCase):
         game = self.land(1)
         before = game.players[0].support["north"]
         game.hold_rally(True)
-        self.assertEqual(game.players[0].support["north"], before + settings.BIG_RALLY_GAIN)
+        self.assertEqual(game.players[0].support["north"],
+                         before + REGION_CAMPAIGNS["north"] + settings.BIG_RALLY_BONUS)
         self.assertEqual(game.players[0].funds, 40 - settings.RALLY_COST)
 
     def test_a_poor_party_holds_the_small_rally_without_being_asked(self) -> None:
@@ -161,14 +163,15 @@ class SpaceTests(unittest.TestCase):
         self.assertEqual(game.players[0].recounts, settings.MAX_RECOUNTS)
 
     def test_the_resort_moves_members_between_parties(self) -> None:
-        """A good roll takes 3 plus a die of MPs from the target; the House stays the same size."""
+        """A good roll takes a few plus another die of MPs from the target; the House stays the same size."""
 
         game = self.land(19)
         set_house(game, (150, 120, 90, 60), {"tdp": 30})
         self.assertEqual(game.awaiting, "resort")
         load_dice(game, 5, 2)
         self.assertTrue(game.poach("tdp"))
-        self.assertEqual((game.players[0].seats, game.bloc_seats["tdp"]), (155, 25))
+        moved = settings.POACH_BASE + 2
+        self.assertEqual((game.players[0].seats, game.bloc_seats["tdp"]), (150 + moved, 30 - moved))
         self.assertEqual(sum(game.house().values()), 543)
         self.assertEqual(game.players[0].funds, 40 - settings.POACH_COST)
 
@@ -214,14 +217,44 @@ class ActionTests(unittest.TestCase):
         return game
 
     def test_campaigning_buys_support_and_ends_the_turn(self) -> None:
-        """Two points in the region of choice, then it is the next seat's turn."""
+        """More of it in a small region than in a large one; then it is the next seat's turn."""
+
+        self.assertGreater(REGION_CAMPAIGNS["northeast"], REGION_CAMPAIGNS["south"])
+        for region in ("south", "northeast"):
+            with self.subTest(region):
+                game = self.ready()
+                before = game.players[0].support[region]
+                self.assertTrue(game.campaign(region))
+                self.assertEqual(game.players[0].support[region], before + REGION_CAMPAIGNS[region])
+                self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - settings.CAMPAIGN_COST)
+                self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
+
+    def test_every_further_campaign_in_a_term_costs_more(self) -> None:
+        """The voters have seen it all before. A new term starts at the lowest price, and rallies do not count."""
 
         game = self.ready()
-        before = game.players[0].support["south"]
-        self.assertTrue(game.campaign("south"))
-        self.assertEqual(game.players[0].support["south"], before + settings.CAMPAIGN_GAIN)
-        self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - settings.CAMPAIGN_COST)
-        self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
+        player = game.players[0]
+        prices = []
+        for _ in range(3):
+            player.funds = 100
+            to_action(game)
+            game.campaign("west")
+            prices.append(100 - player.funds)
+            skip_to(game, 0)
+        self.assertEqual(prices, [settings.CAMPAIGN_COST + settings.CAMPAIGN_STEP * count for count in range(3)])
+        game.year = settings.YEARS_PER_TERM - 1
+        finish_year(game)
+        self.assertEqual(game.campaign_price(player), settings.CAMPAIGN_COST)
+        self.assertEqual(self.after_rally().campaigns, 0)
+
+    def after_rally(self) -> PartyState:
+        """Return seat 0 after a small rally."""
+
+        game = make_game()
+        load_dice(game, 1, 1)
+        game.roll()
+        game.hold_rally(False)
+        return game.players[0]
 
     def test_a_campaign_needs_money_and_room_to_grow(self) -> None:
         """Broke, already at the maximum, or an unknown region: nothing happens."""

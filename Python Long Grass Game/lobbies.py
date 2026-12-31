@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from settings import DIGGERS_FUNDS, GARLAND_STEP, GIFTS_GAIN, KURSI_RELIEF, TOLL
+
 
 @dataclass(frozen=True)
 class Lobby:
@@ -36,35 +38,35 @@ LOBBIES = {
     for lobby in (
         Lobby("kursi", "Kursi Makers' Association",
               "Makers of the one chair nobody gets up from.",
-              "Years in office cost you less support.",
+              f"Every year as PM costs you {KURSI_RELIEF} support less.",
               "Never admit to a scandal while in office."),
         Lobby("diggers", "Road Diggers' Fellowship",
               "Today's pothole is next year's contract.",
-              "Steady cash every year.",
+              f"Rs {DIGGERS_FUNDS} cr every year.",
               "Vote for every money bill. Their payment is in there somewhere.", "money"),
         Lobby("paperwork", "Rubber Stamp and Paperwork Union",
               "We have lost more files than you have opened.",
-              "Kicking files costs half, and in the long grass they grow half as fast.",
+              "A file you kick costs nothing and is never seen again.",
               "Never vote for a reform.", "reform", "no"),
         Lobby("gifts", "Free Gift Suppliers' Federation",
               "It's free. The invoice is separate.",
-              "You gain support whenever a populist bill passes.",
+              f"+{GIFTS_GAIN} support whenever a populist bill passes.",
               "Vote for every populist bill, even a rival's.", "populist"),
         Lobby("toll", "Toll Plaza Operators' Club",
               "A road is a queue with ambition.",
-              "Rivals pay you a toll at every corner of the board.",
+              f"Rivals pay you Rs {TOLL} cr at every corner of the board.",
               "Vote for every sell-off. They like a road that is for sale.", "sell_off"),
         Lobby("panel", "Panel Show Federation",
               "Nine guests, one microphone.",
-              "One gaffe a debate is forgiven, and once a term you can go on air as your action.",
+              "One gaffe in each debate is mistaken for wisdom.",
               "Never refuse a TV debate."),
         Lobby("garland", "Garland Makers' Guild",
               "No neck left behind.",
-              "Campaigns and big rallies cost half.",
-              "Campaign or rally at least twice a term. Flowers don't keep."),
+              f"Each further campaign in a term costs only Rs {GARLAND_STEP} cr more.",
+              "Campaign at least twice a term. Flowers don't keep."),
         Lobby("resort", "Resort Owners' Alliance",
               "All-inclusive. Phones kept at reception.",
-              "You can poach MPs as your action. It is safer, and never a scandal.",
+              "Every year one bloc enjoys the pool and likes you more.",
               "Court a bloc or poach MPs at least once a term."),
     )
 }
