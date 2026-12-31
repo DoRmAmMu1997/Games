@@ -1,7 +1,7 @@
-# Quality & Security gate for the five games.
+# Quality & Security gate for the six games.
 #
 # Notes for maintainers (and agents):
-# - The five game folders use flat module layouts with overlapping module
+# - The six game folders use flat module layouts with overlapping module
 #   names, so mypy runs once per folder and pytest runs from inside each
 #   folder (which also isolates the tests' sys.path shim).
 # - The pygame games run fully headless via the SDL dummy drivers; the
@@ -89,12 +89,17 @@ jobs:
         working-directory: "Python Chess Game"
         run: python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov=review --cov-fail-under=98
 
+      - name: The Long Grass tests (coverage floor 98)
+        working-directory: "Python Long Grass Game"
+        run: python -m pytest tests -q --cov=game --cov=parliament --cov=ai --cov=lobbies --cov=cards --cov=debate --cov=board_data --cov=models --cov-fail-under=98
+
       - name: Headless autotests (full app smoke)
         run: |
           (cd "Python Ludo Game" && LUDO_AUTOTEST=1 python main.py)
           (cd "Python Monopoly Game" && MONOPOLY_AUTOTEST=1 python main.py)
           (cd "Python Sputnika Game" && ORBITAL_ORCHARD_AUTOTEST=1 python main.py)
           (cd "Python Chess Game" && CHESS_AUTOTEST=1 python main.py)
+          (cd "Python Long Grass Game" && LONG_GRASS_AUTOTEST=1 python main.py)
 
       - name: Byte-compile everything
         run: python -m compileall -q .
@@ -109,6 +114,7 @@ jobs:
           python -m mypy "Python Sputnika Game"
           python -m mypy "Python Solitaire Game"
           python -m mypy "Python Chess Game"
+          python -m mypy "Python Long Grass Game"
 
       - name: Bandit
         run: python -m bandit -c pyproject.toml -r . -q

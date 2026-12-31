@@ -6,7 +6,7 @@ imports it. If repo conventions change, update THIS file in the same commit.
 
 ## 1. What this project is
 
-Five self-contained Python desktop games, each in its own folder, each
+Six self-contained Python desktop games, each in its own folder, each
 shipping as a single Windows `.exe` via PyInstaller:
 
 | Folder | Game | Stack |
@@ -16,6 +16,7 @@ shipping as a single Windows `.exe` via PyInstaller:
 | `Python Monopoly Game/` | **Monopoly** — full standard rules, AI seats, trading, auctions | pygame-ce |
 | `Python Ludo Game/` | **Ludo** — 4-6 players, clockwise movement, classic 4P cross + radial 5P/6P boards | pygame-ce |
 | `Python Chess Game/` | **Chess** — full rules, ten bot levels (own engine 1-5, Stockfish 6-10), a hidden Final Boss, an opening book | pygame-ce (+ an optional Stockfish binary) |
+| `Python Long Grass Game/` | **The Long Grass** — an original political satire set in the Indian Parliament: elections, coalitions, votes, lobbies, scandals, television debates | pygame-ce |
 
 These are hobby games, but they are maintained to production hygiene: typed,
 linted, security-scanned, and tested in CI. All art, sound effects and music
@@ -79,10 +80,14 @@ games and their analysis), `stockfish.py` (the UCI adapter) and
 `puzzles.py` hold the Learn screen's lessons and the tactic puzzles (plus
 `PuzzleRun`, which checks the player's moves). `pieces.py` draws the pieces,
 `review_screen.py` draws the two review screens, and `wording.py` names the
-levels and endings. Chess, Ludo and Monopoly each have a `canvas.py`, which
-maps the page their layout is written for onto the real screen.
+levels and endings. Chess, Ludo, Monopoly and The Long Grass each have a
+`canvas.py`, which maps the page their layout is written for onto the real
+screen. The Long Grass keeps its election and vote maths in a pure
+`parliament.py`, its texts in `cards.py`, `debate.py`, `lobbies.py` and
+`wording.py`, the seat chart's geometry in `hemicycle.py`, its dialogs in
+`dialogs.py`, and fonts and text fitting in `lettering.py`.
 
-## 4. Architecture pattern (all five games)
+## 4. Architecture pattern (all six games)
 
 **UI-free engine + thin shell.** The rules engine (`game.py` /
 `KlondikeGame`) never imports pygame/tkinter and is driven entirely through
@@ -121,9 +126,22 @@ animation state, and persistence. Keep it that way:
   `calibrate.py`; re-run it after changing the engine or a level's knobs,
   and run its Stockfish matches on an otherwise idle machine (Stockfish
   thinks for a fixed time, so a busy CPU weakens it and inflates our score).
-- Chess, Ludo and Monopoly drawing: everything goes through `canvas.Canvas`,
-  in page coordinates (1280x900; Monopoly 1280x880); it draws at the screen's
-  real resolution, windowed or fullscreen. Never draw on the display surface
+- The Long Grass specifics: the engine works through an `agenda`, a list of
+  steps; `_step_<name>` returns True when it has to wait for a decision, and
+  whatever causes something else puts new steps at the front. `options()`
+  lists every legal decision for tests and the AI. Saves exist only at the
+  start of a turn (`pre_roll`). The AI judges every option in months in power:
+  each engine action needs a `judge_<action>` in `ai.Mind`. After changing a
+  rule or a number, run `simulation.py --games 600 --jobs 3` and compare with
+  the targets in its docstring.
+- The Long Grass is satire with real party names, so it has to stay fair: no
+  card, bill, question or lobby names a party or a politician, none touches
+  religion, caste or tragedy, no scandal refers to a real case, and every
+  party starts equally strong. `tests/test_content.py` and
+  `test_board_data.py` hold the parts a machine can check.
+- Chess, Ludo, Monopoly and The Long Grass drawing: everything goes through
+  `canvas.Canvas`, in page coordinates (1280x900; Monopoly and The Long Grass
+  1280x880); it draws at the screen's real resolution, windowed or fullscreen. Never draw on the display surface
   directly, and never measure text with a raw `pygame.font.Font`: use
   `ScaledFont`, whose sizes are page pixels. The background and the empty
   board are drawn once per window size and copied each frame.
@@ -153,11 +171,13 @@ animation state, and persistence. Keep it that way:
   reads the record; the window copies its results in, and must close it
   whenever the review is left.
 - Audio: every game plays procedural sound effects and a looping track
-  through its `audio.py`. The Ludo, Monopoly and Chess engines push event names
-  (`roll`, `capture`, `go_salary`, ...) onto an unsaved `events` queue; the
-  shell drains it once per frame and maps events to sounds, so AI turns are
-  heard too. Ctrl+M toggles sound in every game, and the choice is saved
-  (Ludo and Chess `stats.json`, Monopoly `options.json`, Orbital
+  through its `audio.py`. The Ludo, Monopoly, Chess and Long Grass engines
+  push event names (`roll`, `capture`, `go_salary`, ...) onto an unsaved
+  `events` queue; the shell drains it once per frame and maps events to
+  sounds, so AI turns are heard too. (The Long Grass's effects have the names
+  of its events, so a new event needs a recipe of the same name.) Ctrl+M
+  toggles sound in every game, and the choice is saved (Ludo and Chess
+  `stats.json`, Monopoly and The Long Grass `options.json`, Orbital
   `save_data.json`, Solitaire's score file); `persist=False` never writes it,
   and always opens a window.
 
@@ -173,13 +193,13 @@ animation state, and persistence. Keep it that way:
   takes its folder as a parameter, because `KlondikeGame`'s save path is
   injectable; otherwise it matches the others.) The block between
   `# ---- shared audio core ----` and `# ---- end shared audio core ----` in
-  each `audio.py` must stay byte-identical across all five games; recipes
+  each `audio.py` must stay byte-identical across all six games; recipes
   and tuning live in each game's `settings.py` (Solitaire: `solitaire.py`).
 - The folder names contain spaces — always quote paths in commands, specs,
   and CI.
 - Flat module layout: game code does `from game import ...`; tests insert
   the game folder into `sys.path` first (the shim at the top of every test
-  file). Because all five games share module names (`main`, `game`,
+  file). Because all six games share module names (`main`, `game`,
   `settings`, ...), tools that build one module graph (mypy, pytest) must be
   run per game folder — never across the whole repo at once.
 - `settings.py` owns every tuning knob, named and commented with the "why".
@@ -202,13 +222,13 @@ animation state, and persistence. Keep it that way:
 
 Install once: `pip install -r requirements-dev.txt` plus
 `pip install -r "Python Ludo Game/requirements.txt"` (any one game's
-requirements file provides pygame-ce for all five; Solitaire uses it for
+requirements file provides pygame-ce for all six; Solitaire uses it for
 audio only). Optionally install Stockfish (`apt install stockfish`, or put a
 binary on the `PATH`) so Chess's real-engine test runs instead of skipping;
 CI installs it.
 
 From the repo root, all of these must pass — CI runs them on Python 3.12, 3.13
-and 3.14, and adds the four autotests (§8), `pre-commit validate-config` and
+and 3.14, and adds the five autotests (§8), `pre-commit validate-config` and
 `pip-audit`:
 
 ```powershell
@@ -221,6 +241,7 @@ cd "Python Monopoly Game"; python -m pytest tests -q --cov=game --cov=ai --cov=c
 cd "Python Sputnika Game"; python -m pytest tests -q --cov=merge_logic --cov=physics --cov=rules --cov-fail-under=97; cd ..
 cd "Python Solitaire Game"; python -m pytest tests -q --cov=solitaire --cov-fail-under=88; cd ..
 cd "Python Chess Game";    python -m pytest tests -q --cov=chess_rules --cov=game --cov=engine --cov=openings --cov=stockfish --cov=bot --cov=review --cov-fail-under=98; cd ..
+cd "Python Long Grass Game"; python -m pytest tests -q --cov=game --cov=parliament --cov=ai --cov=lobbies --cov=cards --cov=debate --cov=board_data --cov=models --cov-fail-under=98; cd ..
 
 # Static gates (repo root)
 python -m compileall -q .
@@ -230,6 +251,7 @@ python -m mypy "Python Monopoly Game"
 python -m mypy "Python Sputnika Game"
 python -m mypy "Python Solitaire Game"
 python -m mypy "Python Chess Game"
+python -m mypy "Python Long Grass Game"
 python -m bandit -c pyproject.toml -r . -q
 ```
 
@@ -270,8 +292,8 @@ The owner develops on Windows 11 with PowerShell 5.1:
   before importing pygame, and assert on requested sound names and
   rendered buffers, never on audible output.
 - Full-app smoke tests: `LUDO_AUTOTEST=1`, `MONOPOLY_AUTOTEST=1`,
-  `ORBITAL_ORCHARD_AUTOTEST=1` and `CHESS_AUTOTEST=1` each play a short hidden-window session of
-  `main.py` and exit 0. They run the app with `persist=False`, so existing
+  `ORBITAL_ORCHARD_AUTOTEST=1`, `CHESS_AUTOTEST=1` and `LONG_GRASS_AUTOTEST=1`
+  each play a short hidden-window session of `main.py` and exit 0. They run the app with `persist=False`, so existing
   saves are read but never written.
 - Layout and text-fit tests must hold under other fonts too: CI runners
   resolve font names differently (DejaVu Sans, Liberation Sans, or pygame's

@@ -134,6 +134,8 @@ class DamagedSaveTests(unittest.TestCase):
             "an unknown bloc": lambda save: save["bloc_seats"].update(xyz=0),
             "a lobby signed twice": lambda save: save["market"].append("kursi"),
             "a missing lobby": lambda save: save["market"].pop(),
+            "four lobbies for one party": lambda save: save["players"][0]["lobbies"].extend(
+                {"key": save["market"].pop(), "breaks": 0, "upset_until": -1, "since_term": 0} for _ in range(2)),
             "a year after the end": lambda save: save.update(year=15),
             "a negative year": lambda save: save.update(year=-1),
             "a fifth seat to move": lambda save: save.update(current=4),
