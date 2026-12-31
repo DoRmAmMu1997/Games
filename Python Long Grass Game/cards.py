@@ -36,8 +36,8 @@ SCANDALS = (
                 "A nationwide search for the best candidate has ended at your own dinner table.", 2),
     ScandalCard("The Umbrella Scheme", "Ten thousand umbrellas arrived in two halves, six months apart.", 2),
     ScandalCard("Hot Microphone", "A microphone was left on, and you were heard saying what you actually think.", 2),
-    ScandalCard("One Lakh Saplings",
-                "You planted one lakh saplings. A satellite has found four, and one is a flagpole.", 1),
+    ScandalCard("Saving Time",
+                "Your speech on saving time lasted five hours. One listener has applied for a pension.", 1),
     ScandalCard("The Golden Sandwich",
                 "The canteen accounts list one sandwich at Rs 4 lakh. The chutney was extra.", 2),
     ScandalCard("Crowd on Hire", "Half of your rally was also at your rival's rally. They have a loyalty card.", 1),
@@ -54,8 +54,8 @@ SCANDALS = (
                 "The ministry's night staff turns out to be a timer switch and a coat on a chair.", 2),
     ScandalCard("The Exclusive Interview",
                 "It emerges that you wrote the questions, the answers and the applause.", 2),
-    ScandalCard("The Bridge With No River",
-                "Your new bridge is magnificent. There is no river within forty kilometres.", 3),
+    ScandalCard("The National Alarm Clock",
+                "You bought one alarm clock for the whole country. It cost Rs 70 crore, and it is slow.", 3),
 )
 
 
