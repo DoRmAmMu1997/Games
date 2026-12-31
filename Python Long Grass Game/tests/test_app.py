@@ -44,7 +44,8 @@ import settings
 import ui
 from board_data import PARTIES, REGION_KEYS
 from game import LongGrassGame
-from models import BuriedFile, Formation
+from models import Bulletin, BuriedFile, Formation, VoteRecord
+from parliament import Tally
 
 # Controls that do not play the game.
 ASIDE = {"help", "menu", "quit", "to_setup", "toggle_sound", "toggle_fullscreen", "suggest", "back"}
@@ -321,6 +322,34 @@ class DialogTests(WindowTestCase):
         press(app, pygame.K_SPACE, " ")
         self.assertNotEqual(app._require_game().dice, (0, 0))
 
+    def test_the_space_bar_accepts_no_result_and_proposes_no_government(self) -> None:
+        """Tapping it to get through election night stops at the first question, but does close the results."""
+
+        app = self.at_table(new_house())
+        game = app._require_game()
+        self.assertEqual((game.awaiting, game.actor()), ("recount", 0))
+        press(app, pygame.K_SPACE, " ")
+        self.assertEqual((game.awaiting, game.actor()), ("recount", 0))
+
+        game = make_game(humans=(1,))
+        set_house(game, (130, 150, 90, 60), {"tdp": 60, "jdu": 30})
+        game.government = None
+        game.formation = Formation([1, 0, 2, 3], settings.FORMATION_TRIES, fallen=False)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        app = self.at_table(game)
+        press(app, pygame.K_SPACE, " ")
+        self.assertEqual((game.awaiting, game.actor()), ("formation", 1))
+
+        app.unseen_results = True
+        self.assertTrue(app._results_open())
+        press(app, pygame.K_SPACE, " ")
+        self.assertFalse(app._results_open())
+
+        app = main.LongGrassApp(persist=False)
+        press(app, pygame.K_SPACE, " ")
+        self.assertEqual(app.screen, "setup")
+
     def test_every_button_of_the_action_bar_does_something(self) -> None:
         """Each opens its dialog or ends the turn."""
 
@@ -563,6 +592,35 @@ class ShowTests(WindowTestCase):
         self.assertIn(verdict, ("carried", "lost"))
         self.assertIn(settings.VOTE_COLORS["aye"], colors)
         app._draw()
+
+    def test_the_same_vote_again_is_shown_again(self) -> None:
+        """A second result that is equal to the first in every number is still news, and so is an equal bulletin."""
+
+        game = make_game()
+        app = self.at_table(game)
+        for _ in range(2):
+            game.last_vote = VoteRecord("confidence", "No confidence", {0: "aye", 1: "no"}, Tally(100, 200, 0))
+            game.bulletin = Bulletin("vote", "The motion is lost", "Again.")
+            app.wait_ms = 0
+            app._notice_news()
+            self.assertEqual((app.division_ms, app.wait_ms), (settings.DIVISION_MS, settings.NEWS_DELAY_MS))
+            app._skip_ahead()
+            app._notice_news()
+            self.assertEqual(app.division_ms, 0)
+
+    def test_the_dice_tumble_once_before_the_player_chooses(self) -> None:
+        """They come to rest, then the dialog opens, and the chosen die moves the token without another tumble."""
+
+        game = make_game()
+        app = self.at_table(game)
+        load_dice(game, 5, 2)
+        click(app, ("roll", ()))
+        self.assertEqual(app.dice_ms, main.DICE_MS)
+        self.assertFalse(app._human_to_act())
+        app._update(main.DICE_MS)
+        self.assertEqual((game.awaiting, app._human_to_act()), ("choose_die", True))
+        click(app, ("choose_die", (0,)))
+        self.assertEqual((app.dice_ms, len(app.routes[0])), (0, 5))
 
     def test_tokens_walk_from_space_to_space(self) -> None:
         """The dice tumble first, then the token visits every space on the way, and only then the dialog opens."""

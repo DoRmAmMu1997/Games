@@ -104,6 +104,8 @@ WELCOME_BACK = Bulletin("parliament", "The House resumes", "Nobody has noticed t
 COUNTING = Bulletin("election", "The votes are being counted", "Every party is confident. That is not a good sign.")
 # How long the dice tumble after a roll, in milliseconds.
 DICE_MS = 420
+# The buttons that the space bar may press: roll the dice, close the results, close the help page.
+SPACE_KEYS = (("roll", ()), "seen_results", "back")
 # The self-test plays this seeded game, one decision a frame, and stops after
 # at most this many frames.
 AUTOTEST_SEED = 11
@@ -571,7 +573,8 @@ class LongGrassApp:
         self.wait_ms = AI_DELAY_MS
         # What a resumed game brings along is not news.
         turn = (game.year, game.current) if game.awaiting == "pre_roll" else None
-        self._seen = {"election": game.election_count, "vote": game.last_vote, "news": game.bulletin, "turn": turn}
+        self._seen = {"election": game.election_count, "vote": game.last_vote, "news": game.bulletin, "turn": turn,
+                      "dice": game.dice}
 
     def _start_from_setup(self) -> None:
         """Start the game that the setup screen describes."""
@@ -688,6 +691,8 @@ class LongGrassApp:
         """
 
         game = self._require_game()
+        if self._news("dice", game.dice) and any(game.dice):
+            self.dice_ms = DICE_MS
         for player in game.players:
             if player.position != self._walked[player.index]:
                 self._send_token(player.index, player.position)
@@ -719,9 +724,14 @@ class LongGrassApp:
             self.sounds.play(kind)
 
     def _news(self, kind: str, latest: object) -> bool:
-        """Return True, once, if something has changed since it was last looked at."""
+        """Return True, once, if something has changed since it was last looked at.
 
-        if self._seen.get(kind) is latest or self._seen.get(kind) == latest:
+        Two votes or bulletins can be equal in every detail and still be two
+        events, so those are only the same if they are the same object.
+        """
+
+        seen = self._seen.get(kind)
+        if seen is latest or (isinstance(latest, (int, tuple)) and seen == latest):
             return False
         self._seen[kind] = latest
         return True
@@ -734,7 +744,6 @@ class LongGrassApp:
         self.steps[seat] = 0
         self.routes[seat] = [token_center((start + step) % len(SPACES), seat) for step in range(1, steps + 1)]
         self._walked[seat] = position
-        self.dice_ms = DICE_MS
 
     def _run_shows(self, elapsed: float) -> None:
         """Move everything that is being shown along by ``elapsed`` milliseconds."""
@@ -910,9 +919,10 @@ class LongGrassApp:
             if number <= len(rows):
                 self._press(rows[number - 1].key)
         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
-            main = [button for button in self._buttons() if button.enabled and button.color == TAPE]
             # Space never makes a decision by itself, so it is safe to skip with.
-            if main and (event.key != pygame.K_SPACE or not rows):
+            main = [button for button in self._buttons() if button.enabled and button.color == TAPE
+                    and (event.key != pygame.K_SPACE or button.key in SPACE_KEYS)]
+            if main:
                 self._press(main[0].key)
             elif rows and event.key != pygame.K_SPACE:
                 self._press(rows[0].key)
