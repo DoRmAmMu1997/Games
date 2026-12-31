@@ -1727,8 +1727,8 @@ class LongGrassGame:
         if sorted([*game.market, *(deal.key for player in game.players for deal in player.lobbies)]) != sorted(LOBBIES):
             raise ValueError("Every lobby must be signed once or on offer.")
         for name, deck in game._decks().items():
-            deck.order = _card_numbers(data["decks"][name], deck.size)
-        game.order_paper = _card_numbers(data["order_paper"], len(BILLS))
+            deck.order = _load_pile(data["decks"][name], deck.size)
+        game.order_paper = _load_pile(data["order_paper"], len(BILLS))
         if len(game.order_paper) != ORDER_PAPER:
             raise ValueError("The saved order paper is not full.")
         game.long_grass = [
@@ -1755,8 +1755,8 @@ def _whole(value: Any, low: int, high: int) -> int:
     return value
 
 
-def _card_numbers(numbers: Any, size: int) -> list[int]:
-    """Return saved card numbers, checking that each exists and none appears twice."""
+def _load_pile(numbers: Any, size: int) -> list[int]:
+    """Return a saved pile of cards, checking that each card exists and none appears twice."""
 
     checked = [_whole(number, 0, size - 1) for number in numbers]
     if len(set(checked)) != len(checked):
