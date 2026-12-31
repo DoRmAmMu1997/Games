@@ -44,8 +44,9 @@ import main
 import settings
 import ui
 from board_data import PARTIES, REGION_KEYS
+from cards import HEADLINES
 from game import LongGrassGame
-from models import Bulletin, BuriedFile, Formation, VoteRecord
+from models import BuriedFile, Formation, VoteRecord
 from parliament import Tally
 
 # Controls that do not play the game.
@@ -152,6 +153,18 @@ class SetupTests(WindowTestCase):
         assert app.game is not None
         first = app.game.players[0]
         self.assertEqual((first.name, first.is_human), ("Hema h", True))
+
+    def test_the_help_page_takes_the_keyboard_from_a_name(self) -> None:
+        """While it covers the boxes, H closes it and is not a letter, and a click does not reach what is below."""
+
+        app = main.LongGrassApp(persist=False)
+        app._handle_click(ui.name_box(0).center)
+        click(app, "help")
+        press(app, pygame.K_h, "h")
+        self.assertEqual((app.helping, app.seats[0].name), (False, "You"))
+        click(app, "help")
+        app._handle_click(ui.name_box(0).center)
+        self.assertIsNone(app.typing)
 
     def test_a_seat_without_a_name_gets_one(self) -> None:
         """Blank names would leave holes in the log."""
@@ -263,6 +276,24 @@ class SavingTests(WindowTestCase):
                         return
                 click(app, pick(random.Random(turns), app))
         self.fail("no four turns")
+
+    def test_the_result_counts_as_soon_as_the_game_is_over(self) -> None:
+        """Nobody loses a victory by closing the window, or leaving the table, while the last news is being read."""
+
+        game = make_game()
+        game.year = settings.TOTAL_YEARS - 1
+        game.players[0].months = 200
+        app = self.at_table(game, persist=True)
+        main._atomic_write(main.SAVEGAME_PATH, game.to_dict())
+        skip_to(game, 3)
+        to_action(game)
+        app._call_engine("save_money", ())
+        self.assertEqual((game.phase, app.screen), ("game_over", "playing"))
+        self.assertEqual(json.loads(self.files()["stats.json"]), {"games": 1, "wins": 1})
+        self.assertNotIn("savegame.json", self.files())
+        while app.screen == "playing":
+            app._update(500)
+        self.assertEqual((app.screen, app.stats["games"]), ("over", 1), "and it is counted only once")
 
     def test_a_game_without_humans_is_not_saved(self) -> None:
         """There would be nobody to carry on."""
@@ -712,6 +743,18 @@ class DebateTests(WindowTestCase):
                         break
                 self.assertEqual(debate.marks, marks)
 
+    def test_a_long_pause_does_not_use_up_the_clock(self) -> None:
+        """While somebody drags the window no frame is drawn, and nobody could answer."""
+
+        app = self.on_air()
+        app.clock = mock.Mock()
+        app.clock.tick.return_value = 30_000
+        with mock.patch.object(pygame.display, "flip", side_effect=lambda: setattr(app, "running", False)):
+            app.run()
+        debate = app._require_game().debate
+        assert debate is not None
+        self.assertEqual(debate.marks, [])
+
     def test_the_computer_s_debate_can_be_watched_or_skipped(self) -> None:
         """Its lines are shown one after the other, until somebody clicks."""
 
@@ -779,6 +822,7 @@ class ShowTests(WindowTestCase):
         app._update(0)
         app._skip_ahead()
         self.assertTrue(app._results_open())
+        self.assertIn("result", app._prompt())
         app._draw()
         awaiting = (game.awaiting, game.actor())
         app._update(60_000)
@@ -816,8 +860,8 @@ class ShowTests(WindowTestCase):
         game = make_game()
         app = self.at_table(game)
         for _ in range(2):
-            game.last_vote = VoteRecord("confidence", "No confidence", {0: "aye", 1: "no"}, Tally(100, 200, 0))
-            game.bulletin = Bulletin("vote", "The motion is lost", "Again.")
+            game.last_vote = VoteRecord("motion", "No confidence", {0: "aye", 1: "no"}, Tally(100, 200, 0))
+            game._announce("vote", "The motion is lost", "Again.")
             app.wait_ms = 0
             app._notice_news()
             self.assertEqual((app.division_ms, app.wait_ms), (settings.DIVISION_MS, settings.NEWS_DELAY_MS))
@@ -838,6 +882,79 @@ class ShowTests(WindowTestCase):
         self.assertEqual((game.awaiting, app._human_to_act()), ("choose_die", True))
         click(app, ("choose_die", (0,)))
         self.assertEqual((app.dice_ms, len(app.routes[0])), (0, 5))
+
+    def test_the_panel_waits_for_the_token(self) -> None:
+        """The log, the money, the economy and the lawn tell what happened on a space, so they must not run ahead."""
+
+        game = make_game()
+        title = "Group chats go quiet for a day"
+        game.headline_deck.order = [[card.title for card in HEADLINES].index(title)]
+        game.players[0].position = 1
+        app = self.at_table(game)
+        load_dice(game, 1, 1)
+        with mock.patch.object(ui, "draw_panel") as panel, \
+                mock.patch.object(app.renderer, "draw_grass", wraps=app.renderer.draw_grass):
+            click(app, ("roll", ()))
+            self.assertEqual((game.economy, title in game.log), (settings.STARTING_ECONOMY + 1, True))
+            app._draw()
+            shown, prompt = panel.call_args.args[2:4]
+            self.assertEqual((shown.economy, shown.players[0].funds), (settings.STARTING_ECONOMY, 30))
+            self.assertNotIn(title, shown.log)
+            self.assertIn("on the move", prompt)
+            while app._walking():
+                app._update(50)
+            app._draw()
+            self.assertIs(panel.call_args.args[2], game)
+
+    def test_news_that_comes_together_is_told_one_after_the_other(self) -> None:
+        """Who forms the government is worth reading, even if a scandal breaks in the same moment."""
+
+        game = make_game()
+        skip_to(game, 1)
+        app = self.at_table(game)
+        for title in ("A government", "A scandal"):
+            game._announce("headline", title)
+        app._notice_news()
+        self.assertEqual(app._news_shown().title, "A government")
+        app._update(settings.NEWS_DELAY_MS)
+        self.assertEqual((app._news_shown().title, game.awaiting), ("A scandal", "pre_roll"))
+        app._update(settings.NEWS_DELAY_MS - 1)
+        self.assertEqual(game.awaiting, "pre_roll", "the computer waits until both have been read")
+        app._update(1)
+        self.assertNotEqual(game.awaiting, "pre_roll")
+
+    def test_no_news_is_lost_between_computer_players(self) -> None:
+        """From the first election to the second year after the second, every headline is on the screen at some time."""
+
+        game = new_game(humans=(), seed=4)
+        app = main.LongGrassApp(persist=False)
+        app.start_game(game)
+        everything: list[str] = []
+        told: set[str] = set()
+        announce = game._announce
+
+        def write_down(kind: str, title: str, text: str = "") -> None:
+            """Remember every headline of the engine on its way to the window."""
+
+            everything.append(title)
+            announce(kind, title, text)
+
+        with mock.patch.object(game, "_announce", write_down):
+            while game.year < 7:
+                app._update(300)
+                told.add(app._news_shown().title)
+        self.assertGreater(len(everything), 30)
+        self.assertLessEqual(set(everything[:-5]), told)
+
+    def test_an_old_vote_is_not_shown_on_a_new_house(self) -> None:
+        """If a term ends with a motion that fails, the election follows at once. The vote belongs to the old seats."""
+
+        game = new_house()
+        app = self.at_table(game)
+        app._seen["election"] = 0
+        game.last_vote = VoteRecord("motion", "No confidence", {0: "aye", 1: "no"}, Tally(100, 200, 0))
+        app._notice_news()
+        self.assertEqual((app.count_ms, app.division_ms), (0, 0))
 
     def test_tokens_walk_from_space_to_space(self) -> None:
         """The dice tumble first, then the token visits every space on the way, and only then the dialog opens."""

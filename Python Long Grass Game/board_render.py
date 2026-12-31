@@ -68,6 +68,9 @@ DICE_RECTS = tuple(pygame.Rect(MIDDLE.right - 16 - DICE_SIZE, MIDDLE.top + NEWS_
                                DICE_SIZE, DICE_SIZE) for index in (0, 1))
 NEWS_RECT = pygame.Rect(MIDDLE.left + 16, MIDDLE.top + NEWS_TOP, MIDDLE.width - 32 - DICE_SIZE - 12, NEWS_HEIGHT)
 GRASS_RECT = pygame.Rect(MIDDLE.left, MIDDLE.bottom - GRASS_HEIGHT, MIDDLE.width, GRASS_HEIGHT)
+# The picture of the lawn reaches a little higher, for the files that stick out,
+# but ends with the lawn.
+LAWN_PICTURE = pygame.Rect(GRASS_RECT.left, GRASS_RECT.top - 30, GRASS_RECT.width, GRASS_RECT.height + 30)
 
 # The grass on the pages without a board, including the files that stick out.
 MEADOW_HEIGHT = 170
@@ -124,12 +127,17 @@ def grass_height(severities: Sequence[int]) -> int:
 
 
 def file_rects(severities: Sequence[int]) -> list[pygame.Rect]:
-    """Return where the buried files stick out of the grass. A worse file sticks out further."""
+    """Return where the buried files stick out of the grass. A worse file sticks out further.
 
-    top = GRASS_RECT.bottom - grass_height(severities)
+    In short grass a file ends where the lawn does, or it would lie on the
+    spaces below.
+    """
+
+    ground = GRASS_RECT.bottom - grass_height(severities) + 24
     room = (GRASS_RECT.width - 190) / max(1, len(severities))
-    return [pygame.Rect(round(GRASS_RECT.left + 30 + room * (index + 0.5) - 23), top + 24 - 6 * severity, 46, 60)
-            for index, severity in enumerate(severities)]
+    tops = [ground - 6 * severity for severity in severities]
+    return [pygame.Rect(round(GRASS_RECT.left + 30 + room * (index + 0.5) - 23), top, 46,
+                        min(60, GRASS_RECT.bottom - top)) for index, top in enumerate(tops)]
 
 
 def holder_color(game: LongGrassGame, holder: Holder) -> Color:
@@ -484,13 +492,12 @@ class BoardRenderer:
 
         key = tuple(files)
         if self._lawn is None or self._lawn[0] != key:
-            area = GRASS_RECT.inflate(0, 60)
-            real = canvas.real_rect(area)
+            real = canvas.real_rect(LAWN_PICTURE)
             picture = pygame.Surface(real.size, pygame.SRCALPHA)
             page = Canvas(picture, canvas.scale, (canvas.offset[0] - real.x, canvas.offset[1] - real.y))
             self._grow_lawn(page, files)
             self._lawn = (key, picture)
-        canvas.picture(self._lawn[1], GRASS_RECT.inflate(0, 60).topleft)
+        canvas.picture(self._lawn[1], LAWN_PICTURE.topleft)
 
     def _grow_lawn(self, canvas: Canvas, files: Sequence[tuple[Color, int]]) -> None:
         """Draw blades behind the files, the files, and more blades in front of them."""

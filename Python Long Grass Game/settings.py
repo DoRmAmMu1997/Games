@@ -188,6 +188,9 @@ WALKOUT_FUNDS = 10
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 880
 FPS = 60
+# The most time that a single frame may count for, in milliseconds. While the
+# window is being dragged or the computer asleep, nobody can do anything.
+LONGEST_FRAME_MS = 100
 WINDOW_TITLE = "The Long Grass"
 # The window's icon, beside main.py or bundled into the exe.
 ICON_FILE = "long_grass_icon.png"

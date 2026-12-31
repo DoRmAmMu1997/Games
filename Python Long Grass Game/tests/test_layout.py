@@ -25,6 +25,7 @@ from window import WindowTestCase, font_sets
 import board_render
 import debate
 import dialogs
+import main
 import settings
 import ui
 import wording
@@ -83,7 +84,7 @@ class BoardGeometryTests(unittest.TestCase):
                 self.assertGreaterEqual(second - first, 2 * radius - 2)
 
 
-class LawnTests(unittest.TestCase):
+class LawnTests(WindowTestCase):
     """The grass grows with what is hidden in it."""
 
     def test_it_grows_and_stops_at_its_full_height(self) -> None:
@@ -96,13 +97,28 @@ class LawnTests(unittest.TestCase):
     def test_worse_files_stick_out_further(self) -> None:
         """A file of severity 4 can hardly be overlooked, and all of them stay on the lawn."""
 
-        severities = [1, 4, 2]
-        rects = board_render.file_rects(severities)
+        rects = board_render.file_rects([1, 4, 2])
         self.assertLess(rects[1].top, rects[2].top)
         self.assertLess(rects[2].top, rects[0].top)
-        for rect in rects:
-            self.assertGreaterEqual(rect.left, board_render.GRASS_RECT.left)
-            self.assertLess(rect.right, board_render.GRASS_RECT.right - 100)
+        lawn = board_render.GRASS_RECT
+        for severities in ([1], [2], [3], [4], [1, 1], [1, 4, 2], [4] * 8):
+            for rect in board_render.file_rects(severities):
+                with self.subTest(severities=severities):
+                    self.assertGreaterEqual(rect.left, lawn.left)
+                    self.assertLess(rect.right, lawn.right - 100)
+                    self.assertLessEqual(rect.bottom, lawn.bottom)
+
+    def test_the_lawn_ends_where_the_spaces_begin(self) -> None:
+        """Not even a leaning folder paints over the row of spaces below."""
+
+        app = main.LongGrassApp(persist=False)
+        below = pygame.Rect(board_render.GRASS_RECT.left, board_render.GRASS_RECT.bottom + 1,
+                            board_render.GRASS_RECT.width, 60)
+        before = app.renderer.base.subsurface(app.window.real_rect(below)).copy()
+        app.window.surface.blit(app.renderer.base, (0, 0))
+        app.renderer.draw_grass(app.window, [((240, 126, 38), 1), ((74, 168, 226), 1)])
+        after = app.window.surface.subsurface(app.window.real_rect(below))
+        self.assertEqual(pygame.image.tobytes(before, "RGB"), pygame.image.tobytes(after, "RGB"))
 
 
 class PanelTests(WindowTestCase):
