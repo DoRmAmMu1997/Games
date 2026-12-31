@@ -12,6 +12,10 @@ A headless self-test runs when the LONG_GRASS_AUTOTEST environment variable is
 set: the computer plays a whole game against itself without any pauses, and
 nothing is written to the player's files.
 
+Sound: ``audio.py`` synthesises every effect and the march. Effects have the
+names of the engine's events, so the shell only passes them on, but not before
+the token they belong to has arrived. Ctrl+M switches all sound off and on.
+
 Display: everything is laid out on a 1280x880 page, and ``canvas.Canvas`` draws
 that page at the window's (or, in fullscreen, the screen's) real resolution.
 Mouse positions are converted back into page coordinates before anything looks
@@ -23,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import json
+import math
 import os
 import random
 import sys
@@ -36,6 +41,7 @@ from typing import Any
 import pygame
 
 import ai
+import audio
 import board_render
 import dialogs
 import hemicycle
@@ -57,6 +63,10 @@ from settings import (
     DEBATE_NOTE_MS,
     DIVISION_MS,
     FPS,
+    MUSIC_FADE_IN_MS,
+    MUSIC_GAME_OVER_FADE_MS,
+    MUSIC_LOOP_SECONDS,
+    MUSIC_VOLUME,
     NEWS_DELAY_MS,
     OPTIONS_PATH,
     REGION_COUNT_MS,
@@ -65,6 +75,8 @@ from settings import (
     SAVEGAME_PATH,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
+    SFX_COOLDOWNS,
+    SFX_RECIPES,
     STATS_PATH,
     TAPE,
     TOKEN_SPEED,
@@ -72,6 +84,7 @@ from settings import (
     WATER_COST,
     WINDOW_FIT_PADDING,
     WINDOW_TITLE,
+    march_notes,
 )
 from ui import Button, SeatSetup, SetupChoices
 
@@ -86,6 +99,7 @@ NEWS_ICONS = {
     "game_over": "parliament",
 }
 WELCOME = Bulletin("parliament", "The House is empty", "Elections are due. Everybody has promised everything.")
+WELCOME_BACK = Bulletin("parliament", "The House resumes", "Nobody has noticed that you were away.")
 COUNTING = Bulletin("election", "The votes are being counted", "Every party is confident. That is not a good sign.")
 # How long the dice tumble after a roll, in milliseconds.
 DICE_MS = 420
@@ -408,6 +422,8 @@ class LongGrassApp:
       "court", "bill", "water" or "menu"), or None. ``helping`` is True while
       the help page covers everything.
     - ``coalition``: the government a human is putting together.
+    - ``sounds`` and ``music``: the effects and the march; both are silent
+      without a sound card.
     - ``wait_ms``, ``count_ms``, ``division_ms``, ``dice_ms``, ``note``: what is
       being shown, and for how much longer. The engine is always ahead; these
       only decide when the next decision may be made.
@@ -427,6 +443,11 @@ class LongGrassApp:
         # The self-test must never take over the screen.
         self._open_display(fullscreen=persist and self.options["fullscreen"])
         pygame.display.set_caption(WINDOW_TITLE)
+        self.sounds = audio.SoundBank(SFX_RECIPES, SFX_COOLDOWNS)
+        # The march is rendered in the background and starts when it is ready.
+        self.music = audio.MusicPlayer(march_notes, MUSIC_LOOP_SECONDS, MUSIC_VOLUME)
+        self.music.start(MUSIC_FADE_IN_MS)
+        self._apply_sound_setting()
 
         # The parties are dealt at random, so the game itself takes no side.
         self.seats = [SeatSetup(party, seat == 0, "You" if seat == 0 else wording.LEADERS[seat])
@@ -453,8 +474,10 @@ class LongGrassApp:
         self.skipping_debate = False
         self.places: dict[int, tuple[float, float]] = {}
         self.routes: dict[int, list[tuple[float, float]]] = {}
+        self.steps: dict[int, int] = {}
         self._walked: dict[int, int] = {}
         self._seen: dict[str, object] = {}
+        self._unheard: list[str] = []    # events whose sound waits for a token to arrive
 
     # ------------------------------------------------------------------
     # Window, fullscreen and options
@@ -501,6 +524,19 @@ class LongGrassApp:
         if self.persist:
             _atomic_write(OPTIONS_PATH, self.options)
 
+    def _toggle_sound(self) -> None:
+        """Switch all sound off or back on. Switching it on answers with a click."""
+
+        self._set_option("sound", not self.options["sound"])
+        self._apply_sound_setting()
+        self.sounds.play("click")
+
+    def _apply_sound_setting(self) -> None:
+        """Pass the setting on to the effects and the music."""
+
+        self.sounds.muted = not self.options["sound"]
+        self.music.set_muted(not self.options["sound"])
+
     def _window_to_logical(self, pos: tuple[int, int]) -> tuple[int, int]:
         """Convert a point of the real window into page coordinates.
 
@@ -546,19 +582,24 @@ class LongGrassApp:
     def _to_setup(self) -> None:
         """Leave the table. The game was saved at the start of the turn."""
 
+        if self.screen == "over":
+            self.music.start(MUSIC_FADE_IN_MS)
         self.screen = "setup"
         self.game = None
         self.sure = False
         self._reset_table()
 
     def _finish(self) -> None:
-        """Record the result and show the last page."""
+        """Record the result, let the band finish and show the last page."""
 
         game = self._require_game()
         self.screen = "over"
         self.opened = None
+        won = game.standings()[0].is_human
+        self.music.stop(MUSIC_GAME_OVER_FADE_MS)
+        self.sounds.play("win" if won or not self._watched() else "lose")
         self.stats["games"] += 1
-        self.stats["wins"] += game.standings()[0].is_human
+        self.stats["wins"] += won
         if self.persist:
             _atomic_write(STATS_PATH, self.stats)
             clear_saved_game()
@@ -596,13 +637,18 @@ class LongGrassApp:
     def _update(self, elapsed: float, hurry: bool = False) -> None:
         """Let ``elapsed`` milliseconds pass: finish what is being shown, then let the computer decide."""
 
+        self.music.update()
         if self.screen != "playing":
             return
         game = self._require_game()
+        self._run_shows(elapsed)
         self._notice_news()
         if hurry:
+            # Tokens first, then whatever they have walked into.
             self._skip_ahead()
-        self._run_shows(elapsed)
+            self._notice_news()
+            self._skip_ahead()
+        self._play_events()
         if game.phase == "game_over":
             if not self._busy() and self._tick("wait_ms", elapsed):
                 self._finish()
@@ -631,9 +677,18 @@ class LongGrassApp:
         self.wait_ms = AI_DELAY_MS
 
     def _notice_news(self) -> None:
-        """Compare the engine with what has been shown so far, and start showing what is new."""
+        """Compare the engine with what has been shown so far, and start showing what is new.
+
+        A token walks to its new place before anything that happened there is
+        told, because the engine is always ahead of the picture.
+        """
 
         game = self._require_game()
+        for player in game.players:
+            if player.position != self._walked[player.index]:
+                self._send_token(player.index, player.position)
+        if self._walking():
+            return
         if self._news("election", game.election_count):
             self.count_ms = 0.0
             self.unseen_results = self._watched()
@@ -643,12 +698,21 @@ class LongGrassApp:
             self.wait_ms = NEWS_DELAY_MS
         if game.awaiting != "debate":
             self.skipping_debate = False
-        for player in game.players:
-            if player.position != self._walked[player.index]:
-                self._send_token(player.index, player.position)
         if game.awaiting == "pre_roll" and self._news("turn", (game.year, game.current)) and self.persist \
                 and self._watched():
             _atomic_write(SAVEGAME_PATH, game.to_dict())
+
+    def _play_events(self) -> None:
+        """Play the sounds of what the engine reported: the dice at once, the rest when the token has arrived."""
+
+        self._unheard += self._require_game().drain_events()
+        if self._walking():
+            now = [kind for kind in self._unheard if kind == "roll"]
+            self._unheard = [kind for kind in self._unheard if kind != "roll"]
+        else:
+            now, self._unheard = self._unheard, []
+        for kind in dict.fromkeys(now):
+            self.sounds.play(kind)
 
     def _news(self, kind: str, latest: object) -> bool:
         """Return True, once, if something has changed since it was last looked at."""
@@ -663,6 +727,7 @@ class LongGrassApp:
 
         start = self._walked[seat]
         steps = (position - start) % len(SPACES)
+        self.steps[seat] = 0
         self.routes[seat] = [token_center((start + step) % len(SPACES), seat) for step in range(1, steps + 1)]
         self._walked[seat] = position
         self.dice_ms = DICE_MS
@@ -696,6 +761,9 @@ class LongGrassApp:
                 if gap <= left:
                     self.places[seat] = there
                     route.pop(0)
+                    if distance != math.inf:
+                        self.sounds.play("hop", pitch_step=self.steps[seat])
+                    self.steps[seat] += 1
                 else:
                     point = pygame.Vector2(here).move_towards(there, left)
                     self.places[seat] = (point.x, point.y)
@@ -704,8 +772,12 @@ class LongGrassApp:
     def _busy(self) -> bool:
         """True while something is being shown that the next decision should wait for."""
 
-        return bool(self.count_ms is not None or self.note is not None or self.division_ms or self.dice_ms
-                    or any(self.routes.values()))
+        return bool(self.count_ms is not None or self.note is not None or self.division_ms or self._walking())
+
+    def _walking(self) -> bool:
+        """True while the dice tumble or a token is on its way."""
+
+        return bool(self.dice_ms or any(self.routes.values()))
 
     def _skip_ahead(self) -> None:
         """Finish everything that is being shown at once."""
@@ -713,7 +785,7 @@ class LongGrassApp:
         self.count_ms = None
         self.note = None
         self.division_ms = self.dice_ms = self.wait_ms = 0.0
-        self._walk_tokens(float("inf"))
+        self._walk_tokens(math.inf)
 
     # ------------------------------------------------------------------
     # Debates
@@ -770,6 +842,7 @@ class LongGrassApp:
 
         for button in [*self._rows(), *self._buttons()]:
             if button.hit(pos):
+                self.sounds.play("click")
                 self._press(button.key)
                 return
         if self.screen == "setup":
@@ -793,7 +866,7 @@ class LongGrassApp:
         if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
             self._toggle_fullscreen()
         elif event.key == pygame.K_m and event.mod & pygame.KMOD_CTRL:
-            self._press("toggle_sound")
+            self._toggle_sound()
         elif self.screen == "setup" and self.typing is not None:
             self._type_name(event)
         elif event.key == pygame.K_ESCAPE:
@@ -887,7 +960,7 @@ class LongGrassApp:
             assert self.coalition is not None, "nothing to propose"
             self._call_engine("propose_government", (tuple(self.coalition.blocs), dict(self.coalition.offers)))
         elif key == "toggle_sound":
-            self._set_option("sound", not self.options["sound"])
+            self._toggle_sound()
         elif key == "toggle_fullscreen":
             self._toggle_fullscreen()
         elif key == "to_setup":
@@ -1099,7 +1172,7 @@ class LongGrassApp:
         files = [(holder_color(game, file.owner), file.severity) for file in game.long_grass]
         renderer.draw_grass(window, files)
         renderer.draw_sign(window, len(files))
-        self._draw_news(game)
+        self._draw_news()
         for rect, value in zip(board_render.DICE_RECTS, game.dice, strict=True):
             if value:
                 board_render.draw_die(window, rect, random.randint(1, 6) if self.dice_ms else value)
@@ -1140,10 +1213,20 @@ class LongGrassApp:
             if note is not None and note.line is None:
                 dialogs.draw_stamp(self.window, self.fonts, rect.center, *dialogs.VERDICTS["silence"])
 
-    def _draw_news(self, game: LongGrassGame) -> None:
-        """Draw the latest bulletin, or a word of welcome before anything has happened."""
+    def _news_shown(self) -> Bulletin:
+        """Return the latest bulletin that may be told, or a word of welcome before anything has happened."""
 
-        news = COUNTING if self.count_ms is not None else game.bulletin or WELCOME
+        if self.count_ms is not None:
+            return COUNTING
+        latest = self._seen["news"]
+        if isinstance(latest, Bulletin):
+            return latest
+        return WELCOME_BACK if self._require_game().election_count else WELCOME
+
+    def _draw_news(self) -> None:
+        """Draw the news on its slip of paper."""
+
+        news = self._news_shown()
         lines = wrap(self.fonts["text"], news.text, board_render.NEWS_RECT.width - 78)
         self.renderer.draw_news(self.window, NEWS_ICONS.get(news.kind, news.kind), news.title, lines)
 
@@ -1275,7 +1358,9 @@ def main() -> None:
     # rather than "permonitor": with the latter SDL resizes the window by
     # itself whenever it is dragged to a screen with a different scale.
     os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "system")
+    audio.init_mixer()
     pygame.init()
+    audio.reserve_channels()
     try:
         if os.environ.get("LONG_GRASS_AUTOTEST"):
             app = LongGrassApp(persist=False)

@@ -8,7 +8,11 @@ progress survives both source runs and PyInstaller builds.
 from __future__ import annotations
 
 import os
+import random
+from dataclasses import replace
 from pathlib import Path
+
+from audio import Note, midi
 
 # ---------------------------------------------------------------------------
 # Rules: the calendar and the score
@@ -285,3 +289,230 @@ SAVE_DIR = _user_save_dir()
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable game
 STATS_PATH = SAVE_DIR / "stats.json"          # games played and won
 OPTIONS_PATH = SAVE_DIR / "options.json"      # sound, fullscreen and the debate clock
+
+# ---------------------------------------------------------------------------
+# Sound effects
+# ---------------------------------------------------------------------------
+# Every sound is a recipe: a list of notes that audio.py turns into samples
+# when the game starts, so the game ships without a single sound file. Pitches
+# are MIDI note numbers: 70 is B flat above middle C, +1 is a semitone and +12
+# an octave. The effects share the march's key, B flat major, so they never
+# clash with the band.
+#
+# A recipe has the name of the engine event it belongs to (see ``_emit`` in
+# game.py); "click", "hop", "win" and "lose" belong to the window. "hop@2" is a
+# variant of "hop" for the second step of a move, a little higher.
+
+
+def strike(pitch: float, start: float, ring: float, volume: float, voice: str = "sine", glide: float = 0.0) -> Note:
+    """Return a struck note, such as a bell or a cup: loud at once, then ringing down."""
+
+    return Note(midi(pitch), start, 0.006 + ring, voice, volume, glide=glide, attack=0.006, decay=ring, sustain=0.0,
+                release=0.03)
+
+
+def brass(pitch: float, start: float, length: float, volume: float, glide: float = 0.0) -> Note:
+    """Return a note from the brass section: it swells a little and is held. ``glide`` slides the trombone."""
+
+    return Note(midi(pitch), start, length, "square", volume, glide=glide, attack=0.035, decay=0.08, sustain=0.75,
+                release=0.08)
+
+
+def knock(start: float, rate: float, volume: float, ring: float = 0.03) -> Note:
+    """Return a short burst of noise: dull and wooden at a low ``rate``, a crisp tick at a high one."""
+
+    return Note(rate, start, 0.004, "noise", volume, attack=0.001, decay=ring, sustain=0.0, release=0.01)
+
+
+def swish(start: float, length: float, rate: float, volume: float) -> Note:
+    """Return noise that comes and goes: a crowd, water, or something moving through grass."""
+
+    return Note(rate, start, length, "noise", volume, attack=length * 0.45, decay=length * 0.3, sustain=0.5,
+                release=length * 0.5)
+
+
+# Pitches of the B flat major scale above B flat, for tokens on the move.
+HOP_SCALE = (70, 72, 74, 75, 77, 79)
+# When the two dice come to rest, in seconds; a little before the window's
+# dice do (``DICE_MS`` in main.py).
+DICE_LAND = 0.34
+_CROWD = [swish(0.0, 0.55, 2400.0, 0.12), swish(0.12, 0.6, 3300.0, 0.08), brass(65, 0.0, 0.1, 0.12),
+          brass(70, 0.13, 0.3, 0.14)]
+_GAVEL = [knock(0.0, 900.0, 0.3, 0.05), strike(46, 0.0, 0.08, 0.18, "triangle"), knock(0.16, 900.0, 0.24, 0.05)]
+_BELL = [strike(pitch, at * 0.085, 0.16, 0.1, "pluck") for at in range(7) for pitch in (82, 89)]
+_COINS = [strike(94, 0.0, 0.12, 0.1, "pluck"), strike(99, 0.07, 0.24, 0.1, "pluck")]
+
+SFX_RECIPES: dict[str, list[Note]] = {
+    # The window: a rubber stamp for every button, and a token's steps.
+    "click": [knock(0.0, 800.0, 0.2, 0.03), strike(53, 0.0, 0.05, 0.14, "triangle")],
+    "hop": [strike(HOP_SCALE[0], 0.0, 0.07, 0.13), knock(0.0, 1300.0, 0.06, 0.012)],
+    **{f"hop@{step}": [strike(pitch, 0.0, 0.07, 0.13), knock(0.0, 1300.0, 0.06, 0.012)]
+       for step, pitch in enumerate(HOP_SCALE)},
+    # A turn and its money.
+    "roll": [*(knock(at, rate, 0.14, 0.022) for at, rate in ((0.0, 2600.0), (0.06, 3300.0), (0.13, 2300.0),
+                                                             (0.2, 3000.0), (0.26, 2500.0))),
+             knock(DICE_LAND, 1600.0, 0.2, 0.04), knock(DICE_LAND + 0.04, 1400.0, 0.18, 0.04)],
+    "funds": _COINS,
+    "toll": [*_COINS, knock(0.2, 700.0, 0.16, 0.06)],
+    "rally": _CROWD,
+    "campaign": _CROWD,
+    "court": [strike(96, 0.0, 0.3, 0.09), strike(103, 0.1, 0.35, 0.06), knock(0.0, 5000.0, 0.04, 0.02)],
+    "water": [strike(pitch, at, 0.09, 0.14, "sine", 900.0) for pitch, at in ((74, 0.0), (79, 0.14), (72, 0.26))],
+    # Elections and governments.
+    "election": [*(knock(at * 0.045, 2100.0, 0.05 + at * 0.007, 0.03) for at in range(20)),
+                 knock(0.92, 7000.0, 0.14, 0.7), *(brass(pitch, 0.92, 0.5, 0.09) for pitch in (58, 65, 70, 74))],
+    "recount": [swish(at * 0.11, 0.09, 4200.0 + at * 300, 0.12) for at in range(5)],
+    "government": [*(brass(pitch, at, 0.09, 0.14) for pitch, at in ((65, 0.0), (65, 0.13), (70, 0.26))),
+                   *(brass(pitch, 0.4, 0.55, 0.09) for pitch in (62, 70, 74, 77))],
+    "fall": [brass(62, 0.0, 0.26, 0.14, -20.0), brass(61, 0.34, 0.26, 0.14, -20.0), brass(60, 0.68, 0.26, 0.14, -20.0),
+             brass(59, 1.02, 0.7, 0.16, -45.0)],
+    "year_end": [strike(70, 0.0, 0.7, 0.12, "pluck"), strike(82, 0.0, 0.5, 0.05), strike(70, 0.45, 0.9, 0.12, "pluck")],
+    # Votes.
+    "bill": _BELL,
+    "motion": [*_BELL, brass(46, 0.62, 0.4, 0.14)],
+    "vote_won": [*_GAVEL, *(brass(pitch, 0.3, 0.3, 0.08) for pitch in (70, 74, 77))],
+    "vote_lost": [*_GAVEL, brass(65, 0.3, 0.16, 0.12), brass(61, 0.5, 0.4, 0.12)],
+    # Lobbies: two latches of a briefcase, a grumble, and a slammed door.
+    "lobby": [knock(0.0, 3600.0, 0.18, 0.015), knock(0.09, 3200.0, 0.18, 0.015), strike(58, 0.12, 0.35, 0.12, "pluck")],
+    "lobby_upset": [brass(48, 0.0, 0.2, 0.12, -12.0), brass(47, 0.26, 0.4, 0.12, -22.0)],
+    "lobby_walkout": [*(knock(at * 0.16, 1000.0, 0.1, 0.02) for at in range(4)), knock(0.72, 450.0, 0.4, 0.16),
+                      strike(36, 0.72, 0.3, 0.3, "triangle")],
+    # Scandals and what becomes of them.
+    "scandal": [knock(0.0, 6000.0, 0.16, 0.05), brass(53, 0.08, 0.12, 0.15), brass(53, 0.26, 0.12, 0.15),
+                brass(47, 0.44, 0.75, 0.18), strike(35, 0.44, 0.7, 0.22, "triangle")],
+    "admit": [Note(midi(69), 0.0, 0.5, "triangle", 0.2, glide=-190.0, attack=0.06, decay=0.2, sustain=0.6,
+                   release=0.25)],
+    "deny_ok": [strike(70, 0.0, 0.08, 0.14, "pluck"), strike(74, 0.09, 0.08, 0.14, "pluck"),
+                strike(82, 0.18, 0.3, 0.14, "pluck")],
+    "deny_fail": [brass(46, 0.0, 0.34, 0.13), brass(47, 0.0, 0.34, 0.13)],
+    "blame": [strike(77, 0.0, 0.14, 0.15, "pluck"), strike(65, 0.17, 0.3, 0.17, "pluck")],
+    "kick": [knock(0.0, 420.0, 0.42, 0.09), strike(38, 0.0, 0.12, 0.3, "triangle"), swish(0.12, 0.4, 5200.0, 0.13)],
+    "dig": [swish(0.0, 0.2, 4200.0, 0.14), swish(0.2, 0.22, 5000.0, 0.14), strike(58, 0.42, 0.3, 0.16, "pluck")],
+    "inquiry": [*(knock(at * 0.24, 2400.0 - at % 2 * 700, 0.14, 0.02) for at in range(4)),
+                strike(46, 0.96, 0.5, 0.18, "triangle")],
+    # News, television and the resort.
+    "headline": [*(knock(at * 0.055, 3000.0 + at % 3 * 400, 0.1, 0.012) for at in range(7)),
+                 strike(94, 0.42, 0.4, 0.1, "pluck")],
+    "debate": [strike(pitch, at, 0.22, 0.14, "pluck") for pitch, at in ((70, 0.0), (77, 0.12), (74, 0.24), (82, 0.36))],
+    "debate_refused": [knock(0.0, 500.0, 0.3, 0.1), brass(53, 0.12, 0.35, 0.12, -30.0)],
+    "debate_over": [*(knock(0.02 + (at * 37 % 61) * 0.012, 2800.0 + at * 53 % 900, 0.07, 0.02) for at in range(40)),
+                    swish(0.0, 0.7, 3000.0, 0.05)],
+    "mark_evasive": [swish(0.0, 0.16, 5200.0, 0.13), strike(82, 0.12, 0.2, 0.12, "pluck")],
+    "mark_wisdom": [strike(pitch, at * 0.06, 0.3, 0.1, "pluck") for at, pitch in enumerate((70, 74, 77, 82, 86))],
+    "mark_answer": [brass(58, 0.0, 0.12, 0.13), brass(57, 0.17, 0.28, 0.13)],
+    "mark_gaffe": [Note(midi(76), 0.0, 0.16, "square", 0.14, glide=-2600.0, attack=0.004, decay=0.05, sustain=0.7,
+                        release=0.03), knock(0.17, 600.0, 0.26, 0.08)],
+    # Crickets.
+    "mark_silence": [Note(midi(102 + pulse % 2 * 0.4), start + pulse * 0.032, 0.012, "sine", 0.07, attack=0.004,
+                          decay=0.01, sustain=0.6, release=0.01) for start in (0.0, 0.32) for pulse in range(6)],
+    "poach": [knock(0.0, 1800.0, 0.3, 0.12), swish(0.05, 0.4, 2600.0, 0.14),
+              strike(82, 0.3, 0.08, 0.1, "sine", 1200.0), strike(86, 0.4, 0.08, 0.08, "sine", 1400.0)],
+    "poach_fail": [strike(65, 0.0, 0.14, 0.16, "sine", -500.0), strike(60, 0.18, 0.3, 0.16, "sine", -400.0)],
+    # The end: the band at its best, or on its way home.
+    "win": [*(brass(pitch, at, 0.12, 0.14) for pitch, at in ((65, 0.0), (70, 0.15), (74, 0.3), (77, 0.45))),
+            *(brass(pitch, 0.64, 0.9, 0.08) for pitch in (58, 70, 74, 77, 82)), knock(0.64, 7000.0, 0.13, 0.9)],
+    "lose": [brass(65, 0.0, 0.3, 0.13), brass(61, 0.38, 0.3, 0.13), brass(58, 0.76, 0.9, 0.14, -14.0),
+             strike(34, 0.76, 0.8, 0.2, "triangle")],
+}
+# The fewest seconds between two plays of the same effect, so a burst of steps
+# or a self-test at full speed never piles up into noise.
+SFX_COOLDOWNS = {"hop": 0.05, "roll": 0.1, "click": 0.04, "funds": 0.15, "toll": 0.15, "bill": 0.3, "scandal": 0.3}
+
+# ---------------------------------------------------------------------------
+# Music: a march for a brass band that has been celebrating since noon
+# ---------------------------------------------------------------------------
+# Two beats to the bar. A tuba plays on the beats and the horns answer between
+# them, a snare drum keeps everybody together, and two cornets share the tune.
+# The second cornet is a little flat and a little late, and nobody comes in
+# exactly on time: every note is moved by a tiny random amount (from a fixed
+# seed, so the band is always equally drunk).
+MUSIC_BPM = 104
+MUSIC_BEATS_PER_BAR = 2
+MUSIC_BEAT_SECONDS = 60.0 / MUSIC_BPM
+MUSIC_VOLUME = 0.17
+MUSIC_FADE_IN_MS = 1500
+MUSIC_GAME_OVER_FADE_MS = 700
+CORNET_VOLUME = 0.11
+SECOND_CORNET_VOLUME = 0.06
+SECOND_CORNET_FLAT = 0.22    # semitones
+SECOND_CORNET_LATE = 0.035   # seconds
+TUBA_VOLUME = 0.24
+HORN_VOLUME = 0.035
+SNARE_VOLUME = 0.05
+STUMBLE = 0.014              # the furthest anybody strays from the beat, in seconds
+# Each chord: the tuba's two notes and the horns' three.
+MARCH_CHORDS = {
+    "Bb": ((46, 41), (62, 65, 70)),
+    "Eb": ((39, 46), (63, 67, 70)),
+    "F7": ((41, 36), (63, 65, 69)),
+    "Gm": ((43, 38), (62, 67, 70)),
+}
+# The tune, bar by bar: a chord, and the cornets' notes as (beat, length in
+# beats, pitch). The first part is the parade, the second the walk home.
+MARCH: tuple[tuple[str, tuple[tuple[float, float, int], ...]], ...] = (
+    ("Bb", ((0, 0.5, 70), (0.5, 0.5, 70), (1, 0.5, 74), (1.5, 0.5, 77))),
+    ("Bb", ((0, 1, 82), (1, 0.5, 79), (1.5, 0.5, 77))),
+    ("Eb", ((0, 0.5, 75), (0.5, 0.5, 74), (1, 0.5, 75), (1.5, 0.5, 79))),
+    ("Bb", ((0, 1.5, 77), (1.5, 0.5, 74))),
+    ("F7", ((0, 0.5, 72), (0.5, 0.5, 72), (1, 0.5, 75), (1.5, 0.5, 77))),
+    ("F7", ((0, 1, 81), (1, 0.5, 79), (1.5, 0.5, 75))),
+    ("F7", ((0, 0.5, 74), (0.5, 0.5, 77), (1, 0.5, 73), (1.5, 0.5, 72))),
+    ("Bb", ((0, 1.2, 70), (1.5, 0.5, 65))),
+    ("Bb", ((0, 0.5, 70), (0.5, 0.5, 70), (1, 0.5, 74), (1.5, 0.5, 77))),
+    ("Bb", ((0, 1, 82), (1, 0.5, 84), (1.5, 0.5, 82))),
+    ("Eb", ((0, 0.5, 79), (0.5, 0.5, 82), (1, 1, 79))),
+    ("Gm", ((0, 1, 77), (1, 0.5, 74), (1.5, 0.5, 70))),
+    ("Eb", ((0, 0.5, 75), (0.5, 0.5, 74), (1, 0.5, 72), (1.5, 0.5, 70))),
+    ("F7", ((0, 0.5, 69), (0.5, 0.5, 72), (1, 0.5, 75), (1.5, 0.5, 81))),
+    ("Bb", ((0, 0.5, 82), (0.5, 0.5, 77), (1, 0.5, 74), (1.5, 0.5, 77))),
+    ("Bb", ((0, 1.4, 70),)),
+    ("Eb", ((0, 1, 67), (1, 1, 70))),
+    ("Eb", ((0, 1.5, 75), (1.5, 0.5, 74))),
+    ("Bb", ((0, 1, 74), (1, 1, 70))),
+    ("Gm", ((0, 1.6, 67),)),
+    ("F7", ((0, 1, 65), (1, 1, 69))),
+    ("F7", ((0, 1.5, 72), (1.5, 0.5, 74))),
+    ("Bb", ((0, 0.5, 70), (0.5, 0.5, 71), (1, 0.5, 72), (1.5, 0.5, 73))),
+    ("F7", ((0, 0.8, 74), (1, 0.3, 89), (1.5, 0.5, 65))),    # hic
+)
+MUSIC_LOOP_SECONDS = len(MARCH) * MUSIC_BEATS_PER_BAR * MUSIC_BEAT_SECONDS
+
+
+def march_notes() -> list[Note]:
+    """Return one loop of the march.
+
+    Beginner note: the track is exactly one loop long, and the mixer plays it
+    end to start. A note still sounding at the end would be cut off with a
+    click, so notes that would ring past it are shortened to fade out in time.
+    """
+
+    beat = MUSIC_BEAT_SECONDS
+    feet = random.Random(12)
+    notes: list[Note] = []
+
+    def stumble(at: float) -> float:
+        """Return a moment close to the right one."""
+
+        return max(0.0, at + feet.uniform(-STUMBLE, STUMBLE))
+
+    for bar, (chord, tune) in enumerate(MARCH):
+        start = bar * MUSIC_BEATS_PER_BAR * beat
+        tuba, horns = MARCH_CHORDS[chord]
+        for count, pitch in enumerate(tuba):
+            notes.append(replace(strike(pitch, stumble(start + count * beat), beat * 0.7, TUBA_VOLUME, "triangle"),
+                                 attack=0.02))
+            after = stumble(start + (count + 0.5) * beat)
+            notes += [brass(horn, after, beat * 0.22, HORN_VOLUME) for horn in horns]
+        for at, rate in ((0.0, 1700.0), (0.5, 3000.0), (1.0, 1700.0), (1.5, 3000.0), (1.75, 3000.0)):
+            notes.append(knock(stumble(start + at * beat), rate, SNARE_VOLUME, 0.05))
+        for at, length, pitch in tune:
+            begin = stumble(start + at * beat)
+            notes.append(brass(pitch, begin, length * beat * 0.8, CORNET_VOLUME))
+            notes.append(brass(pitch - SECOND_CORNET_FLAT, begin + SECOND_CORNET_LATE, length * beat * 0.7,
+                               SECOND_CORNET_VOLUME))
+    fitted = []
+    for note in notes:
+        room = MUSIC_LOOP_SECONDS - note.start - note.release
+        if room > 0:
+            fitted.append(replace(note, length=min(note.length, room)))
+    return fitted
