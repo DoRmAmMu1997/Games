@@ -696,6 +696,17 @@ class CoalitionTests(WindowTestCase):
         self.assertIsNot(plan, old)
         self.assertIsNone(game.proposal_error(plan.blocs, plan.offers))
 
+    def test_asking_for_advice_does_not_change_the_luck(self) -> None:
+        """The dialog opens with a suggestion. The next dice are the same, however often somebody looks at it."""
+
+        app = self.forming()
+        game = app._require_game()
+        before = game.rng.getstate()
+        click(app, "suggest")
+        app.coalition = None
+        app._plan()
+        self.assertEqual(game.rng.getstate(), before)
+
     def test_other_ideas_are_a_click_away(self) -> None:
         """Every suggestion can be proposed as it is, and they go round in a circle."""
 

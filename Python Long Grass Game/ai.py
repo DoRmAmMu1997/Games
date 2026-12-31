@@ -20,7 +20,8 @@ on television.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -165,6 +166,22 @@ WARNING_SHARE = 0.3
 # A second or third lobby makes every new scandal worse. About this many come
 # out for each party in an average year.
 SCANDALS_PER_YEAR = 0.3
+
+
+@contextmanager
+def only_looking(game: LongGrassGame) -> Iterator[None]:
+    """Let somebody think about a game without using up its luck: afterwards the next dice are the same as before.
+
+    Judging a situation takes a few random numbers. A computer player may use
+    the game's own, because its thinking is a part of the game. Whoever only
+    watches, or gives advice, must leave them where they are.
+    """
+
+    luck = game.rng.getstate()
+    try:
+        yield
+    finally:
+        game.rng.setstate(luck)
 
 
 def take_action(game: LongGrassGame, profile: Profile | None = None) -> None:

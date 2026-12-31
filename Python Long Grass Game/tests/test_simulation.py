@@ -28,6 +28,17 @@ from lobbies import LOBBIES
 class SimulationTests(unittest.TestCase):
     """Games without a window, counted."""
 
+    def test_a_watched_game_is_the_same_as_an_unwatched_one(self) -> None:
+        """Whoever counts the turned votes leaves the game's luck alone, or the balance of another game is measured."""
+
+        for seed in (1, 2):
+            with self.subTest(seed=seed):
+                watched = simulation.run_game(seed, "minister")
+                with mock.patch.object(simulation, "turned_by_a_lobby", return_value=False):
+                    unwatched = simulation.run_game(seed, "minister")
+                del watched["turned_votes"], unwatched["turned_votes"]
+                self.assertEqual(watched, unwatched)
+
     def test_one_game_is_described(self) -> None:
         """The result names four parties, their first lobbies and one winner among them."""
 

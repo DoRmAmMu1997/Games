@@ -679,7 +679,8 @@ _HALF = (SHEET_WIDTH - 2 * MARGIN - 16) // 2
 def suggestion(game: LongGrassGame) -> Coalition:
     """Return the coalition a sharp computer player would propose, or an empty one if there is none."""
 
-    plan = ai.Mind(game, ai.Profile("Adviser", wit=1.0, noise=0.0)).best_plan(game.actor())
+    with ai.only_looking(game):
+        plan = ai.Mind(game, ai.Profile("Adviser", wit=1.0, noise=0.0)).best_plan(game.actor())
     return Coalition([], {}) if plan is None else Coalition(list(plan.blocs), dict(plan.partners))
 
 

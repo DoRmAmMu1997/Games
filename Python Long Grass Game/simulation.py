@@ -50,8 +50,9 @@ def turned_by_a_lobby(game: LongGrassGame) -> bool:
         return False
     mind = ai.Mind(game, ai.Profile("Observer", wit=0.0, noise=0.0))
     kind = BILLS[vote.bill].kind
-    with_lobby = {choice: mind.judge_cast_vote(choice) for choice in VOTES}
-    without = {choice: worth - mind.lobby_pull(kind, choice) for choice, worth in with_lobby.items()}
+    with ai.only_looking(game):
+        with_lobby = {choice: mind.judge_cast_vote(choice) for choice in VOTES}
+        without = {choice: worth - mind.lobby_pull(kind, choice) for choice, worth in with_lobby.items()}
     return max(with_lobby, key=with_lobby.__getitem__) != max(without, key=without.__getitem__)
 
 
