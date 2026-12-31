@@ -254,7 +254,7 @@ class SheetTests(WindowTestCase):
         sign(game, 0, "kursi", "paperwork")
         sign(game, 1, "gifts", "toll")
         sign(game, 2, "diggers", "resort", "panel")
-        game.players[0].name = "Venkatanarasimha"[:ui.NAME_LENGTH]
+        game.players[0].name = "Venkatanarasimha"[:settings.NAME_LENGTH]
         to_action(game)
         yield "campaign", game, dialogs.campaign_sheet(game)
         yield "court", game, dialogs.court_sheet(game)

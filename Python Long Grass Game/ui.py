@@ -338,7 +338,6 @@ def draw_tip(canvas: Canvas, fonts: Fonts, tip: Tip, mouse: tuple[int, int]) -> 
 SETUP_SHEET = pygame.Rect(60, 172, 760, 392)
 SETUP_SIDE = pygame.Rect(860, 172, 360, 392)
 SEAT_ROW_HEIGHT = 92
-NAME_LENGTH = 14
 
 
 @dataclass

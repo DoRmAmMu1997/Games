@@ -21,6 +21,8 @@ TOTAL_PLAYERS = 4
 TERMS = 3
 YEARS_PER_TERM = 5
 TOTAL_YEARS = TERMS * YEARS_PER_TERM
+# The most letters a player's name may have, so that it fits every tab and card.
+NAME_LENGTH = 14
 # Months in power scored at the end of each year. The winner is whoever has
 # the most of them after the last term; nothing else counts.
 MONTHS_PM = 12

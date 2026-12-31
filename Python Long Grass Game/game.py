@@ -112,6 +112,7 @@ from settings import (
     MONEY_BILL_PM,
     MONTHS_PARTNER,
     MONTHS_PM,
+    NAME_LENGTH,
     OFFICE_GOODWILL,
     ORDER_PAPER,
     PARLIAMENT_ALLOWANCE,
@@ -1732,8 +1733,8 @@ class LongGrassGame:
         """
 
         if data["version"] != SAVE_VERSION:
-            raise ValueError(f"Unknown save version: {data['version']}")
-        game = cls([(str(saved["name"]), saved["is_human"] is True, saved["party"]) for saved in data["players"]],
+            raise ValueError(f"Unknown save version: {data['version']!r}")
+        game = cls([(_name(saved["name"]), saved["is_human"] is True, saved["party"]) for saved in data["players"]],
                    ai_profile=str(data["ai_profile"]))
         for player, saved in zip(game.players, data["players"], strict=True):
             _load_player(player, saved)
@@ -1759,6 +1760,8 @@ class LongGrassGame:
         game.order_paper = _load_pile(data["order_paper"], len(BILLS))
         if len(game.order_paper) != ORDER_PAPER:
             raise ValueError("The saved order paper is not full.")
+        if not game.assets and any(BILLS[bill].kind == "sell_off" for bill in game.order_paper):
+            raise ValueError("A saved bill sells what is no longer there.")
         game.long_grass = [
             BuriedFile(_whole(saved["owner"], 0, TOTAL_PLAYERS - 1), _whole(saved["card"], 0, len(SCANDALS) - 1),
                        _whole(saved["severity"], 1, MAX_SEVERITY))
@@ -1780,6 +1783,14 @@ def _whole(value: Any, low: int, high: int) -> int:
 
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise ValueError(f"{value!r} should be a whole number from {low} to {high}.")
+    return value
+
+
+def _name(value: Any) -> str:
+    """Return a saved name if it could have been typed on the setup screen; raise ValueError if not."""
+
+    if not isinstance(value, str) or not value.isprintable() or not 0 < len(value) <= NAME_LENGTH:
+        raise ValueError(f"{value!r:.40} is no name for a player.")
     return value
 
 

@@ -68,6 +68,7 @@ from settings import (
     MUSIC_GAME_OVER_FADE_MS,
     MUSIC_LOOP_SECONDS,
     MUSIC_VOLUME,
+    NAME_LENGTH,
     NEWS_DELAY_MS,
     OPTIONS_PATH,
     REGION_COUNT_MS,
@@ -898,7 +899,7 @@ class LongGrassApp:
             seat.name = seat.name[:-1]
         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE, pygame.K_TAB):
             self.typing = None
-        elif event.unicode and event.unicode.isprintable() and len(seat.name) < ui.NAME_LENGTH:
+        elif event.unicode and event.unicode.isprintable() and len(seat.name) < NAME_LENGTH:
             seat.name += event.unicode
 
     def _go_back(self) -> None:

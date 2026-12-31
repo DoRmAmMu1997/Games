@@ -20,6 +20,7 @@ if str(GAME_DIR) not in sys.path:
 
 from table import finish_year, govern, make_game, new_game, set_house, sign, skip_to, to_action
 
+from cards import BILLS
 from game import LongGrassGame
 from models import BuriedFile
 
@@ -99,6 +100,7 @@ class RoundTripTests(unittest.TestCase):
         """Random legal moves lead to a finished game."""
 
         game = LongGrassGame.from_dict(busy_game().to_dict())
+        game.rng.seed(3)
         rng = random.Random(3)
         while game.phase == "playing":
             name, arguments = rng.choice(game.options())
@@ -122,6 +124,9 @@ class DamagedSaveTests(unittest.TestCase):
             "a missing player": lambda save: save["players"].pop(),
             "an unknown party": player({"party": "monster raving"}),
             "a party twice": player({"party": "inc"}),
+            "a name that no screen can show": player({"name": "A\0B"}),
+            "a name without an end": player({"name": "x" * 10_000}),
+            "a name that is not text": player({"name": 7}),
             "too much support": lambda save: save["players"][0]["support"].update(north=21),
             "a missing region": lambda save: save["players"][0]["support"].pop("north"),
             "negative funds": player({"funds": -1}),
@@ -152,6 +157,8 @@ class DamagedSaveTests(unittest.TestCase):
             "an unknown bill": lambda save: save.update(order_paper=[0, 1, 99]),
             "two bills on the order paper": lambda save: save.update(order_paper=[0, 1]),
             "the same bill twice": lambda save: save.update(order_paper=[0, 1, 1]),
+            "a sale with nothing left to sell": lambda save: save.update(
+                assets=0, order_paper=[number for number, bill in enumerate(BILLS) if bill.kind == "sell_off"][:3]),
             "a card that does not exist": lambda save: save["decks"].update(scandal=[500]),
             "a buried file without an owner": lambda save: save["long_grass"][0].update(owner=9),
             "a buried file without a card": lambda save: save["long_grass"][0].update(card=-1),
@@ -165,6 +172,15 @@ class DamagedSaveTests(unittest.TestCase):
                 spoil(save)
                 with self.assertRaises((ValueError, KeyError, TypeError)):
                     LongGrassGame.from_dict(save)
+
+    def test_the_reason_can_always_be_written_to_the_log(self) -> None:
+        """Half a character, which JSON can spell but no file can hold, must not end up in the message as it is."""
+
+        save = busy_game().to_dict()
+        save["version"] = json.loads('"\\ud800"')
+        with self.assertRaises(ValueError) as caught:
+            LongGrassGame.from_dict(save)
+        self.assertTrue(str(caught.exception).encode("utf-8"))
 
 
 if __name__ == "__main__":
