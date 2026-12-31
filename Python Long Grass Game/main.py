@@ -63,6 +63,7 @@ from settings import (
     DEBATE_NOTE_MS,
     DIVISION_MS,
     FPS,
+    ICON_FILE,
     MUSIC_FADE_IN_MS,
     MUSIC_GAME_OVER_FADE_MS,
     MUSIC_LOOP_SECONDS,
@@ -1362,6 +1363,10 @@ def main() -> None:
     pygame.init()
     audio.reserve_channels()
     try:
+        icon = _resource_path(ICON_FILE)
+        if os.path.exists(icon):
+            with contextlib.suppress(pygame.error):
+                pygame.display.set_icon(pygame.image.load(icon))
         if os.environ.get("LONG_GRASS_AUTOTEST"):
             app = LongGrassApp(persist=False)
             table = [(wording.LEADERS[seat], False, party) for seat, party in enumerate(list(PARTIES)[:TOTAL_PLAYERS])]

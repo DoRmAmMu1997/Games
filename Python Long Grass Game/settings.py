@@ -178,6 +178,8 @@ SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 880
 FPS = 60
 WINDOW_TITLE = "The Long Grass"
+# The window's icon, beside main.py or bundled into the exe.
+ICON_FILE = "long_grass_icon.png"
 # Space kept free around the window when it has to shrink to fit the desktop.
 WINDOW_FIT_PADDING = 8
 
