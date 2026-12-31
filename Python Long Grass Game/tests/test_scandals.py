@@ -167,6 +167,16 @@ class ResponseTests(unittest.TestCase):
         settle(game)
         self.assertFalse(game.players[0].blamed)
 
+    def test_a_snap_election_brings_no_second_chance_to_blame(self) -> None:
+        """It is still the same term."""
+
+        game = make_game()
+        for snap, blamed in ((True, True), (False, False)):
+            game.players[0].blamed = True
+            game.agenda.insert(0, ("election", snap))
+            game._advance()
+            self.assertEqual(game.players[0].blamed, blamed)
+
     def test_the_predecessor_is_the_last_other_party_that_governed(self) -> None:
         """Several governments back, neither your own nor the present one counts."""
 

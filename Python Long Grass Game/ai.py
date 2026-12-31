@@ -138,6 +138,9 @@ ELECTION_DOUBT = 15
 EXTRA_BILL = 50
 # With nothing else to tell two votes apart, a party sides with its friends.
 LOYALTY = 0.5
+# Whoever votes against their own government has left it, even if the motion
+# fails. A partner takes that risk only if it pays at these odds.
+BETRAYAL_ODDS = 0.9
 # Being asked first to form a government, and keeping a recount for later.
 FIRST_TRY_MONTHS = 15
 RECOUNT_MONTHS = 2
@@ -275,7 +278,7 @@ class Mind:
     def election_weight(self) -> float:
         """How much support still counts: fully before the last regular election, and little after it."""
 
-        if self.years_to_play > YEARS_PER_TERM or any(step[0] == "election" for step in self.game.agenda):
+        if self.years_to_play > YEARS_PER_TERM or self.game.election_ahead():
             return 1.0
         return 0.0 if self.game.snap_used else SNAP_HOPE
 
@@ -463,8 +466,9 @@ class Mind:
         """True if a player would be better off without this government, even if it has to defy a lobby for it."""
 
         other = self._as(player)
-        gain = other._after_fall(mover if bill is None else None) - other._staying
-        return gain + (0.0 if bill is None else other.lobby_pull(BILLS[bill].kind, "no")) > 0
+        if bill is None:
+            return BETRAYAL_ODDS * other._after_fall(mover) > other._staying + LOYALTY
+        return other._after_fall(None) + other.lobby_pull(BILLS[bill].kind, "no") > other._staying
 
     def _likely_vote(self, player: PartyState, mover: int, bill: int | None) -> str:
         """Guess a player's vote: what it would gain, what its lobby wants, or else the party line."""
@@ -805,7 +809,8 @@ class Mind:
         rival = max((player for player in game.players if player is not self.me), key=lambda player: player.seats)
         gap = rival.seats - self.me.seats
         if gap < 0:
-            return 0.0
+            # This party is the largest already, and could only lose that.
+            return -FIRST_TRY_MONTHS
         tables = [player.support for player in game.players]
         weights = parliament.region_weights(region, tables, game.judged, game.economy)
         fair = REGION_SEATS[region] / sum(weights.values())

@@ -89,13 +89,14 @@ def calendar(game: LongGrassGame) -> tuple[str, str]:
     year = min(game.year, TOTAL_YEARS - 1)
     left = YEARS_PER_TERM - year % YEARS_PER_TERM
     after = "the end" if year // YEARS_PER_TERM == TERMS - 1 else "the election"
-    return f"Year {year + 1} of {TOTAL_YEARS}", f"{count(left, 'year')} to {after}"
+    until = "the election comes first" if game.election_ahead() else f"{count(left, 'year')} to {after}"
+    return f"Year {year + 1} of {TOTAL_YEARS}", until
 
 
 def is_last_term(game: LongGrassGame) -> bool:
     """True once the last regular election has been held."""
 
-    return game.year >= TOTAL_YEARS - YEARS_PER_TERM
+    return game.year >= TOTAL_YEARS - YEARS_PER_TERM and not game.election_ahead()
 
 
 def worth_of_support(game: LongGrassGame) -> str:

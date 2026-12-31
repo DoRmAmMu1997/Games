@@ -282,6 +282,11 @@ class LongGrassGame:
         term = self.year // YEARS_PER_TERM
         return [(term + place) % TOTAL_PLAYERS for place in range(TOTAL_PLAYERS)]
 
+    def election_ahead(self) -> bool:
+        """True if an election comes before the next turn. The calendar shows the new year already then."""
+
+        return any(step[0] == "election" for step in self.agenda)
+
     def _year_plan(self) -> list[tuple]:
         """Return a year's agenda: a leak, a turn for everybody, and then the reckoning."""
 

@@ -10,13 +10,13 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import govern, make_game, new_game, set_house, sign, vote
+from table import govern, make_game, new_game, set_house, settle, sign, skip_to, to_action, vote
 
 import settings
 import wording
 from board_data import SPACES
 from cards import BILLS, BillCard
-from models import LobbyDeal
+from models import BuriedFile, LobbyDeal
 
 
 class PhraseTests(unittest.TestCase):
@@ -54,6 +54,24 @@ class GameTests(unittest.TestCase):
                                     (14, "Year 15 of 15", "1 year to the end")):
             game.year = year
             self.assertEqual(wording.calendar(game), (first, second))
+
+    def test_an_election_that_comes_next_is_announced(self) -> None:
+        """The year has changed already when the last file is found, but the voters have not been asked yet."""
+
+        game = new_game()
+        self.assertEqual(wording.calendar(game), ("Year 1 of 15", "the election comes first"))
+        game = make_game()
+        game.year = 9
+        skip_to(game, 3)
+        game.long_grass = [BuriedFile(0, 0, 2)]
+        to_action(game)
+        game.save_money()
+        self.assertEqual((game.awaiting, game.year), ("scandal", 10))
+        self.assertEqual(wording.calendar(game), ("Year 11 of 15", "the election comes first"))
+        self.assertFalse(wording.is_last_term(game), "support still counts")
+        settle(game)
+        self.assertEqual(wording.calendar(game), ("Year 11 of 15", "5 years to the end"))
+        self.assertTrue(wording.is_last_term(game))
 
     def test_roles_follow_the_government(self) -> None:
         """The PM, a partner, the opposition, and everybody before the first government."""

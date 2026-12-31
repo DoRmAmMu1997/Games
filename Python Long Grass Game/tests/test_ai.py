@@ -17,14 +17,25 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import break_scandal, govern, load_dice, make_game, new_game, set_house, sign, table_bill, to_action
+from table import (
+    break_scandal,
+    govern,
+    load_dice,
+    make_game,
+    new_game,
+    set_house,
+    sign,
+    skip_to,
+    table_bill,
+    to_action,
+)
 
 import ai
 import settings
 from board_data import MAJORITY
 from cards import BILLS
 from game import LongGrassGame
-from models import BuriedFile, Formation
+from models import BuriedFile, Formation, Government
 
 SHARP = ai.Profile("Sharp", wit=1.0, noise=0.0)
 # A game takes about 300 decisions; one that needs ten times as many is stuck.
@@ -255,6 +266,56 @@ class VoteTests(unittest.TestCase):
                 sign(game, seat, "diggers")
                 self.assertEqual(ai.Mind(game, SHARP)._likely_vote(game.players[seat], 0, game.order_paper[0]), vote)
 
+    def test_a_partner_does_not_risk_its_place_for_a_single_post(self) -> None:
+        """Whoever votes against their own government has left it, even if the motion fails.
+
+        Seat 2 would have to offer the partners one post more than they have now,
+        because it is ahead. That is a gain, but too small for such a risk, and the
+        mover has to know that.
+        """
+
+        game = make_game()
+        set_house(game, (115, 94, 116, 108), {"jdu": 22, "sad": 18, "ss": 18, "tdp": 12, "bjd": 7, "npp": 6})
+        govern(game, 0, {1: 4, 3: 4})
+        game.year = 2
+        game.players[2].months = 24
+        skip_to(game, 2)
+        to_action(game)
+        mind = ai.Mind(game, SHARP)
+        self.assertEqual([mind._likely_vote(game.players[seat], 2, None) for seat in (1, 3)], ["no", "no"])
+        self.assertLess(mind._motion_carried(2), 0.1)
+        game.move_no_confidence()
+        for seat in (3, 1):
+            self.assertEqual((game.awaiting, game.actor()), ("vote", seat))
+            ai.take_action(game, SHARP)
+        assert game.last_vote is not None
+        self.assertEqual([game.last_vote.votes[seat] for seat in (1, 3)], ["no", "no"], "the forecast was right")
+
+    def test_a_partner_who_would_lead_helps_to_bring_the_government_down(self) -> None:
+        """If the mover cannot find a majority, the largest partner is next, and that is worth the risk."""
+
+        game = make_game()
+        set_house(game, (110, 200, 33, 200))
+        govern(game, 0, {1: 4, 3: 4})
+        to_action(game)
+        mind = ai.Mind(game, SHARP)
+        with mock.patch.object(ai.Mind, "_successor", lambda self, first: Government(1, {3: 4})):
+            self.assertEqual(mind._likely_vote(game.players[1], 2, None), "aye")
+            self.assertEqual(mind._likely_vote(game.players[3], 2, None), "no")
+
+    def test_a_small_gain_is_not_worth_an_angry_lobby(self) -> None:
+        """The same fall tempts a partner without a lobby, and not one that has promised to vote for budgets."""
+
+        for lobbies, vote in (((), "no"), (("diggers",), "aye")):
+            with self.subTest(lobbies=lobbies):
+                game = self.ambitious_partner(150, 130, 110, 100)
+                sign(game, 1, *lobbies)
+                mind = ai.Mind(game, SHARP)
+                now = game.government
+                assert now is not None
+                with mock.patch.object(ai.Mind, "_successor", lambda self, first: Government(2, {1: 6})):
+                    self.assertEqual(mind._likely_vote(game.players[1], 0, game.order_paper[0]), vote)
+
     def test_a_partner_keeps_its_seat_at_the_table(self) -> None:
         """A well-paid partner of a safe government votes against the motion."""
 
@@ -408,6 +469,19 @@ class OtherDecisionTests(unittest.TestCase):
                 while game.awaiting == "debate":
                     ai.take_action(game, ai.Profile("Test", wit=wit, noise=0.0))
                 self.assertEqual(marks.count("evasive"), dodged)
+
+    def test_the_largest_party_does_not_contest_its_own_victory(self) -> None:
+        """It can only lose by a recount. Not even a careless player asks for one, except perhaps a Backbencher."""
+
+        for seed in range(12):
+            game = new_game(humans=(), seed=seed)
+            while game.awaiting == "draft":
+                ai.take_action(game)
+            largest = max(game.players, key=lambda player: player.seats).index
+            while game.awaiting == "recount" and game.actor() != largest:
+                game.accept_result()
+            ai.take_action(game, ai.PROFILES["minister"])
+            self.assertEqual(game.players[largest].recounts, settings.STARTING_RECOUNTS, f"seed {seed}")
 
     def test_a_recount_is_judged_like_the_election_was(self) -> None:
         """In a poor country a party that governed won fewer seats for a reason, and not by bad luck."""
