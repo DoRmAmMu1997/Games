@@ -62,6 +62,11 @@ from settings import (
 BOARD = pygame.Rect(BOARD_LEFT, BOARD_TOP, BOARD_SIZE, BOARD_SIZE)
 MIDDLE = BOARD.inflate(-2 * CORNER_SIZE, -2 * CORNER_SIZE)
 HOUSE_CENTRE = (MIDDLE.centerx, MIDDLE.top + HOUSE_BASE)
+# The three lines in the middle of the House: the fonts to try, from large to
+# small, and how far above the base of the half-circle each line stands.
+HOUSE_TITLE: tuple[tuple[str, ...], int] = (("name", "label", "label_min", "tile_min"), 62)
+HOUSE_TOTAL: tuple[tuple[str, ...], int] = (("number", "title"), 30)
+HOUSE_CAPTION: tuple[tuple[str, ...], int] = (("label", "label_min"), 3)
 # The dice stand beside the news.
 DICE_SIZE = 52
 DICE_RECTS = tuple(pygame.Rect(MIDDLE.right - 16 - DICE_SIZE, MIDDLE.top + NEWS_TOP + 6 + index * (DICE_SIZE + 6),
@@ -118,6 +123,23 @@ def token_center(position: int, seat: int) -> tuple[float, float]:
 
     rect = space_rect(position)
     return rect.centerx + (seat - 1.5) * TOKEN_STEP, rect.bottom - TOKEN_STRIP / 2
+
+
+def house_font(fonts: Fonts, keys: Sequence[str], text: str, above: float) -> ScaledFont:
+    """Return the first of these fonts in which a line fits between the innermost seats, or else the last one.
+
+    The middle of the line is ``above`` pixels above the base of the
+    half-circle. The seats curve inwards, so the upper corners of the line are
+    what touches them first.
+    """
+
+    def fits(font: ScaledFont) -> bool:
+        """True if the upper corners keep clear of the seats."""
+
+        width, height = font.size(text)
+        return math.hypot(width / 2, above + height / 2) <= HOUSE_INNER_RADIUS - SEAT_RADIUS
+
+    return next((fonts[key] for key in keys if fits(fonts[key])), fonts[keys[-1]])
 
 
 def grass_height(severities: Sequence[int]) -> int:
@@ -477,12 +499,10 @@ class BoardRenderer:
         x, top = HOUSE_CENTRE[0], HOUSE_CENTRE[1] - HOUSE_OUTER_RADIUS
         canvas.polygon(TAPE, ((x - 6, top - 14), (x + 6, top - 14), (x, top - 7)))
 
-        canvas.text(fit(self.fonts, ("name", "label", "label_min"), title, 2 * HOUSE_INNER_RADIUS - 24), title,
-                    (x, HOUSE_CENTRE[1] - 62), INK, center=True)
-        canvas.text(fit(self.fonts, ("number", "title"), total, 2 * HOUSE_INNER_RADIUS - 60), total,
-                    (x, HOUSE_CENTRE[1] - 30), INK, center=True)
-        canvas.text(fit(self.fonts, ("label", "label_min"), caption, 2 * HOUSE_INNER_RADIUS - 8), caption,
-                    (x, HOUSE_CENTRE[1] - 3), SOFT_INK, center=True)
+        for text, (keys, above), color in ((title, HOUSE_TITLE, INK), (total, HOUSE_TOTAL, INK),
+                                           (caption, HOUSE_CAPTION, SOFT_INK)):
+            canvas.text(house_font(self.fonts, keys, text, above), text, (x, HOUSE_CENTRE[1] - above), color,
+                        center=True)
 
     # ------------------------------------------------------------------
     # The long grass

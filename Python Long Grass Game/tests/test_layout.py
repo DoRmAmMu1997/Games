@@ -8,6 +8,7 @@ of them, at several window sizes.
 from __future__ import annotations
 
 import itertools
+import math
 import sys
 import unittest
 from collections.abc import Iterator
@@ -29,7 +30,7 @@ import main
 import settings
 import ui
 import wording
-from board_data import BLOCS, CORNERS, PARTIES, REGION_KEYS, SPACES
+from board_data import BLOCS, CORNERS, PARTIES, REGION_KEYS, REGIONS, SPACES
 from canvas import Canvas
 from cards import BILLS, HEADLINES, SCANDALS, headline_news
 from game import LongGrassGame
@@ -119,6 +120,27 @@ class LawnTests(WindowTestCase):
         app.renderer.draw_grass(app.window, [((240, 126, 38), 1), ((74, 168, 226), 1)])
         after = app.window.surface.subsurface(app.window.real_rect(below))
         self.assertEqual(pygame.image.tobytes(before, "RGB"), pygame.image.tobytes(after, "RGB"))
+
+
+class HouseTests(WindowTestCase):
+    """The words in the middle of the half-circle."""
+
+    def test_no_word_touches_a_seat(self) -> None:
+        """The seats curve inwards, so the line at the top has the least room, and "Congress governs" is long."""
+
+        lines = [(board_render.HOUSE_TITLE, f"{party.short} governs") for party in PARTIES.values()]
+        lines += [(board_render.HOUSE_TITLE, title) for title in ("Nobody governs", "Your coalition", "Ayes and noes",
+                                                                  "Counting")]
+        lines += [(board_render.HOUSE_TOTAL, total) for total in ("543", "272 : 271")]
+        lines += [(board_render.HOUSE_CAPTION, caption) for caption in (
+            "272 needed", "before the election", "carried", *(f"{region.name} is in" for region in REGIONS))]
+        for name, fonts in font_sets():
+            for (keys, above), text in lines:
+                font = board_render.house_font(fonts, keys, text, above)
+                width, height = font.size(text)
+                with self.subTest(fonts=name, text=text):
+                    corner = math.hypot(width / 2, above + height / 2)
+                    self.assertLessEqual(corner, settings.HOUSE_INNER_RADIUS - settings.SEAT_RADIUS)
 
 
 class PanelTests(WindowTestCase):
