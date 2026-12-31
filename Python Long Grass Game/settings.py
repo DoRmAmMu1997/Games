@@ -245,6 +245,10 @@ DICE_MS = 420
 DEBATE_NOTE_MS = 1300
 # Tokens walk this many pixels a second.
 TOKEN_SPEED = 620
+# New choices have to be on the screen for this long before they can be pressed.
+# Nobody can read and decide faster, but the second half of a double click, or a
+# click meant to hurry the computer, would otherwise decide something by accident.
+PRESS_GUARD_MS = 400
 # The debate clock: seconds for each question (None switches it off).
 DEBATE_CLOCKS: dict[str, int | None] = {"normal": 14, "relaxed": 28, "off": None}
 # The self-test (LONG_GRASS_AUTOTEST=1) plays this seeded game, one decision a

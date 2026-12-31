@@ -75,6 +75,7 @@ from settings import (
     NAME_LENGTH,
     NEWS_DELAY_MS,
     OPTIONS_PATH,
+    PRESS_GUARD_MS,
     REGION_COUNT_MS,
     SAVE_DIR,
     SAVE_GAIN,
@@ -457,6 +458,9 @@ class LongGrassApp:
         self.typing: int | None = None
         self.sure = False    # the player has been warned that a new game replaces the saved one
         self.helping = False
+        self.decisions = 0    # made by humans at this window so far
+        self.guard_ms = 0.0
+        self._showing: tuple | None = None    # what could be pressed when it was last looked at
         self._reset_table()
 
     def _reset_table(self) -> None:
@@ -464,7 +468,6 @@ class LongGrassApp:
 
         self.opened: str | None = None
         self.coalition: Coalition | None = None
-        self._coalition_key: tuple | None = None
         self._ideas = 0
         self.note: DebateNote | None = None
         self.wait_ms = 0.0
@@ -641,6 +644,8 @@ class LongGrassApp:
         """Let ``elapsed`` milliseconds pass: finish what is being shown, then let the computer decide."""
 
         self.music.update()
+        self._tick("guard_ms", elapsed)
+        self._seen_long_enough()
         if self.screen != "playing":
             return
         game = self._require_game()
@@ -854,8 +859,9 @@ class LongGrassApp:
 
         for button in [*self._rows(), *self._buttons()]:
             if button.hit(pos):
-                self.sounds.play("click")
-                self._press(button.key)
+                if self._seen_long_enough():
+                    self.sounds.play("click")
+                    self._press(button.key)
                 return
         if self.screen == "setup":
             boxes = [number for number, seat in enumerate(self.seats)
@@ -863,6 +869,22 @@ class LongGrassApp:
             self.typing = boxes[0] if boxes else None
         elif self.screen == "playing" and not self.helping:
             self._hurry()
+
+    def _seen_long_enough(self) -> bool:
+        """True if what can be pressed now has been on the screen for long enough to be seen.
+
+        New choices often appear right under the mouse. The guard starts again
+        whenever they change, and also after every decision, because the same
+        question can come twice in a row.
+        """
+
+        at_table = self.screen == "playing"
+        showing = (self.screen, self.helping, self.opened, self.sure, self.decisions,
+                   at_table and self._human_to_act(), at_table and self._results_open())
+        if showing != self._showing:
+            self._showing = showing
+            self.guard_ms = PRESS_GUARD_MS
+        return not self.guard_ms
 
     def _hurry(self) -> None:
         """Skip what is being shown, including the rest of a computer player's debate."""
@@ -911,22 +933,24 @@ class LongGrassApp:
     def _choose_by_key(self, event: pygame.event.Event) -> None:
         """Pick a choice by its number, or press the main button with Enter or the space bar."""
 
-        rows = self._rows()
-        if event.unicode and event.unicode in "0123456789" and rows:
-            # 0 is the last choice, which is usually the way out.
-            number = int(event.unicode) or len(rows)
-            if number <= len(rows):
-                self._press(rows[number - 1].key)
+        sheet, rows = self._sheet(), self._rows()
+        chosen: list[Button] = []
+        if event.unicode and event.unicode in "0123456789" and sheet is not None:
+            # A choice has the number that stands beside it, and a die shows its own. 0 is the last
+            # choice, which is usually the way out.
+            numbers = [choice.die or place for place, choice in enumerate(sheet.choices, start=1)]
+            wanted = int(event.unicode) or numbers[-1]
+            chosen = [row for row, number in zip(rows, numbers, strict=False) if number == wanted]
         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
             # Space never makes a decision by itself, so it is safe to skip with.
-            main = [button for button in self._buttons() if button.enabled and button.color == TAPE
-                    and (event.key != pygame.K_SPACE or button.key in SPACE_KEYS)]
-            if main:
-                self._press(main[0].key)
-            elif rows and event.key != pygame.K_SPACE:
-                self._press(rows[0].key)
-            elif self.screen == "playing":
+            chosen = [button for button in self._buttons() if button.enabled and button.color == TAPE
+                      and (event.key != pygame.K_SPACE or button.key in SPACE_KEYS)]
+            if not chosen and event.key != pygame.K_SPACE:
+                chosen = rows
+            if not chosen and self.screen == "playing":
                 self._hurry()
+        if chosen and self._seen_long_enough():
+            self._press(chosen[0].key)
 
     # ------------------------------------------------------------------
     # What buttons do
@@ -946,7 +970,9 @@ class LongGrassApp:
     def _call_engine(self, name: str, arguments: tuple) -> None:
         """Make a decision for the human whose turn it is."""
 
+        self.decisions += 1
         self.opened = None
+        self.coalition = None    # the next attempt starts with a fresh suggestion
         self.unseen_results = False
         self.wait_ms = AI_DELAY_MS
         if name == "answer_question":
@@ -1025,13 +1051,8 @@ class LongGrassApp:
     def _plan(self) -> Coalition:
         """Return the coalition being put together, starting from a good suggestion for each new attempt."""
 
-        game = self._require_game()
-        formation = game.formation
-        assert formation is not None, "nobody is forming a government"
-        key = (game.election_count, game.actor(), formation.tries, len(formation.order))
-        if self.coalition is None or self._coalition_key != key:
-            self.coalition = dialogs.suggestion(game)
-            self._coalition_key = key
+        if self.coalition is None:
+            self.coalition = dialogs.suggestion(self._require_game())
             self._ideas = 0
         return self.coalition
 

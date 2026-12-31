@@ -119,16 +119,27 @@ def controls(app: main.LongGrassApp) -> list[Button]:
     return [button for button in [*app._rows(), *app._buttons()] if button.enabled]
 
 
-def click(app: main.LongGrassApp, key: object) -> None:
-    """Click the control with this key, at its real place in the window."""
+def look(app: main.LongGrassApp) -> None:
+    """Take the time to see what is on the screen, so that the next press counts."""
 
+    app._seen_long_enough()
+    app.guard_ms = 0
+
+
+def click(app: main.LongGrassApp, key: object, *, hasty: bool = False) -> None:
+    """Click the control with this key, at its real place in the window. A ``hasty`` click comes without looking."""
+
+    if not hasty:
+        look(app)
     button = next(button for button in controls(app) if button.key == key)
     corner, scale = app.viewport.topleft, app.window.scale
     where = (corner[0] + round(button.rect.centerx * scale), corner[1] + round(button.rect.centery * scale))
     app._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=where))
 
 
-def press(app: main.LongGrassApp, key: int, text: str = "", mod: int = 0) -> None:
-    """Press a key."""
+def press(app: main.LongGrassApp, key: int, text: str = "", mod: int = 0, *, hasty: bool = False) -> None:
+    """Press a key. A ``hasty`` press comes without looking."""
 
+    if not hasty:
+        look(app)
     app._handle_event(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod, unicode=text))

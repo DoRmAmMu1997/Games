@@ -311,6 +311,20 @@ class DialogTests(WindowTestCase):
                 self.assertGreater(player.support[region], before[region])
                 self.assertIsNone(app.opened)
 
+    def test_a_die_is_picked_by_what_it_shows(self) -> None:
+        """The dialog and the board show the values of the dice, so the keys mean those and not the rows."""
+
+        for dice, key, steps in (((5, 1), "1", 1), ((5, 1), "5", 5), ((2, 6), "2", 2), ((3, 1), "0", 1),
+                                 ((3, 4), "1", 0)):
+            with self.subTest(dice=dice, key=key):
+                game = make_game()
+                app = self.at_table(game)
+                load_dice(game, *dice)
+                click(app, ("roll", ()))
+                app._update(settings.DICE_MS)
+                press(app, pygame.K_0 + int(key), key)
+                self.assertEqual(game.players[0].position, steps)
+
     def test_the_space_bar_never_decides_anything(self) -> None:
         """It rolls the dice and skips waits, but in a dialog it does nothing."""
 
@@ -395,6 +409,92 @@ class DialogTests(WindowTestCase):
                 click(app, "back")
         app._update(5000)
         self.assertNotEqual(game.awaiting, "pre_roll")
+
+
+class HasteTests(WindowTestCase):
+    """One click too many must never decide something that nobody has read."""
+
+    def test_a_double_click_does_not_give_up_the_first_try(self) -> None:
+        """"Let others try" appears right where "Accept the result" was."""
+
+        game = new_house()
+        set_house(game, (200, 120, 90, 60), {"tdp": 60})
+        for player in game.players[1:]:
+            player.recounts = 0
+        game.agenda = [("form", None, None)]
+        app = self.at_table(game)
+        where = next(button for button in controls(app) if button.key == ("accept_result", ())).rect.center
+        click(app, ("accept_result", ()))
+        self.assertEqual((game.awaiting, game.actor()), ("formation", 0))
+        self.assertTrue(any(button.hit(where) for button in controls(app)), "there is a button under the mouse")
+        app._handle_click(where)
+        self.assertEqual((game.awaiting, game.actor()), ("formation", 0))
+        app._update(settings.PRESS_GUARD_MS)
+        app._handle_click(where)
+        self.assertNotEqual((game.awaiting, game.actor()), ("formation", 0), "once it has been seen, it works")
+
+    def test_a_double_click_does_not_replace_a_saved_game(self) -> None:
+        """The question whether to replace it has to be read first."""
+
+        main._atomic_write(main.SAVEGAME_PATH, make_game().to_dict())
+        app = main.LongGrassApp()
+        click(app, "start")
+        click(app, "start", hasty=True)
+        self.assertEqual((app.screen, app.sure), ("setup", True))
+        click(app, "start")
+        self.assertEqual(app.screen, "playing")
+
+    def test_nobody_decides_for_the_next_person(self) -> None:
+        """Two people share the mouse and the keyboard. Each is asked, however fast the other one was."""
+
+        app = main.LongGrassApp(persist=False)
+        game = new_game(humans=(0, 1))
+        app.start_game(game)
+        first = app._rows()[0]
+        click(app, first.key)
+        self.assertEqual((game.awaiting, game.actor()), ("draft", 1))
+        app._handle_click(first.rect.center)
+        press(app, pygame.K_RETURN, "\r", hasty=True)
+        press(app, pygame.K_1, "1", hasty=True)
+        self.assertEqual((game.awaiting, game.actor()), ("draft", 1))
+        press(app, pygame.K_1, "1")
+        self.assertEqual(len(game.players[1].lobbies), 1)
+
+    def test_the_same_answer_twice_needs_two_looks(self) -> None:
+        """A denial that fails asks again with the same words in the same place, but it is another decision."""
+
+        game = make_game()
+        break_scandal(game, 0, 1)
+        load_dice(game, 1, 1)
+        app = self.at_table(game)
+        click(app, ("respond_scandal", ("deny",)))
+        click(app, ("respond_scandal", ("deny",)), hasty=True)
+        assert game.scandal is not None
+        self.assertEqual(game.scandal.severity, 2)
+
+    def test_quick_clicks_on_the_same_buttons_all_count(self) -> None:
+        """Nothing new appears while posts are offered, so nobody has to wait."""
+
+        game = make_game()
+        set_house(game, (150, 130, 90, 60), {"tdp": 60})
+        game.government = None
+        game.formation = Formation([0, 1, 2, 3], settings.FORMATION_TRIES, fallen=False)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        app = self.at_table(game)
+        app.coalition = dialogs.Coalition([], {})
+        click(app, ("offer", 1, 1))
+        for _ in range(3):
+            click(app, ("offer", 1, 1), hasty=True)
+        self.assertEqual(app.coalition.offers, {1: 4})
+
+    def test_hurrying_the_computer_needs_no_patience(self) -> None:
+        """A click on the board always skips what is being shown."""
+
+        app = self.at_table(make_game())
+        app._send_token(1, 5)
+        app._handle_click(board_render.MIDDLE.center)
+        self.assertFalse(app._walking())
 
 
 class PromiseTests(WindowTestCase):
@@ -535,6 +635,22 @@ class CoalitionTests(WindowTestCase):
         click(app, ("offer", 2, -1))
         self.assertEqual(app._plan().offers, {})
         self.assertNotIn("propose", [button.key for button in controls(app)])
+
+    def test_every_attempt_starts_with_a_fresh_suggestion(self) -> None:
+        """Also if the same player is asked again in the same term, in a House that has changed in the meantime."""
+
+        app = self.forming()
+        game = app._require_game()
+        old = app._plan()
+        click(app, ("pass_formation", ()))
+        set_house(game, (130, 150, 90, 60), {"ss": 60, "bjd": 30})
+        game.government = None
+        game.formation = Formation([1, 0, 2, 3], settings.FORMATION_TRIES, fallen=True)
+        game.agenda.insert(0, ("designate",))
+        game._advance()
+        plan = app._plan()
+        self.assertIsNot(plan, old)
+        self.assertIsNone(game.proposal_error(plan.blocs, plan.offers))
 
     def test_other_ideas_are_a_click_away(self) -> None:
         """Every suggestion can be proposed as it is, and they go round in a circle."""
