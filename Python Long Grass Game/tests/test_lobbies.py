@@ -195,6 +195,28 @@ class PerkTests(unittest.TestCase):
             game.answer_question(game.debate.orders[game.debate.index].index("gaffe"))
         self.assertEqual(game.debate.marks, ["forgiven", "gaffe"])
 
+    def test_panel_shows_put_you_on_air_once_a_term(self) -> None:
+        """As the turn's action, without landing on a debate space."""
+
+        game = make_game()
+        to_action(game)
+        self.assertFalse(game.go_on_air())
+        sign(game, 0, "panel")
+        self.assertIn(("go_on_air", ()), game.options())
+        self.assertTrue(game.go_on_air())
+        for _ in range(settings.DEBATE_QUESTIONS):
+            self.assertEqual((game.awaiting, game.actor()), ("debate", 0))
+            game.answer_question(0)
+        self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
+        finish_year(game)
+        to_action(game)
+        self.assertFalse(game.go_on_air())
+        game.year = settings.YEARS_PER_TERM - 1
+        finish_year(game)
+        skip_to(game, 0)
+        to_action(game)
+        self.assertTrue(game.go_on_air())
+
     def test_garland_makers_halve_the_cost_of_campaigning(self) -> None:
         """Campaigns and big rallies alike."""
 
@@ -208,6 +230,32 @@ class PerkTests(unittest.TestCase):
         self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - spent)
         game.campaign("south")
         self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - spent - settings.CAMPAIGN_COST // 2)
+
+    def test_resort_owners_let_you_poach_as_an_action(self) -> None:
+        """From anywhere on the board, for the usual price, and it ends the turn."""
+
+        game = make_game()
+        set_house(game, (150, 120, 90, 60))
+        to_action(game)
+        self.assertFalse(game.poach(1))
+        sign(game, 0, "resort")
+        self.assertIn(("poach", (1,)), game.options())
+        self.assertFalse(game.poach(None))
+        load_dice(game, 6, 1)
+        self.assertTrue(game.poach(1))
+        self.assertEqual((game.players[0].seats, game.players[0].funds),
+                         (154, settings.STARTING_FUNDS - settings.POACH_COST))
+        self.assertEqual((game.current, game.awaiting), (1, "pre_roll"))
+
+    def test_paperwork_halves_the_price_of_a_kick(self) -> None:
+        """Losing files is what the union does best."""
+
+        game = make_game()
+        sign(game, 0, "paperwork")
+        break_scandal(game, 0, 3)
+        self.assertEqual(game.kick_price(), 3 * settings.KICK_COST // 2)
+        game.respond_scandal("kick")
+        self.assertEqual(game.players[0].funds, settings.STARTING_FUNDS - 3 * settings.KICK_COST // 2)
 
     def test_resort_owners_make_poaching_safer(self) -> None:
         """A 3 is enough, and even a 1 never becomes a scandal."""

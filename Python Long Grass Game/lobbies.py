@@ -44,7 +44,7 @@ LOBBIES = {
               "Vote for every money bill. Their payment is in there somewhere.", "money"),
         Lobby("paperwork", "Rubber Stamp and Paperwork Union",
               "We have lost more files than you have opened.",
-              "Files you kick into the long grass grow half as fast.",
+              "Kicking files costs half, and in the long grass they grow half as fast.",
               "Never vote for a reform.", "reform", "no"),
         Lobby("gifts", "Free Gift Suppliers' Federation",
               "It's free. The invoice is separate.",
@@ -56,7 +56,7 @@ LOBBIES = {
               "Vote for every sell-off. They like a road that is for sale.", "sell_off"),
         Lobby("panel", "Panel Show Federation",
               "Nine guests, one microphone.",
-              "One gaffe in each debate is forgiven. Nobody heard it.",
+              "One gaffe a debate is forgiven, and once a term you can go on air as your action.",
               "Never refuse a TV debate."),
         Lobby("garland", "Garland Makers' Guild",
               "No neck left behind.",
@@ -64,7 +64,7 @@ LOBBIES = {
               "Campaign or rally at least twice a term. Flowers don't keep."),
         Lobby("resort", "Resort Owners' Alliance",
               "All-inclusive. Phones kept at reception.",
-              "Poaching MPs is safer and never becomes a scandal.",
+              "You can poach MPs as your action. It is safer, and never a scandal.",
               "Court a bloc or poach MPs at least once a term."),
     )
 }

@@ -36,7 +36,7 @@ def busy_game() -> LongGrassGame:
     sign(game, 2, "paperwork")
     game.players[0].lobbies[1].breaks = 1
     game.players[0].lobbies[1].upset_until = 7
-    game.players[2].blamed = True
+    game.players[2].blamed = game.players[1].aired = True
     game.players[3].campaigns = 2
     game.players[3].deals = 1
     game.long_grass = [BuriedFile(0, 4, 2, 1), BuriedFile(3, 9, 4, 5)]

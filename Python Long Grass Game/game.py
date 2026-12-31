@@ -29,7 +29,8 @@ never break the rules. ``options()`` lists everything that is allowed.
 ``inquiry``      ``open_inquiry``
 ``resort``       ``poach``
 ``action``       ``campaign``, ``court``, ``table_bill``, ``water_grass``,
-                 ``move_no_confidence``, ``save_money``
+                 ``move_no_confidence``, ``save_money``, and with the right
+                 lobby ``poach`` or ``go_on_air``
 ``vote``         ``cast_vote``
 ``game_over``    nothing: the game has ended
 ===============  =====================================================
@@ -388,6 +389,10 @@ class LongGrassGame:
         found += [("water_grass", (index,)) for index in range(len(self.long_grass)) if self.can_water(player, index)]
         if self.can_move_motion(player):
             found.append(("move_no_confidence", ()))
+        if self.has_perk(player, "resort"):
+            found += [("poach", (target,)) for target in self.poach_targets(player)]
+        if self.can_go_on_air(player):
+            found.append(("go_on_air", ()))
         return found
 
     # ------------------------------------------------------------------
@@ -803,12 +808,21 @@ class LongGrassGame:
         return bool(self.poach_targets(player)) and self._wait("resort", player.index)
 
     def poach(self, target: Holder | None) -> bool:
-        """Try to bring some of ``target``'s members over, or None to walk on."""
+        """Try to bring some of ``target``'s members over.
+
+        At the resort None means walking on. Friends of the resort owners can
+        also do this as their action, from anywhere on the board.
+        """
 
         player = self.players[self._acting]
-        if self.awaiting != "resort" or (target is not None and target not in self.poach_targets(player)):
+        at_resort = self.awaiting == "resort"
+        as_action = self.awaiting == "action" and self.has_perk(player, "resort")
+        if target is None:
+            if not at_resort:
+                return False
+        elif not (at_resort or as_action) or target not in self.poach_targets(player):
             return False
-        if target is not None:
+        else:
             self._try_poaching(player, target)
         self._advance()
         return True
@@ -1284,7 +1298,9 @@ class LongGrassGame:
     def kick_price(self) -> int:
         """Return the crores it takes to kick the open scandal into the long grass."""
 
-        return self._require_scandal().severity * KICK_COST
+        scandal = self._require_scandal()
+        price = scandal.severity * KICK_COST
+        return price // 2 if self.has_perk(self.players[scandal.owner], "paperwork") else price
 
     def predecessor(self, seat: int) -> int | None:
         """Return the last other party that led a government, or None."""
@@ -1499,13 +1515,33 @@ class LongGrassGame:
                 self._break_string(player, "panel")
             self._advance()
             return True
+        self._go_live(player)
+        return True
+
+    def can_go_on_air(self, player: PartyState) -> bool:
+        """True if the panel shows will still give this player a debate this term."""
+
+        return self.has_perk(player, "panel") and not player.aired
+
+    def go_on_air(self) -> bool:
+        """Use the turn's action for a TV debate: once a term, for friends of the panel shows."""
+
+        player = self.players[self._acting]
+        if self.awaiting != "action" or not self.can_go_on_air(player):
+            return False
+        player.aired = True
+        self._go_live(player)
+        return True
+
+    def _go_live(self, player: PartyState) -> None:
+        """Pick the questions, shuffle their lines and start the debate."""
+
         questions: list[int | str] = [self.question_deck.draw(self.rng) for _ in range(DEBATE_QUESTIONS)]
         if player.lobbies:
             questions[self.rng.randrange(DEBATE_QUESTIONS)] = self.rng.choice(player.lobbies).key
         self.debate = Debate(questions, [self.rng.sample(LINE_KINDS, len(LINE_KINDS)) for _ in questions])
         self._emit("debate")
         self._wait("debate", player.index)
-        return True
 
     def debate_questions(self) -> list[Question]:
         """Return the questions of the debate under way."""
@@ -1596,6 +1632,7 @@ class LongGrassGame:
         for player in self.players:
             self._check_term_promises(player)
             player.blamed = False
+            player.aired = False
             player.campaigns = 0
             player.deals = 0
         self.snap_used = False
@@ -1734,6 +1771,7 @@ def _load_player(player: PartyState, saved: dict) -> None:
     player.position = _whole(saved["position"], 0, len(SPACES) - 1)
     player.recounts = _whole(saved["recounts"], 0, MAX_RECOUNTS)
     player.blamed = saved["blamed"] is True
+    player.aired = saved["aired"] is True
     player.campaigns = _whole(saved["campaigns"], 0, MOST_FUNDS)
     player.deals = _whole(saved["deals"], 0, MOST_FUNDS)
     player.lobbies = [

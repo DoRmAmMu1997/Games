@@ -36,9 +36,10 @@ class PartyState:
     ``index`` is the seat (0 to 3), ``party`` a key of ``board_data.PARTIES``,
     ``support`` a value from 0 to 20 for each region, ``seats`` the party's
     members of the House, and ``months`` the score: months spent in power.
-    ``blamed``, ``campaigns`` and ``deals`` remember what happened this term:
-    whether a predecessor was blamed, how often the party campaigned or
-    rallied, and how often it courted a bloc or visited the resort.
+    ``blamed``, ``aired``, ``campaigns`` and ``deals`` remember what happened
+    this term: whether a predecessor was blamed and a debate called, how often
+    the party campaigned or rallied, and how often it courted a bloc or
+    invited members to the resort.
     """
 
     index: int
@@ -53,6 +54,7 @@ class PartyState:
     recounts: int = STARTING_RECOUNTS
     lobbies: list[LobbyDeal] = field(default_factory=list)
     blamed: bool = False
+    aired: bool = False
     campaigns: int = 0
     deals: int = 0
 
