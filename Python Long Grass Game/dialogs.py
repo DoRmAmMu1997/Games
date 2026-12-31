@@ -687,6 +687,18 @@ def _bloc_rect(index: int) -> pygame.Rect:
     return pygame.Rect(FORM_RECT.left + MARGIN + _HALF + 16, _FORM_TOP + index * 32, _HALF, 28)
 
 
+def _rival_mood(game: LongGrassGame, leader: int, rival: PartyState) -> str:
+    """Return what a rival has refused so far, and what a computer player would like. A human has to be asked."""
+
+    formation = game.formation
+    refused = formation.refusals.get((leader, rival.index), 0) if formation is not None else 0
+    parts = [f"refused {refused}"] if refused else []
+    if not rival.is_human:
+        price = max(ai.asking_posts(game, rival.index, leader), refused + 1)
+        parts.append(f"would like {wording.count(price, 'post')}")
+    return ", ".join(parts) or "has a mind of their own"
+
+
 def formation_buttons(game: LongGrassGame, plan: Coalition) -> list[Button]:
     """Return the buttons for putting a coalition together."""
 
@@ -733,11 +745,9 @@ def draw_formation(canvas: Canvas, fonts: Fonts, game: LongGrassGame, plan: Coal
         canvas.rect(holder_color(game, rival.index), pygame.Rect(row.left, row.top, 8, row.height), border_radius=4)
         canvas.text(fonts["name"], f"{game.label(rival.index)}: {wording.count(rival.seats, 'seat')}",
                     (row.left + 18, row.top + 5), INK)
-        refused = formation.refusals.get((leader, rival.index))
-        price = max(ai.asking_posts(game, rival.index, leader), (refused or 0) + 1)
-        mood = ("decides for themselves" if rival.is_human and not refused else
-                f"has refused {refused}" if refused else f"would like {wording.count(price, 'post')}")
-        canvas.text(fonts["text"], mood, (row.left + 18, row.top + 27), SOFT_INK)
+        mood = _rival_mood(game, leader, rival)
+        font = fit(fonts, ("text", "text_min"), mood, row.width - 136)
+        canvas.text(font, mood, (row.left + 18, row.top + 27), SOFT_INK)
         offer = str(plan.offers.get(rival.index, 0))
         canvas.text(fonts["head"], offer, (row.right - 59, row.centery), INK, center=True)
     _draw_total(canvas, fonts, game, plan)

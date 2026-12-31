@@ -676,12 +676,15 @@ class LongGrassApp:
         else:
             ai.take_action(game)
         self.wait_ms = AI_DELAY_MS
+        self._notice_news()
 
     def _notice_news(self) -> None:
         """Compare the engine with what has been shown so far, and start showing what is new.
 
-        A token walks to its new place before anything that happened there is
-        told, because the engine is always ahead of the picture.
+        This runs right after every decision, so nothing is given away even for
+        a single frame. A token walks to its new place before anything that
+        happened there is told, because the engine is always ahead of the
+        picture.
         """
 
         game = self._require_game()
@@ -936,11 +939,12 @@ class LongGrassApp:
 
         self.opened = None
         self.unseen_results = False
+        self.wait_ms = AI_DELAY_MS
         if name == "answer_question":
             self._answer(*arguments)
-            return
-        getattr(self._require_game(), name)(*arguments)
-        self.wait_ms = AI_DELAY_MS
+        else:
+            getattr(self._require_game(), name)(*arguments)
+        self._notice_news()
 
     def _press_named(self, key: str) -> None:
         """Carry out one of the window's own buttons."""

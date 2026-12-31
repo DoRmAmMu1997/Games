@@ -388,6 +388,22 @@ class FormationTests(WindowTestCase):
         for button in buttons:
             self.assertTrue(dialogs.FORM_RECT.contains(button.rect))
 
+    def test_a_rival_s_price_is_always_told(self) -> None:
+        """Also after a refusal. A human's price is nobody's business. All of it fits beside the buttons."""
+
+        game = make_game(humans=(0, 1))
+        set_house(game, (110, 120, 90, 60))
+        game.formation = Formation([1, 0, 2, 3], 1, fallen=False, refusals={(1, 2): 2, (1, 0): 3, (1, 3): 11})
+        moods = [dialogs._rival_mood(game, 1, game.players[seat]) for seat in (0, 2, 3)]
+        self.assertEqual(moods, ["refused 3", "refused 2, would like 4 posts", "refused 11, would like 12 posts"])
+        game.formation.refusals = {}
+        self.assertEqual(dialogs._rival_mood(game, 1, game.players[0]), "has a mind of their own")
+        for name, fonts in font_sets():
+            for mood in (*moods, "has a mind of their own"):
+                with self.subTest(fonts=name, mood=mood):
+                    font = fit(fonts, ("text", "text_min"), mood, 216)
+                    self.assertLessEqual(font.size(mood)[0], 222)
+
     def test_the_results_have_a_line_for_every_region(self) -> None:
         """And a button beside each for a recount."""
 

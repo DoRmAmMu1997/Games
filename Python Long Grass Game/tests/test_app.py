@@ -243,6 +243,25 @@ class SavingTests(WindowTestCase):
         game = app._require_game()
         self.assertEqual((app.screen, game.awaiting, game.to_dict()), ("playing", "pre_roll", saved))
 
+    def test_a_human_never_acts_before_the_turn_is_saved(self) -> None:
+        """Not even in the very frame in which a computer player ends its turn."""
+
+        app = main.LongGrassApp()
+        app.start_game(new_game(seed=8))
+        click_through_draft(app)
+        turns = 0
+        for _ in range(4000):
+            app._update(200)
+            game = app._require_game()
+            if app._human_to_act() or app._results_open():
+                if game.awaiting == "pre_roll":
+                    turns += 1
+                    self.assertEqual(json.loads(self.files()["savegame.json"]), game.to_dict())
+                    if turns == 4:
+                        return
+                click(app, pick(random.Random(turns), app))
+        self.fail("no four turns")
+
     def test_a_game_without_humans_is_not_saved(self) -> None:
         """There would be nobody to carry on."""
 
@@ -483,6 +502,22 @@ class ShowTests(WindowTestCase):
         app._update(0)
         self.assertTrue(app._human_to_act())
         self.assertEqual({button.key for button in app._buttons()} & {("accept_result", ())}, {("accept_result", ())})
+
+    def test_a_result_is_not_shown_for_a_single_frame_too_early(self) -> None:
+        """The count begins in the same frame in which the last computer player's decision starts the election."""
+
+        for humans in ((0,), (3,)):
+            with self.subTest(humans=humans):
+                app = main.LongGrassApp(persist=False)
+                game = new_game(humans=humans)
+                app.start_game(game)
+                while not game.election_count:
+                    if app._human_to_act():
+                        click(app, ("pick_lobby", (game.deals[game.actor()][0],)))
+                    else:
+                        app._update(1000)
+                self.assertEqual(app.count_ms, 0)
+                self.assertFalse(app._human_to_act())
 
     def test_the_result_waits_to_be_read(self) -> None:
         """A human without a recount still sees who won before the talks begin."""
