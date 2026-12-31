@@ -22,6 +22,7 @@ from table import (
     settle,
     settle_until,
     sign,
+    skip_to,
     to_action,
 )
 
@@ -138,13 +139,42 @@ class ResponseTests(unittest.TestCase):
         break_scandal(again, 0)
         self.assertNotIn("blame", again.scandal_choices())
 
-    def test_the_predecessor_is_the_last_other_party_that_governed(self) -> None:
-        """Several governments back, your own does not count."""
+    def test_a_partner_may_blame_the_last_government_too(self) -> None:
+        """Everybody in office can. They mean whoever governed before, not the prime minister they serve."""
 
         game = make_game()
-        game.past_pms = [3, 1, 0, 0]
+        game.past_pms = [2]
+        govern(game, 1, {0: 3})
+        break_scandal(game, 0, 3)
+        before = support(game, 1), support(game, 2)
+        self.assertTrue(game.respond_scandal("blame"))
+        self.assertEqual((support(game, 1), support(game, 2)), (before[0], before[1] - 3))
+
+    def test_a_blame_before_an_election_still_counts_for_the_old_term(self) -> None:
+        """The file that is found then is the last business of the term. The new one brings a new chance."""
+
+        game = make_game()
+        game.past_pms = [2]
+        govern(game, 0)
+        game.year = settings.YEARS_PER_TERM - 1
+        game.players[0].blamed = True
+        game.long_grass = [BuriedFile(0, 0, 2)]
+        skip_to(game, 3)
+        to_action(game)
+        game.save_money()
+        self.assertEqual((game.awaiting, game.actor(), game.year), ("scandal", 0, settings.YEARS_PER_TERM))
+        self.assertNotIn("blame", game.scandal_choices())
+        settle(game)
+        self.assertFalse(game.players[0].blamed)
+
+    def test_the_predecessor_is_the_last_other_party_that_governed(self) -> None:
+        """Several governments back, neither your own nor the present one counts."""
+
+        game = make_game()
+        game.past_pms = [3, 1, 0]
+        govern(game, 0)
         self.assertEqual(game.predecessor(0), 1)
-        self.assertEqual(game.predecessor(1), 0)
+        self.assertEqual(game.predecessor(1), 3)
 
     def test_kicking_a_file_into_the_long_grass_costs_money(self) -> None:
         """It is gone for now, and costs more the worse it is."""

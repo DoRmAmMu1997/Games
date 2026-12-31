@@ -475,6 +475,10 @@ class LongGrassGame:
         self.results = parliament.hold_election(self._support(), self.judged, self.economy, self.rng)
         self.election_count += 1
         self.government = None
+        if not snap:
+            # The scandal that is dug up before an election still belongs to the old term, so not until now.
+            for player in self.players:
+                player.blamed = False
         self._seat_house()
         largest = max(self.players, key=lambda player: player.seats)
         self._announce("election", "A snap election!" if snap else "The votes are counted",
@@ -1325,9 +1329,10 @@ class LongGrassGame:
         return 0 if self.has_perk(self.players[scandal.owner], "paperwork") else scandal.severity * KICK_COST
 
     def predecessor(self, seat: int) -> int | None:
-        """Return the last other party that led a government, or None."""
+        """Return the last other party that led a government before the present one, or None."""
 
-        return next((pm for pm in reversed(self.past_pms) if pm != seat), None)
+        sitting = None if self.government is None else self.government.pm
+        return next((pm for pm in reversed(self.past_pms) if pm not in (seat, sitting)), None)
 
     def scandal_choices(self) -> list[str]:
         """Return the answers open to the party in trouble."""
@@ -1635,7 +1640,6 @@ class LongGrassGame:
 
         for player in self.players:
             self._check_term_promises(player)
-            player.blamed = False
             player.campaigns = 0
             player.deals = 0
         self.snap_used = False
