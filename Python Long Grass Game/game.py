@@ -63,7 +63,7 @@ from board_data import (
     region_name,
     region_place,
 )
-from cards import BILLS, HEADLINES, SCANDALS, BillCard, Deck, HeadlineCard, describe
+from cards import BILLS, HEADLINES, SCANDALS, BillCard, Deck, HeadlineCard, headline_news
 from debate import LINE_KINDS, LOBBY_QUESTIONS, QUESTIONS, Question, award
 from lobbies import LOBBIES, wanted_vote
 from models import (
@@ -180,7 +180,7 @@ class LongGrassGame:
       if there is one.
     - ``results``: the last election by region, for the results screen.
     - ``bulletin``, ``log``: the latest news, and the history of the game.
-    - ``events``: sound-worthy moments since the window last looked.
+    - ``unread``, ``events``: news and sound-worthy moments since the window last looked.
     """
 
     def __init__(self, table: list[tuple[str, bool, str]], seed: int | None = None,
@@ -237,6 +237,7 @@ class LongGrassGame:
         self.vote: Vote | None = None
         self.last_vote: VoteRecord | None = None
         self.bulletin: Bulletin | None = None
+        self.unread: list[Bulletin] = []
         self.log: list[str] = []
         self.events: list[str] = []
 
@@ -415,6 +416,8 @@ class LongGrassGame:
         """Put news in the middle of the board, and its headline in the log."""
 
         self.bulletin = Bulletin(kind, title, text)
+        # Nobody reads the news of a game without a window, so do not collect them for ever.
+        self.unread = [*self.unread, self.bulletin][-LOG_LINES:]
         self._note(title)
 
     def _emit(self, kind: str) -> None:
@@ -432,15 +435,30 @@ class LongGrassGame:
         events, self.events = self.events, []
         return events
 
+    def drain_news(self) -> list[Bulletin]:
+        """Return the news since the last call, oldest first.
+
+        Several things can happen in one step. ``bulletin`` holds only the last
+        of them, so the window asks here to tell them all.
+        """
+
+        unread, self.unread = self.unread, []
+        return unread
+
     def _support(self) -> list[dict[str, int]]:
         """Return every player's support table, in seat order."""
 
         return [player.support for player in self.players]
 
-    def _change_support(self, player: PartyState, region: str, points: int) -> None:
-        """Add points of support (or take them away) in one region, staying within 0 and 20."""
+    def _change_support(self, player: PartyState, region: str, points: int) -> int:
+        """Add points of support (or take them away) in one region, staying within 0 and 20.
 
-        player.support[region] = max(0, min(MAX_SUPPORT, player.support[region] + points))
+        Returns the change that this really made.
+        """
+
+        before = player.support[region]
+        player.support[region] = max(0, min(MAX_SUPPORT, before + points))
+        return player.support[region] - before
 
     def _lose_support(self, player: PartyState, points: int) -> None:
         """Take points away one at a time in random regions where the party has any."""
@@ -704,11 +722,13 @@ class LongGrassGame:
         if not self.past_pms or self.past_pms[-1] != government.pm:
             self.past_pms.append(government.pm)
         members: list[Holder] = [*government.partners, *government.blocs]
-        partners = [self.label(member) for member in members]
-        kind = "without a majority" if self.is_minority() else "with"
+        partners = ", ".join(self.label(member) for member in members)
+        if self.is_minority():
+            backing = "without a majority"
+        else:
+            backing = f"with {partners}" if partners else "all of them its own"
         self._announce("government", f"{self.label(government.pm)} forms a government",
-                       f"It holds {self.government_seats()} seats, {kind}"
-                       + (f" {', '.join(partners)}." if partners and not self.is_minority() else "."))
+                       f"It holds {self.government_seats()} seats, {backing}.")
         self._emit("government")
 
     # ------------------------------------------------------------------
@@ -797,8 +817,8 @@ class LongGrassGame:
         gain = REGION_CAMPAIGNS[region] + BIG_RALLY_BONUS if big else REGION_CAMPAIGNS[region] // 2
         if big:
             player.funds -= RALLY_COST
-        self._change_support(player, region, gain)
-        self._note(f"{self.label(player.index)} rallies in {region_place(region)} (+{gain})")
+        won = self._change_support(player, region, gain)
+        self._note(f"{self.label(player.index)} rallies in {region_place(region)} (+{won})")
         self._emit("rally")
 
     def _land_commission(self, player: PartyState) -> bool:
@@ -851,7 +871,8 @@ class LongGrassGame:
         else:
             self.players[target].seats -= moved
         player.seats += moved
-        self._announce("resort", f"{moved} members leave {self.label(target)} for {self.label(player.index)}",
+        leavers = "1 member leaves" if moved == 1 else f"{moved} members leave"
+        self._announce("resort", f"{leavers} {self.label(target)} for {self.label(player.index)}",
                        "They say it was a matter of principle, and the pool.")
         self._emit("poach")
 
@@ -883,9 +904,8 @@ class LongGrassGame:
             return False
         player.funds -= self.campaign_price(player)
         player.campaigns += 1
-        gain = REGION_CAMPAIGNS[region]
-        self._change_support(player, region, gain)
-        self._note(f"{self.label(player.index)} campaigns in {region_place(region)} (+{gain})")
+        won = self._change_support(player, region, REGION_CAMPAIGNS[region])
+        self._note(f"{self.label(player.index)} campaigns in {region_place(region)} (+{won})")
         self._emit("campaign")
         self._advance()
         return True
@@ -1485,8 +1505,7 @@ class LongGrassGame:
         """Breaking news."""
 
         card = HEADLINES[self.headline_deck.draw(self.rng)]
-        effects = ", ".join(describe(effect) for effect in card.effects)
-        self._announce("headline", card.title, f"{card.text} {effects}.")
+        self._announce("headline", *headline_news(card, self.label(player.index)))
         self._emit("headline")
         self._apply_headline(player, card)
         return False
@@ -1548,7 +1567,12 @@ class LongGrassGame:
     def _go_live(self, player: PartyState) -> None:
         """Pick the questions, shuffle their lines and start the debate."""
 
-        questions: list[int | str] = [self.question_deck.draw(self.rng) for _ in range(DEBATE_QUESTIONS)]
+        questions: list[int | str] = []
+        while len(questions) < DEBATE_QUESTIONS:
+            # The pile may run out here and be shuffled again, with the questions that have just been drawn.
+            number = self.question_deck.draw(self.rng)
+            if number not in questions:
+                questions.append(number)
         if player.lobbies:
             questions[self.rng.randrange(DEBATE_QUESTIONS)] = self.rng.choice(player.lobbies).key
         self.debate = Debate(questions, [self.rng.sample(LINE_KINDS, len(LINE_KINDS)) for _ in questions])
@@ -1745,7 +1769,7 @@ class LongGrassGame:
         order = game.turn_order()
         still_to_play = order[order.index(current) + 1:]
         game.agenda = [*(("turn", seat) for seat in still_to_play), ("year_end",)]
-        game.log, game.events, game.bulletin, game.results = [], [], None, None
+        game.log, game.events, game.unread, game.bulletin, game.results = [], [], [], None, None
         game._note("A saved game is resumed")
         game._step_turn(current)
         return game

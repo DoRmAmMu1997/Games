@@ -129,6 +129,31 @@ class FormationTests(unittest.TestCase):
         self.assertEqual(game.government.blocs, {"tdp": price - 1, "jdu": game.bloc_price("jdu", 0), "bjd": 1})
         self.assertEqual(game.awaiting, "pre_roll")
 
+    def test_the_news_says_with_whom_a_government_is_formed(self) -> None:
+        """With partners, without a majority, or with nobody because nobody is needed."""
+
+        for seats, blocs, words in (
+            ((150, 120, 90, 60), ("tdp", "jdu", "bjd"), "It holds 280 seats, with TDP, JD(U), BJD."),
+            ((280, 60, 40, 30), (), "It holds 280 seats, all of them its own."),
+        ):
+            with self.subTest(words):
+                game = self.hung_house(seats, tdp=60, jdu=40, bjd=30)
+                self.assertTrue(game.propose_government(blocs, {}))
+                assert game.bulletin is not None
+                self.assertEqual(game.bulletin.text, words)
+
+    def test_all_the_news_can_be_told(self) -> None:
+        """Several things can happen at once. The window gets every bulletin, oldest first, and each only once."""
+
+        game = self.hung_house((280, 60, 40, 30))
+        game.drain_news()
+        game.agenda.insert(0, ("scandal", 1, 0, 1, False))
+        game.propose_government((), {})
+        news = game.drain_news()
+        self.assertEqual([bulletin.kind for bulletin in news], ["government", "scandal"])
+        self.assertEqual(news[-1], game.bulletin)
+        self.assertEqual(game.drain_news(), [])
+
     def test_impossible_proposals_are_refused_with_a_reason(self) -> None:
         """Too few seats, too many posts, partners who do not exist: the engine says why."""
 

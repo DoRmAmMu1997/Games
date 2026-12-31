@@ -195,6 +195,18 @@ class SpaceTests(unittest.TestCase):
         load_dice(game, 6, 6)
         game.poach("npp")
         self.assertEqual((game.players[0].seats, game.bloc_seats["npp"]), (152, 0))
+        assert game.bulletin is not None
+        self.assertEqual(game.bulletin.title, "2 members leave NPP for BJP")
+
+    def test_a_single_member_leaves_alone(self) -> None:
+        """The news counts correctly."""
+
+        game = self.land(19)
+        set_house(game, (150, 120, 90, 60), {"npp": 1})
+        load_dice(game, 6, 6)
+        game.poach("npp")
+        assert game.bulletin is not None
+        self.assertEqual(game.bulletin.title, "1 member leaves NPP for BJP")
 
     def test_the_resort_can_be_declined_or_unaffordable(self) -> None:
         """Declining is free, and a poor party walks straight past."""
@@ -215,6 +227,14 @@ class ActionTests(unittest.TestCase):
         govern(game, 1)
         to_action(game)
         return game
+
+    def test_the_log_tells_what_was_really_won(self) -> None:
+        """Nobody can be more popular than the scale allows, however large the campaign."""
+
+        game = self.ready()
+        game.players[0].support["northeast"] = settings.MAX_SUPPORT - 2
+        game.campaign("northeast")
+        self.assertEqual(game.log[-1], "BJP campaigns in the North-East (+2)")
 
     def test_campaigning_buys_support_and_ends_the_turn(self) -> None:
         """More of it in a small region than in a large one; then it is the next seat's turn."""

@@ -10,7 +10,7 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 if str(GAME_DIR) not in sys.path:
     sys.path.insert(0, str(GAME_DIR))
 
-from table import govern, load_dice, make_game, set_house
+from table import govern, load_dice, make_game, set_house, skip_to
 
 import debate
 import settings
@@ -77,6 +77,17 @@ class DebateTests(unittest.TestCase):
         self.assertEqual(debate.score(("answer", "gaffe", "silence", "gaffe", "answer")), -7)
         self.assertEqual(support(game), before + debate.award(("answer", "gaffe", "silence", "gaffe", "answer")))
         self.assertLess(support(game), before)
+
+    def test_no_question_is_asked_twice_in_one_debate(self) -> None:
+        """Not even if the pile runs out in the middle and is shuffled again."""
+
+        for seed in range(40):
+            game = self.invited()
+            game.rng.seed(seed)
+            game.question_deck.order = [3, 4]
+            game.join_debate(True)
+            assert game.debate is not None
+            self.assertEqual(len(set(game.debate.questions)), settings.DEBATE_QUESTIONS, f"seed {seed}")
 
     def test_awards_grow_with_the_score(self) -> None:
         """A better score never wins less, and every possible score has an award."""
@@ -171,6 +182,23 @@ class HeadlineTests(unittest.TestCase):
         self.assertEqual((game.bulletin.kind, game.bulletin.title), ("headline", HEADLINES[0].title))
         self.assertIn("Government +2 support", game.bulletin.text)
         self.assertEqual(game.awaiting, "action")
+
+    def test_a_card_about_you_names_the_party(self) -> None:
+        """Everybody reads the news, so "you" could be anybody. The title says who is meant, as for a scandal."""
+
+        for title, words in (("Think tank praises think tanks", "Congress +Rs 10 cr"),
+                             ("Bloc is open to talks, closed to talks and busy", "A bloc likes Congress more")):
+            with self.subTest(title):
+                game = make_game()
+                skip_to(game, 1)
+                game.headline_deck.order = [[card.title for card in HEADLINES].index(title)]
+                game.players[1].position = 1
+                load_dice(game, 1, 1)
+                game.roll()
+                assert game.bulletin is not None
+                self.assertEqual(game.bulletin.title, f"Congress: {title}")
+                self.assertIn(words, game.bulletin.text)
+                self.assertNotIn("You +", game.bulletin.text)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ import ui
 import wording
 from board_data import BLOCS, CORNERS, PARTIES, REGION_KEYS, SPACES
 from canvas import Canvas
-from cards import BILLS, HEADLINES, SCANDALS, describe
+from cards import BILLS, HEADLINES, SCANDALS, headline_news
 from game import LongGrassGame
 from lettering import Fonts, fit, make_fonts, shorten, wrap
 from lobbies import LOBBIES
@@ -353,8 +353,7 @@ class SheetTests(WindowTestCase):
 
         longest = "Congress"
         news = [(f"{longest}: {card.title}", f"Dug up from the long grass. {card.text}") for card in SCANDALS]
-        news += [(card.title, f"{card.text} {', '.join(describe(effect) for effect in card.effects)}.")
-                 for card in HEADLINES]
+        news += [headline_news(card, longest) for card in HEADLINES]
         news += [(f"{card.title} passes, 291 to 240", card.text) for card in BILLS]
         news += [(f"The {lobby.name} walks out", f"It leaves {longest} for {longest} and takes Rs 10 cr along.")
                  for lobby in LOBBIES.values()]

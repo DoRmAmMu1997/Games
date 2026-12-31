@@ -131,15 +131,16 @@ class CardTests(unittest.TestCase):
                     self.assertIn(effect.who, cards.TARGETS)
                     self.assertIn(effect.what, ("support", "funds", "economy", "goodwill"))
                     self.assertNotEqual(effect.amount, 0)
-                    self.assertTrue(cards.describe(effect))
+                    self.assertTrue(cards.describe(effect, "BJP"))
 
     def test_effects_read_well(self) -> None:
-        """The words under a headline say who gains or loses what."""
+        """The words under a headline say who gains or loses what. "BJP" has drawn the card here."""
 
-        self.assertEqual(cards.describe(cards.Effect("government", "support", 2)), "Government +2 support")
-        self.assertEqual(cards.describe(cards.Effect("you", "funds", -8)), "You -Rs 8 cr")
-        self.assertEqual(cards.describe(cards.Effect("everyone", "economy", -1)), "Economy -1")
-        self.assertEqual(cards.describe(cards.Effect("you", "goodwill", 1)), "A bloc likes you more")
+        for effect, words in ((cards.Effect("government", "support", 2), "Government +2 support"),
+                              (cards.Effect("you", "funds", -8), "BJP -Rs 8 cr"),
+                              (cards.Effect("everyone", "economy", -1), "Economy -1"),
+                              (cards.Effect("you", "goodwill", 1), "A bloc likes BJP more")):
+            self.assertEqual(cards.describe(effect, "BJP"), words)
 
 
 class LobbyTests(unittest.TestCase):

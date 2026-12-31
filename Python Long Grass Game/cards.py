@@ -81,9 +81,10 @@ class HeadlineCard:
     effects: tuple[Effect, ...]
 
 
-# Whom a headline can touch, and what the card calls them.
+# Whom a headline can touch, and what the news calls them. "you" is whoever has
+# drawn the card, and the news says their party's name instead.
 TARGETS = {
-    "you": "You",
+    "you": "you",
     "government": "Government",
     "opposition": "Opposition",
     "everyone": "Everyone",
@@ -92,16 +93,29 @@ TARGETS = {
 }
 
 
-def describe(effect: Effect) -> str:
-    """Return an effect in words, such as "Government +2 support"."""
+def describe(effect: Effect, party: str) -> str:
+    """Return an effect in words, such as "Government +2 support". ``party`` has drawn the card."""
 
+    whom = party if effect.who == "you" else TARGETS[effect.who]
     if effect.what == "economy":
         return f"Economy {effect.amount:+d}"
     if effect.what == "goodwill":
-        return "A bloc likes you more"
+        return f"A bloc likes {whom} more"
     sign = "+" if effect.amount > 0 else "-"
     amount = f"{sign}Rs {abs(effect.amount)} cr" if effect.what == "funds" else f"{effect.amount:+d} support"
-    return f"{TARGETS[effect.who]} {amount}"
+    return f"{whom} {amount}"
+
+
+def headline_news(card: HeadlineCard, party: str) -> tuple[str, str]:
+    """Return a headline and the text below it, as the news tells them after ``party`` has drawn the card.
+
+    Everybody at the table reads the news. A card that says "you" therefore
+    begins with the name of the party it means.
+    """
+
+    personal = any(effect.who == "you" for effect in card.effects)
+    effects = ", ".join(describe(effect, party) for effect in card.effects)
+    return f"{party}: {card.title}" if personal else card.title, f"{card.text} {effects}."
 
 
 HEADLINES = (
