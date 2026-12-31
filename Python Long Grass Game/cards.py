@@ -167,8 +167,6 @@ class BillCard:
     regions: tuple[str, ...] = ()
 
 
-BILL_KINDS = {"populist": "Populist", "reform": "Reform", "sell_off": "Sell-off", "money": "Money bill"}
-
 BILLS = (
     BillCard("The Free Pressure Cooker Bill", "One for every kitchen. Lids will follow in the second phase.",
              "populist", ("heartland", "east")),
