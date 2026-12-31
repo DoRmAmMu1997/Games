@@ -347,7 +347,7 @@ def brass(pitch: float, start: float, length: float, volume: float, glide: float
 def knock(start: float, rate: float, volume: float, ring: float = 0.03) -> Note:
     """Return a short burst of noise: dull and wooden at a low ``rate``, a crisp tick at a high one."""
 
-    return Note(rate, start, 0.004, "noise", volume, attack=0.001, decay=ring, sustain=0.0, release=0.01)
+    return Note(rate, start, 0.001 + ring, "noise", volume, attack=0.001, decay=ring, sustain=0.0, release=0.01)
 
 
 def swish(start: float, length: float, rate: float, volume: float) -> Note:

@@ -528,6 +528,16 @@ class RecipeTests(unittest.TestCase):
                 self.assertLessEqual(max(note.end for note in notes), 2.0)
                 self.assertLess(max(abs(sample) for sample in render(notes, RATE, 1)) / 32767, 0.6)
 
+    def test_a_knock_rings_for_as_long_as_it_is_told(self) -> None:
+        """The latch of a briefcase is a tick, and a cymbal goes on for most of a second."""
+
+        for ring in (0.02, 0.2, 0.8):
+            with self.subTest(ring=ring):
+                samples = render([settings.knock(0.0, 5000.0, 0.4, ring)], RATE, 1)
+                heard = [place / RATE for place, sample in enumerate(samples) if abs(sample) > 0.02 * 32767]
+                self.assertGreater(heard[-1], ring * 0.6)
+                self.assertLess(heard[-1], ring + 0.05)
+
     def test_a_token_s_steps_climb(self) -> None:
         """A die moves it six spaces at most, and every step has its own pitch."""
 
