@@ -142,12 +142,13 @@ class Debate:
 
 @dataclass(frozen=True)
 class VoteRecord:
-    """A finished vote: who voted how, and the seats behind each side."""
+    """A finished vote: who voted how, the seats behind each side, and everybody's seats in the House that took it."""
 
     kind: str
     title: str
     votes: dict[Holder, str]
     tally: Tally
+    house: dict[Holder, int]
 
 
 @dataclass(frozen=True)

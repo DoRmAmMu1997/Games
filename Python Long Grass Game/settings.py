@@ -235,7 +235,8 @@ PANEL_WIDTH = 400
 # Pace, in milliseconds
 # ---------------------------------------------------------------------------
 # A computer player waits this long before each decision, and longer after
-# news worth reading. A click on the board skips the wait.
+# news worth reading. Every headline can be seen for that long before the next
+# one takes its place. A click on the board skips the wait.
 AI_DELAY_MS = 650
 NEWS_DELAY_MS = 1700
 # How long the House shows who voted for what, and how quickly the regions

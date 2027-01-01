@@ -1042,7 +1042,7 @@ class LongGrassGame:
         votes = dict(vote.votes)
         votes.update((bloc, self.bloc_vote(bloc, vote.votes)) for bloc in BLOCS if self.bloc_seats[bloc])
         title = "No confidence" if vote.bill is None else BILLS[vote.bill].title
-        self.last_vote = VoteRecord(vote.kind, title, votes, parliament.tally(votes, house))
+        self.last_vote = VoteRecord(vote.kind, title, votes, parliament.tally(votes, house), house)
         if vote.bill is None:
             self._settle_motion(vote.mover, self.last_vote)
         else:

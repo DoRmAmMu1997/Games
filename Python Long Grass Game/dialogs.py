@@ -416,7 +416,9 @@ def water_sheet(game: LongGrassGame) -> Sheet:
 def menu_sheet(game: LongGrassGame, sound: bool, fullscreen: bool) -> Sheet:
     """Everything that is not politics."""
 
-    return Sheet(game.actor(), "Menu", "The game is saved at the start of every turn.", (
+    saving = "The game is saved at the start of every turn." if any(player.is_human for player in game.players) else \
+        "Nobody plays this game, so it is not saved."
+    return Sheet(game.actor(), "Menu", saving, (
         Choice("Carry on", "back"),
         Choice(f"Sound: {'on' if sound else 'off'}", "toggle_sound"),
         Choice(f"Full screen: {'on' if fullscreen else 'off'}", "toggle_fullscreen"),
