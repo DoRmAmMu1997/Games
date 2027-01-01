@@ -1,7 +1,7 @@
 """Draw in layout coordinates, at the screen's real resolution.
 
 Every position in this game is written for a 1280x880 "page" (see the layout
-constants in ``main.py``). ``Canvas`` places that page on the real screen: it
+constants in ``settings.py``). ``Canvas`` places that page on the real screen: it
 multiplies each coordinate by ``scale``, adds ``offset`` (which centres the
 page in fullscreen), and draws straight onto the display.
 
