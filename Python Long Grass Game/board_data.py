@@ -31,9 +31,11 @@ class Region:
 
 REGIONS = (
     Region("heartland", "Heartland", 139, 2, "Uttar Pradesh, Bihar, Jharkhand, Uttarakhand"),
-    Region("south", "South", 132, 2, "Tamil Nadu, Karnataka, Andhra Pradesh, Kerala, Telangana and the islands"),
-    Region("west", "West", 78, 3, "Maharashtra, Gujarat, Goa, Daman and Diu"),
-    Region("north", "North", 66, 4, "Rajasthan, Punjab, Haryana, Delhi, Himachal, Jammu and Kashmir, Ladakh"),
+    Region("south", "South", 132, 2,
+           "Tamil Nadu, Karnataka, Andhra Pradesh, Kerala, Telangana, Puducherry and the islands"),
+    Region("west", "West", 78, 3, "Maharashtra, Gujarat, Goa, Dadra and Nagar Haveli, Daman and Diu"),
+    Region("north", "North", 66, 4,
+           "Rajasthan, Punjab, Haryana, Delhi, Himachal, Jammu and Kashmir, Ladakh, Chandigarh"),
     Region("east", "East", 63, 4, "West Bengal, Odisha"),
     Region("central", "Central", 40, 5, "Madhya Pradesh, Chhattisgarh"),
     Region("northeast", "North-East", 25, 7,
