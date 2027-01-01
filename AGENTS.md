@@ -129,11 +129,22 @@ animation state, and persistence. Keep it that way:
 - The Long Grass specifics: the engine works through an `agenda`, a list of
   steps; `_step_<name>` returns True when it has to wait for a decision, and
   whatever causes something else puts new steps at the front. `options()`
-  lists every legal decision for tests and the AI. Saves exist only at the
-  start of a turn (`pre_roll`). The AI judges every option in months in power:
-  each engine action needs a `judge_<action>` in `ai.Mind`. After changing a
-  rule or a number, run `simulation.py --games 600 --jobs 3` and compare with
-  the targets in its docstring.
+  lists every legal decision for tests and the AI (for a coalition only a few
+  sensible ones; `proposal_error` judges the rest). Saves exist only at the
+  start of a turn (`pre_roll`). The AI judges the options in months in power:
+  every action it picks from `options()` needs a `judge_<action>` in `ai.Mind`.
+  Judging uses the game's random numbers, so whoever only watches or advises
+  does it inside `ai.only_looking(game)`. After changing a rule or a number, run
+  `simulation.py --games 600 --jobs 3` and compare with the targets in its
+  docstring.
+- The Long Grass window: the engine is always ahead of the picture. Until the
+  picture has caught up (a token walks, or the last vote of a term is shown),
+  draw from `_shown_game()` and never from the live game, or the screen gives
+  the result away. News comes from `drain_news()` and is told one headline after
+  the other, each until it has been in sight for `NEWS_DELAY_MS`; a dialog hides
+  it. New choices ignore the mouse and the keyboard for `PRESS_GUARD_MS`; tests
+  press through `click` and `press` in `tests/window.py`, which wait for that
+  like a person who looks first.
 - The Long Grass is satire with real party names, so it has to stay fair: no
   card, bill, question or lobby names a party or a politician, none touches
   religion, caste or tragedy, no scandal refers to a real case, and every
@@ -141,10 +152,11 @@ animation state, and persistence. Keep it that way:
   `test_board_data.py` hold the parts a machine can check.
 - Chess, Ludo, Monopoly and The Long Grass drawing: everything goes through
   `canvas.Canvas`, in page coordinates (1280x900; Monopoly and The Long Grass
-  1280x880); it draws at the screen's real resolution, windowed or fullscreen. Never draw on the display surface
-  directly, and never measure text with a raw `pygame.font.Font`: use
-  `ScaledFont`, whose sizes are page pixels. The background and the empty
-  board are drawn once per window size and copied each frame.
+  1280x880); it draws at the screen's real resolution, windowed or fullscreen.
+  Never draw on the display surface directly, and never measure text with a raw
+  `pygame.font.Font`: use `ScaledFont`, whose sizes are page pixels. The
+  background and the empty board are drawn once per window size and copied each
+  frame.
 - Fullscreen: every game switches with F11, Alt+Enter and a button, saves the
   choice beside the sound setting, and falls back to its window if the display
   refuses. In the pygame games `_open_display` is the only place that opens a
@@ -293,8 +305,8 @@ The owner develops on Windows 11 with PowerShell 5.1:
   rendered buffers, never on audible output.
 - Full-app smoke tests: `LUDO_AUTOTEST=1`, `MONOPOLY_AUTOTEST=1`,
   `ORBITAL_ORCHARD_AUTOTEST=1`, `CHESS_AUTOTEST=1` and `LONG_GRASS_AUTOTEST=1`
-  each play a short hidden-window session of `main.py` and exit 0. They run the app with `persist=False`, so existing
-  saves are read but never written.
+  each play a short hidden-window session of `main.py` and exit 0. They run the
+  app with `persist=False`, so existing saves are read but never written.
 - Layout and text-fit tests must hold under other fonts too: CI runners
   resolve font names differently (DejaVu Sans, Liberation Sans, or pygame's
   default). Leave real margin instead of asserting a 1-px fit, and check
