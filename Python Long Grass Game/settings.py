@@ -3,6 +3,18 @@
 The rest of the project imports named values from here instead of scattering
 magic numbers through the code. The save paths live under ``%APPDATA%`` so
 progress survives both source runs and PyInstaller builds.
+
+The file has four parts, in this order: the rules of the game, the window and
+its colours, the save files, and the sounds and music.
+
+Want to change the game? This is the place to start. Edit a number, run
+``python main.py`` and see what happens. Most texts in the game read their
+numbers from here too, so they stay true. After changing a rule, run
+``python simulation.py --games 600 --jobs 3``: it plays hundreds of games
+without a window and shows whether the game is still fair.
+
+Beginner note: a name in CAPITALS is a *constant*. Python would let you change
+it while the game runs, but the capitals are a promise that nobody does.
 """
 
 from __future__ import annotations
@@ -17,14 +29,19 @@ from audio import Note, midi
 # ---------------------------------------------------------------------------
 # Rules: the calendar and the score
 # ---------------------------------------------------------------------------
+# There are always four parties at the table; the computer leads those that no
+# human wants. In one year every party takes one turn.
 TOTAL_PLAYERS = 4
+# A term starts with an election and lasts five years, so a whole game is
+# 3 x 5 = 15 years long and has at least three elections.
 TERMS = 3
 YEARS_PER_TERM = 5
 TOTAL_YEARS = TERMS * YEARS_PER_TERM
 # The most letters a player's name may have, so that it fits every tab and card.
 NAME_LENGTH = 14
 # Months in power scored at the end of each year. The winner is whoever has
-# the most of them after the last term; nothing else counts.
+# the most of them after the last term; nothing else counts. Governing alone
+# for the whole game would score 15 x 12 = 180.
 MONTHS_PM = 12
 MONTHS_PARTNER = 5
 
@@ -35,12 +52,16 @@ MONTHS_PARTNER = 5
 MAX_SUPPORT = 20
 # Support is raised to this power before seats are shared out. Above 1.0 it
 # imitates first-past-the-post: a clear lead wins more seats than its share.
+# With 12 points of support against 8, a party wins 62% of the seats that the
+# two of them share, and not just 60%.
 SUPPORT_POWER = 1.2
 # Luck on election night: each party's weight in each region is multiplied by
-# a random factor of up to this much either way.
+# a random factor of up to this much either way. At 0.25 a weight of 10 counts
+# as anything from 7.5 to 12.5.
 SWING = 0.25
 # The economy runs from 0 to MAX_ECONOMY. For parties in office every point
-# above (or below) the start is worth this share of their election weight.
+# above (or below) the start is worth this share of their election weight: at
+# 10 their weight counts 1.25 times, and at 0 only 0.75 times.
 MAX_ECONOMY = 10
 STARTING_ECONOMY = 5
 ECONOMY_EFFECT = 0.05
@@ -53,6 +74,7 @@ ECONOMY_EFFECT = 0.05
 CABINET_POSTS = 12
 # A bloc asks for one post for this many seats (rounded up), less one for each
 # point of goodwill it feels towards the party asking, but always at least one.
+# A bloc of 30 seats wants 3 posts from a stranger and 1 from a close friend.
 SEATS_PER_POST = 14
 MAX_GOODWILL = 3
 # In a vote a bloc sides with those it likes. For a bloc in the government,
@@ -72,10 +94,12 @@ WEARINESS_PARTNER = 1
 # ---------------------------------------------------------------------------
 # Rules: money, in crores of rupees
 # ---------------------------------------------------------------------------
+# (A crore is ten million. Written out, Rs 8 cr is 80,000,000 rupees.)
 STARTING_FUNDS = 30
 # Every year each party gets a fixed sum, a crore for so many seats, and money
 # for its cabinet posts. Posts earn less as public assets are sold: a party's
-# posts times the assets left, divided by ASSETS_PER_CRORE.
+# posts times the assets left, divided by ASSETS_PER_CRORE. Eight posts bring
+# in 10 crores a year while all four assets are there, and 5 after two sales.
 YEARLY_FUNDS = 2
 SEATS_PER_CRORE = 25
 PUBLIC_ASSETS = 4
@@ -83,9 +107,13 @@ ASSETS_PER_CRORE = 3
 # Paid whenever a token reaches or passes Parliament.
 PARLIAMENT_ALLOWANCE = 12
 RALLY_COST = 8
-# The first campaign of a term, and how much more each further one costs.
+# The first campaign of a term, and how much more each further one costs: 10,
+# 15, 20 and so on. Without this rising price the richest party would simply
+# campaign every year.
 CAMPAIGN_COST = 10
 CAMPAIGN_STEP = 5
+# Tea with a bloc, an invitation to the resort, and what a dinner with donors
+# brings in.
 COURT_COST = 8
 POACH_COST = 12
 SAVE_GAIN = 8
@@ -112,7 +140,9 @@ DEBATE_QUESTIONS = 5
 # answered in time, and "wisdom" a gaffe that a friendly panel misunderstood.
 DEBATE_MARKS = {"evasive": 1, "answer": -1, "gaffe": -2, "silence": -1, "wisdom": 1}
 # Points of support for a debate score of at least so much, best first. Five
-# perfect evasions score 5; five gaffes score -10.
+# perfect evasions score 5; five gaffes score -10. A score of 3 is not 4 or
+# more, but it is 2 or more, so it wins 2 points. The last line catches
+# everything else.
 DEBATE_AWARDS = ((4, 4), (2, 2), (0, 0), (-3, -2), (-99, -4))
 # Support lost by refusing to appear.
 DEBATE_REFUSAL_LOSS = 2
@@ -129,7 +159,8 @@ MAX_SEVERITY = 4
 # Every year but the first begins with a leak. The PM's party is this many
 # times as likely to be in it as anybody else.
 PM_SCRUTINY = 2
-# A denial works if a die shows at least the severity plus this.
+# A denial works if a die shows at least the severity plus this. A scandal of
+# severity 1 can be denied with a 4, 5 or 6, and one of severity 3 only with a 6.
 DENY_BASE = 3
 # Crores for kicking a file into the long grass, for each step of severity, and
 # for watering the grass so that one of your files shrinks by a step.
@@ -185,8 +216,13 @@ WALKOUT_FUNDS = 10
 # ---------------------------------------------------------------------------
 # The window, in page coordinates (see canvas.py)
 # ---------------------------------------------------------------------------
+# Beginner note: every position and size below is measured on an imaginary page
+# of 1280 x 880, with (0, 0) at its top left corner; x grows to the right and y
+# grows downwards. The canvas fits that page to the real window, whatever its
+# size, so nothing else has to think about screen sizes.
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 880
+# How many pictures the window draws in a second.
 FPS = 60
 # The most time that a single frame may count for, in milliseconds. While the
 # window is being dragged or the computer asleep, nobody can do anything.
@@ -197,7 +233,9 @@ ICON_FILE = "long_grass_icon.png"
 # Space kept free around the window when it has to shrink to fit the desktop.
 WINDOW_FIT_PADDING = 8
 
-# The board: a ring of 28 spaces around the House.
+# The board: a ring of 28 spaces around the House. Each side has a corner and
+# six ordinary spaces before the next corner begins, so a side is as long as two
+# corners and six cells.
 BOARD_LEFT = 14
 BOARD_TOP = 20
 CORNER_SIZE = 120
@@ -263,6 +301,10 @@ AUTOTEST_FRAMES = 3000
 # ---------------------------------------------------------------------------
 # Colours. Everything is paper on a teak desk: buff folders, green note sheets,
 # red tape and violet stamp ink, as in a government office.
+#
+# Beginner note: a colour is three numbers from 0 to 255, for red, green and
+# blue light. (0, 0, 0) is black, (255, 255, 255) is white, and (176, 34, 46)
+# has a lot of red and little else.
 # ---------------------------------------------------------------------------
 DESK = (66, 44, 31)
 DESK_GRAIN = (75, 51, 36)
@@ -306,7 +348,12 @@ DIM_LEVEL = 96
 # Files
 # ---------------------------------------------------------------------------
 def _user_save_dir() -> Path:
-    """Return the per-user folder used for saves, statistics and options."""
+    """Return the per-user folder used for saves, statistics and options.
+
+    Windows keeps the data of programs in the folder that the environment
+    variable ``APPDATA`` names. Linux and macOS have no such variable, so
+    there the folder is made in the player's home folder.
+    """
 
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     return Path(base) / "The Long Grass"
@@ -315,7 +362,7 @@ def _user_save_dir() -> Path:
 SAVE_DIR = _user_save_dir()
 SAVEGAME_PATH = SAVE_DIR / "savegame.json"    # one resumable game
 STATS_PATH = SAVE_DIR / "stats.json"          # games played and won
-OPTIONS_PATH = SAVE_DIR / "options.json"      # sound, fullscreen and the debate clock
+OPTIONS_PATH = SAVE_DIR / "options.json"      # sound, fullscreen, the debate clock and the computer's level
 
 # ---------------------------------------------------------------------------
 # Sound effects
@@ -323,30 +370,55 @@ OPTIONS_PATH = SAVE_DIR / "options.json"      # sound, fullscreen and the debate
 # Every sound is a recipe: a list of notes that audio.py turns into samples
 # when the game starts, so the game ships without a single sound file. Pitches
 # are MIDI note numbers: 70 is B flat above middle C, +1 is a semitone and +12
-# an octave. The effects share the march's key, B flat major, so they never
-# clash with the band.
+# an octave. Most effects share the march's key, B flat major, so that they fit
+# the band. The unpleasant ones leave it on purpose.
 #
 # A recipe has the name of the engine event it belongs to (see ``_emit`` in
 # game.py); "click", "hop", "win" and "lose" belong to the window. "hop@2" is a
-# variant of "hop" for the second step of a move, a little higher.
+# variant of "hop" for the third step of a move (they are counted from 0), a
+# little higher than the ones before.
+#
+# The four functions below are the instruments. Each returns a ``Note`` (see
+# audio.py) that already has the right shape, so a recipe only has to say what
+# is played, when, how long and how loud. All times are in seconds.
+#
+# Beginner note: the shape of a note is how its loudness changes. ``attack`` is
+# how long it takes to reach full volume, ``decay`` how long it then takes to
+# sink to the ``sustain`` level (a share of full volume), where it stays until
+# the note ends, and ``release`` how long the last bit takes to die away. A
+# bell has a tiny attack and sinks to nothing; a trombone swells and holds.
 
 
 def strike(pitch: float, start: float, ring: float, volume: float, voice: str = "sine", glide: float = 0.0) -> Note:
-    """Return a struck note, such as a bell or a cup: loud at once, then ringing down."""
+    """Return a struck note, such as a bell or a cup: loud at once, then ringing down for ``ring`` seconds.
+
+    ``voice`` picks the kind of wave, and with it the sound: a soft "sine", a
+    fuller "triangle" or a bright "pluck". ``glide`` lets the pitch slide, in
+    hertz per second; a drop of water slides up.
+    """
 
     return Note(midi(pitch), start, 0.006 + ring, voice, volume, glide=glide, attack=0.006, decay=ring, sustain=0.0,
                 release=0.03)
 
 
 def brass(pitch: float, start: float, length: float, volume: float, glide: float = 0.0) -> Note:
-    """Return a note from the brass section: it swells a little and is held. ``glide`` slides the trombone."""
+    """Return a note from the brass section: it swells a little and is then held for ``length`` seconds.
+
+    A negative ``glide`` slides the pitch down, which is how a trombone says
+    that a government has fallen.
+    """
 
     return Note(midi(pitch), start, length, "square", volume, glide=glide, attack=0.035, decay=0.08, sustain=0.75,
                 release=0.08)
 
 
 def knock(start: float, rate: float, volume: float, ring: float = 0.03) -> Note:
-    """Return a short burst of noise: dull and wooden at a low ``rate``, a crisp tick at a high one."""
+    """Return a short burst of noise: dull and wooden at a low ``rate``, a crisp tick at a high one.
+
+    Noise has no pitch. ``rate`` is how often its random value changes in a
+    second: a few hundred times sound like a fist on a door, and a few thousand
+    like a typewriter.
+    """
 
     return Note(rate, start, 0.001 + ring, "noise", volume, attack=0.001, decay=ring, sustain=0.0, release=0.01)
 
@@ -363,6 +435,7 @@ HOP_SCALE = (70, 72, 74, 75, 77, 79)
 # When the two dice come to rest, in seconds; a little before the window's
 # dice do (``DICE_MS`` above).
 DICE_LAND = 0.34
+# Recipes that several events share.
 _CROWD = [swish(0.0, 0.55, 2400.0, 0.12), swish(0.12, 0.6, 3300.0, 0.08), brass(65, 0.0, 0.1, 0.12),
           brass(70, 0.13, 0.3, 0.14)]
 _GAVEL = [knock(0.0, 900.0, 0.3, 0.05), strike(46, 0.0, 0.08, 0.18, "triangle"), knock(0.16, 900.0, 0.24, 0.05)]
@@ -453,12 +526,14 @@ SFX_COOLDOWNS = {"hop": 0.05, "roll": 0.1, "click": 0.04, "funds": 0.15, "toll":
 # The second cornet is a little flat and a little late, and nobody comes in
 # exactly on time: every note is moved by a tiny random amount (from a fixed
 # seed, so the band is always equally drunk).
-MUSIC_BPM = 104
+MUSIC_BPM = 104              # beats per minute
 MUSIC_BEATS_PER_BAR = 2
 MUSIC_BEAT_SECONDS = 60.0 / MUSIC_BPM
+# The volume of the finished track, below that of the effects.
 MUSIC_VOLUME = 0.17
 MUSIC_FADE_IN_MS = 1500
 MUSIC_GAME_OVER_FADE_MS = 700
+# The players of the band, by how loud they are.
 CORNET_VOLUME = 0.11
 SECOND_CORNET_VOLUME = 0.06
 SECOND_CORNET_FLAT = 0.22    # semitones
@@ -506,7 +581,11 @@ MUSIC_LOOP_SECONDS = len(MARCH) * MUSIC_BEATS_PER_BAR * MUSIC_BEAT_SECONDS
 
 
 def march_notes() -> list[Note]:
-    """Return one loop of the march.
+    """Return one loop of the march, as notes for the synthesizer in audio.py.
+
+    The score above only holds the chords and the tune. This function adds the
+    band: for every bar it writes out the tuba, the horns, the snare drum and
+    both cornets, and lets each of them come in a little early or late.
 
     Beginner note: the track is exactly one loop long, and the mixer plays it
     end to start. A note still sounding at the end would be cut off with a
@@ -514,29 +593,37 @@ def march_notes() -> list[Note]:
     """
 
     beat = MUSIC_BEAT_SECONDS
+    # Its own random generator with a fixed seed: the band stumbles at the same
+    # places every time, and never touches the luck of the game.
     feet = random.Random(12)
     notes: list[Note] = []
 
     def stumble(at: float) -> float:
-        """Return a moment close to the right one."""
+        """Return a moment close to the right one, but never before the track begins."""
 
         return max(0.0, at + feet.uniform(-STUMBLE, STUMBLE))
 
     for bar, (chord, tune) in enumerate(MARCH):
         start = bar * MUSIC_BEATS_PER_BAR * beat
         tuba, horns = MARCH_CHORDS[chord]
+        # "Oom" on each beat from the tuba, "pah" halfway to the next one from
+        # the horns.
         for count, pitch in enumerate(tuba):
             notes.append(replace(strike(pitch, stumble(start + count * beat), beat * 0.7, TUBA_VOLUME, "triangle"),
                                  attack=0.02))
             after = stumble(start + (count + 0.5) * beat)
             notes += [brass(horn, after, beat * 0.22, HORN_VOLUME) for horn in horns]
+        # The snare drum, with a quick double tap that leads into the next bar.
         for at, rate in ((0.0, 1700.0), (0.5, 3000.0), (1.0, 1700.0), (1.5, 3000.0), (1.75, 3000.0)):
             notes.append(knock(stumble(start + at * beat), rate, SNARE_VOLUME, 0.05))
+        # The tune twice: once as written, and once a little flat and late.
         for at, length, pitch in tune:
             begin = stumble(start + at * beat)
             notes.append(brass(pitch, begin, length * beat * 0.8, CORNET_VOLUME))
             notes.append(brass(pitch - SECOND_CORNET_FLAT, begin + SECOND_CORNET_LATE, length * beat * 0.7,
                                SECOND_CORNET_VOLUME))
+    # Shorten whatever would sound beyond the end of the loop, and drop a note
+    # that would have no time left at all.
     fitted = []
     for note in notes:
         room = MUSIC_LOOP_SECONDS - note.start - note.release

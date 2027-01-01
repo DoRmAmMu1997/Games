@@ -1,8 +1,18 @@
 """Helpers for setting up a table in tests: a game, a House, a government, loaded dice.
 
-This is not a test module. Every engine test starts from ``make_game`` and
-then puts the few facts it is about in place, so each test shows exactly what
-its rule depends on.
+This is not a test module. Every engine test starts from ``make_game`` and then
+puts the few facts it is about in place, so each test shows exactly what its
+rule depends on. A typical test reads like this::
+
+    game = make_game()                          # seat 0 may roll, all is quiet
+    set_house(game, (150, 120, 90, 60))         # who has how many seats
+    govern(game, 0)                             # seat 0 is prime minister
+    to_action(game)                             # skip the dice
+    game.campaign("south")                      # do the thing
+    self.assertEqual(...)                       # and look at what happened
+
+Beginner note: the lines about ``sys.path`` below let the tests find the game's
+own files, which are one folder up. Every test file begins with them.
 """
 
 from __future__ import annotations
@@ -21,6 +31,7 @@ from cards import BILLS
 from game import LongGrassGame
 from models import Government, LobbyDeal
 
+# The four parties of most tests. Which ones they are hardly ever matters.
 PARTY_KEYS = ("bjp", "inc", "aap", "tmc")
 
 # What `settle` answers in each state it may have to pass through. A lobby is
@@ -34,7 +45,11 @@ QUIET_ANSWERS = {
 
 
 class QuietGame(LongGrassGame):
-    """A game in a country without newspapers: no scandal leaks at the start of a year."""
+    """A game in a country without newspapers: no scandal leaks at the start of a year.
+
+    Otherwise a random scandal would interrupt tests that are about something
+    else.
+    """
 
     def _step_leak(self) -> bool:
         """Report nothing."""
@@ -47,6 +62,10 @@ class LoadedDice(random.Random):
 
     Only ``randint(1, 6)`` is loaded; once the script runs out, and for every
     other kind of luck, it behaves like an ordinary seeded generator.
+
+    Beginner note: it is a *subclass* of ``random.Random``. It inherits
+    everything and replaces a single method, so the engine cannot tell the
+    difference.
     """
 
     def __init__(self, seed: int, rolls: Iterable[int] = ()) -> None:
@@ -64,7 +83,11 @@ class LoadedDice(random.Random):
 
 
 def load_dice(game: LongGrassGame, *rolls: int) -> None:
-    """Make the game's next six-sided dice show ``rolls``."""
+    """Make the game's next six-sided dice show ``rolls``.
+
+    Two equal dice are handy in tests: the token moves at once, and nobody has
+    to choose between them.
+    """
 
     game.rng = LoadedDice(1, rolls)
 
@@ -108,10 +131,15 @@ def settle_until(game: LongGrassGame, state: str) -> None:
 
 
 def make_game(humans: Iterable[int] = (0,), seed: int = 5, parties: tuple[str, ...] = PARTY_KEYS) -> LongGrassGame:
-    """Return a quiet game in its first year, waiting for seat 0 to roll, in which nobody has a lobby."""
+    """Return a quiet game in its first year, waiting for seat 0 to roll, in which nobody has a lobby.
+
+    The largest party of the opening election governs alone. Tests that care
+    use ``set_house`` and ``govern`` afterwards.
+    """
 
     game = new_game(humans, seed, parties, press=False)
     settle(game)
+    # Give every lobby back, so that no perk or promise can interfere.
     for player in game.players:
         game.market += [deal.key for deal in player.lobbies]
         player.lobbies = []
@@ -124,6 +152,7 @@ def set_house(game: LongGrassGame, seats: Iterable[int], blocs: Mapping[str, int
     for player, count in zip(game.players, seats, strict=True):
         player.seats = count
     game.bloc_seats = dict.fromkeys(BLOCS, 0) | dict(blocs or {})
+    # The House must always have 543 members, so somebody has to take what is left.
     game.bloc_seats["ind"] += TOTAL_SEATS - sum(game.house().values())
 
 
@@ -136,7 +165,11 @@ def govern(game: LongGrassGame, pm: int, partners: Mapping[int, int] | None = No
 
 
 def skip_to(game: LongGrassGame, seat: int) -> None:
-    """Make it ``seat``'s turn, waiting to roll, without playing the turns before it."""
+    """Make it ``seat``'s turn, waiting to roll, without playing the turns before it.
+
+    ``_advance`` drops the step that the game is waiting in and goes on with
+    the next one.
+    """
 
     while (game.awaiting, game.current) != ("pre_roll", seat):
         game._advance()

@@ -32,7 +32,7 @@ CHROME_SIZE = main._window_chrome_size
 
 
 class SwitchingTests(WindowTestCase):
-    """F11, Alt+Enter and two buttons switch between the window and the whole screen."""
+    """F11, Alt+Enter and a button switch between the window and the whole screen."""
 
     def test_every_way_in_and_out(self) -> None:
         """Both keys and the setup screen's button toggle, and the button says what is on."""
@@ -98,6 +98,7 @@ class SwitchingTests(WindowTestCase):
 
         with mock.patch.object(pygame.display, "set_mode", refuse):
             press(app, pygame.K_F11)
+        # Still in the window, the option says so too, and the reason is in the log.
         self.assertFalse(app.fullscreen)
         self.assertIs(main.load_options()["fullscreen"], False)
         self.assertIn("no fullscreen here", self.files()["error.log"])
@@ -225,6 +226,8 @@ class WindowSizeTests(WindowTestCase):
 
             seen.append(os.environ.get("SDL_WINDOWS_DPI_AWARENESS"))
 
+        # Run the real ``main`` with a pretend pygame and a pretend app, so
+        # that only the order of its first steps is left to look at.
         with mock.patch.dict(os.environ, {"LONG_GRASS_AUTOTEST": "1"}), \
                 mock.patch.object(main.pygame, "init", start_pygame), \
                 mock.patch.object(main, "LongGrassApp"), mock.patch.object(main.pygame, "quit"):

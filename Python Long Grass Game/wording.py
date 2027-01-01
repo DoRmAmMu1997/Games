@@ -1,7 +1,12 @@
 """What the window says: short explanations, built from the same numbers as the rules.
 
 Nothing here draws or decides anything. Every sentence that mentions a number
-takes it from ``settings.py``, so the texts stay true when a rule is tuned.
+takes it from ``settings.py``, so the texts stay true when a rule is tuned. The
+window asks for a text and puts it where it belongs: tips under the mouse,
+lines in a dialog, and the help page.
+
+Beginner note: an *f-string* such as ``f"Rs {amount} cr"`` is a text with
+blanks in it. Python fills in whatever stands between the braces.
 """
 
 from __future__ import annotations
@@ -55,7 +60,10 @@ EPILOGUES = (
 
 
 def crores(amount: int) -> str:
-    """Return an amount of money."""
+    """Return an amount of money, such as "Rs 8 cr".
+
+    It says "Rs" because not every font has the sign for the rupee.
+    """
 
     return f"Rs {amount} cr"
 
@@ -69,11 +77,13 @@ def count(number: int, noun: str) -> str:
 def listing(names: list[str]) -> str:
     """Return names as they are read out: "A", "A and B", "A, B and C"."""
 
+    # All names but the last are joined with commas, and the last with an
+    # "and". A single name, or none at all, is returned as it is.
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def role(game: LongGrassGame, seat: int) -> str:
-    """Return what a party is at the moment."""
+    """Return what a party is at the moment, such as "Prime Minister, 8 posts" or "Opposition"."""
 
     if game.government is None:
         return "Waiting for a government"
@@ -84,8 +94,15 @@ def role(game: LongGrassGame, seat: int) -> str:
 
 
 def calendar(game: LongGrassGame) -> tuple[str, str]:
-    """Return the year and what it is a part of."""
+    """Return the year and what it is a part of, such as ("Year 3 of 15", "3 years to the election").
 
+    The engine counts years from 0 and people count from 1, hence the + 1. At
+    the end of a term the new year begins just before the election. Support has
+    never been worth more than at that moment, so the calendar says what comes
+    next.
+    """
+
+    # Once the game is over the engine's year is one past the last.
     year = min(game.year, TOTAL_YEARS - 1)
     left = YEARS_PER_TERM - year % YEARS_PER_TERM
     after = "the end" if year // YEARS_PER_TERM == TERMS - 1 else "the election"
@@ -110,7 +127,7 @@ def worth_of_support(game: LongGrassGame) -> str:
 
 
 def space_help(space: Space) -> str:
-    """Return what happens on a space of the board."""
+    """Return what happens on a space of the board, for the tip under the mouse and the choice between two dice."""
 
     if space.region is not None:
         return (f"Win support in {region_place(space.region)}. A small rally is free, "
@@ -118,6 +135,7 @@ def space_help(space: Space) -> str:
     return SPACE_HELP[space.kind]
 
 
+# The same for every kind of space but the rallies, which depend on their region.
 SPACE_HELP = {
     "parliament": f"Collect {crores(PARLIAMENT_ALLOWANCE)} whenever you reach or pass this corner.",
     "headline": "Something happens. It is rarely your fault.",
@@ -164,7 +182,7 @@ def bill_effect(card: BillCard) -> str:
 
 
 def lobby_mood(game: LongGrassGame, seat: int, key: str) -> str:
-    """Return how a lobby feels about the party that signed it."""
+    """Return how a lobby feels about the party that signed it: happy, one mistake from leaving, or upset."""
 
     deal = next(deal for deal in game.players[seat].lobbies if deal.key == key)
     name = game.label(seat)
@@ -174,13 +192,18 @@ def lobby_mood(game: LongGrassGame, seat: int, key: str) -> str:
 
 
 def wishes(game: LongGrassGame, kind: str) -> list[str]:
-    """Return which lobbies want what from a vote on this kind of bill."""
+    """Return which lobbies want what from a vote on this kind of bill, one sentence for each.
+
+    A bill's dialog shows them, so that nobody breaks a promise by accident,
+    and everybody can see whose hands are tied.
+    """
 
     return [f"{LOBBIES[key].name} expects {game.label(seat)} to vote {'aye' if vote == 'aye' else 'no, or not at all'}."
             for seat, (key, vote) in game.lobby_wishes(kind).items()]
 
 
-# The help page: a heading and a few sentences each.
+# The help page: a heading and a few sentences each. The window sets it in two
+# columns, in the largest font that fits.
 HELP = (
     ("The goal",
      f"Spend more months in power than anybody else. A year as prime minister is worth {MONTHS_PM}, a year as a "

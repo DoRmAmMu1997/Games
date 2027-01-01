@@ -38,7 +38,7 @@ from game import LongGrassGame
 from models import BuriedFile, Formation, Government
 
 SHARP = ai.Profile("Sharp", wit=1.0, noise=0.0)
-# A game takes about 300 decisions; one that needs ten times as many is stuck.
+# A game takes about 360 decisions; one that needs nearly ten times as many is stuck.
 PATIENCE = 3000
 
 
@@ -275,15 +275,18 @@ class VoteTests(unittest.TestCase):
         """
 
         game = make_game()
+        # Four parties of nearly the same size. Three of them govern together.
         set_house(game, (115, 94, 116, 108), {"jdu": 22, "sad": 18, "ss": 18, "tdp": 12, "bjd": 7, "npp": 6})
         govern(game, 0, {1: 4, 3: 4})
         game.year = 2
+        # Nobody likes to help a party that is so far ahead, so its offers have to be better.
         game.players[2].months = 24
         skip_to(game, 2)
         to_action(game)
         mind = ai.Mind(game, SHARP)
         self.assertEqual([mind._likely_vote(game.players[seat], 2, None) for seat in (1, 3)], ["no", "no"])
         self.assertLess(mind._motion_carried(2), 0.1)
+        # Now ask the partners for their real votes.
         game.move_no_confidence()
         for seat in (3, 1):
             self.assertEqual((game.awaiting, game.actor()), ("vote", seat))
@@ -313,6 +316,8 @@ class VoteTests(unittest.TestCase):
                 mind = ai.Mind(game, SHARP)
                 now = game.government
                 assert now is not None
+                # After the fall seat 2 would govern, and this partner would
+                # have one post more than now.
                 with mock.patch.object(ai.Mind, "_successor", lambda self, first: Government(2, {1: 6})):
                     self.assertEqual(mind._likely_vote(game.players[1], 0, game.order_paper[0]), vote)
 

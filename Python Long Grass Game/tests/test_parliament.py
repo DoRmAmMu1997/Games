@@ -99,7 +99,7 @@ class ElectionTests(unittest.TestCase):
 
 
 class ExpectedSeatsTests(unittest.TestCase):
-    """The luck-free forecast that the AI and the opinion poll use."""
+    """The luck-free forecast of the whole House, with which the computer players look ahead."""
 
     def test_the_forecast_fills_the_house(self) -> None:
         """Expected seats are fractions, but they still add up to 543."""

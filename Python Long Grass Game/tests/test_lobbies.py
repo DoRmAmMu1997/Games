@@ -335,16 +335,19 @@ class StringTests(unittest.TestCase):
         game = make_game()
         player = game.players[0]
         set_house(game, (150, 120, 90, 60), {"tdp": 30})
+        # The first space is a rally. It is followed by a campaign, and only that one counts.
         load_dice(game, 1, 1)
         game.roll()
         game.hold_rally(False)
         game.campaign("south")
         self.assertEqual((player.campaigns, player.deals), (1, 0))
+        # Now seat 1 has tea with a bloc.
         to_action(game)
         player.funds = 100
         game.players[game.current].funds = 100
         game.court("tdp")
         self.assertEqual(game.players[1].deals, 1)
+        # Another game, at the end of its term: both counters are back at 0.
         fresh = self.end_term("garland", campaigns=4, deals=3).players[0]
         self.assertEqual((fresh.campaigns, fresh.deals), (0, 0))
 
@@ -424,12 +427,14 @@ class LobbyQuestionTests(unittest.TestCase):
         for lobbies in ((), ("garland",), ("kursi", "toll")):
             game = make_game()
             sign(game, 0, *lobbies)
+            # One step before a debate.
             game.players[0].position = 5
             load_dice(game, 1, 1)
             game.roll()
             game.join_debate(True)
             assert game.debate is not None
             texts = [question.text for question in game.debate_questions()]
+            # Which lobbies the evening's questions are about.
             about = [key for key, question in debate.LOBBY_QUESTIONS.items() if question.text in texts]
             with self.subTest(lobbies=lobbies):
                 self.assertEqual(len(about), min(1, len(lobbies)))

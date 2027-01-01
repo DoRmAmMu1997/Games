@@ -20,9 +20,16 @@ from settings import DIGGERS_FUNDS, GARLAND_STEP, GIFTS_GAIN, KURSI_RELIEF, TOLL
 class Lobby:
     """One lobby and its terms.
 
-    ``short`` is the name on a badge. ``votes_on`` is the kind of bill it cares
-    about (None if it cares about something else) and ``wants`` the vote it
-    expects there.
+    Attributes:
+
+    - key: its name inside the program and in saved games.
+    - name, short: its full name, and the one that fits on a badge.
+    - pitch: its own slogan, read out at the draft.
+    - perk: what it does for its party, in words.
+    - string: what it expects in return, in words.
+    - votes_on: the kind of bill it cares about, or None if it cares about
+      something else.
+    - wants: the vote it expects there, "aye" or "no".
     """
 
     key: str
@@ -35,6 +42,8 @@ class Lobby:
     wants: str = "aye"
 
 
+# All eight, as {key: lobby}. The texts read their numbers from settings.py, so
+# they stay true when a perk is tuned.
 LOBBIES = {
     lobby.key: lobby
     for lobby in (
@@ -75,7 +84,12 @@ LOBBIES = {
 
 
 def wanted_vote(key: str, kind: str) -> str | None:
-    """Return the vote ("aye" or "no") a lobby expects on a bill of this kind, or None if it does not care."""
+    """Return the vote ("aye" or "no") a lobby expects on a bill of this kind, or None if it does not care.
+
+    A lobby that wants a "no" is also content if its party leaves the room;
+    only an aye breaks that promise. ``LongGrassGame`` judges that when it
+    settles a bill.
+    """
 
     lobby = LOBBIES[key]
     return lobby.wants if lobby.votes_on == kind else None

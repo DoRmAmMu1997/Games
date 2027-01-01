@@ -72,6 +72,7 @@ class DiceTests(unittest.TestCase):
 
         game = make_game()
         before = game.to_dict()
+        # The game waits for a roll of the dice, and for nothing else.
         for call in (lambda: game.choose_die(0), lambda: game.hold_rally(True), lambda: game.campaign("north"),
                      lambda: game.court("tdp"), lambda: game.save_money(), lambda: game.accept_result(),
                      lambda: game.demand_recount("north"), lambda: game.pass_formation(), lambda: game.poach("tdp"),
@@ -79,6 +80,7 @@ class DiceTests(unittest.TestCase):
                      lambda: game.move_no_confidence()):
             self.assertFalse(call())
         self.assertEqual(game.to_dict(), before)
+        # Then it waits for one of two dice: no second roll, and there is no third die.
         load_dice(game, 1, 2)
         game.roll()
         self.assertFalse(game.roll())
@@ -112,7 +114,7 @@ class SpaceTests(unittest.TestCase):
         return game
 
     def test_a_small_rally_is_free(self) -> None:
-        """It wins one point of support in the rally's region."""
+        """It wins half as much support as a campaign in the rally's region: two points in the North."""
 
         game = self.land(1)
         before = game.players[0].support["north"]
@@ -122,7 +124,7 @@ class SpaceTests(unittest.TestCase):
         self.assertEqual((game.players[0].funds, game.awaiting), (40, "action"))
 
     def test_a_big_rally_costs_money(self) -> None:
-        """Paying wins three points instead of one."""
+        """Paying wins one point more than a campaign: five in the North."""
 
         game = self.land(1)
         before = game.players[0].support["north"]
@@ -255,6 +257,7 @@ class ActionTests(unittest.TestCase):
         game = self.ready()
         player = game.players[0]
         prices = []
+        # Start each time with 100 crores, and see what is missing afterwards.
         for _ in range(3):
             player.funds = 100
             to_action(game)
@@ -262,6 +265,7 @@ class ActionTests(unittest.TestCase):
             prices.append(100 - player.funds)
             skip_to(game, 0)
         self.assertEqual(prices, [settings.CAMPAIGN_COST + settings.CAMPAIGN_STEP * count for count in range(3)])
+        # The last year of the term goes by.
         game.year = settings.YEARS_PER_TERM - 1
         finish_year(game)
         self.assertEqual(game.campaign_price(player), settings.CAMPAIGN_COST)

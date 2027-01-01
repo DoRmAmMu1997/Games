@@ -3,6 +3,11 @@
 This module only draws, and says where things are. ``main.py`` builds the
 buttons from the game's state every frame, uses the same list for drawing and
 for clicks, and is the only one that calls the engine.
+
+The functions come in groups: buttons, the panel on the right, the tips under
+the mouse, the setup screen, the help page, and the last page of a game. Those
+called ``..._rect`` or ``..._row`` only work out a place; those called
+``draw_...`` paint something there.
 """
 
 from __future__ import annotations
@@ -71,9 +76,18 @@ class Button:
     """A clickable label.
 
     Buttons are cheap throwaway objects: the shell builds the whole list anew
-    every frame. ``key`` says what a click does, ``hint`` explains it while the
-    mouse is over the button, and a button that is not ``enabled`` ignores
-    clicks but still shows its hint.
+    every frame, so a button can never show an old state of the game.
+
+    Attributes:
+
+    - rect: where it is, in page coordinates.
+    - label: what stands on it.
+    - key: what a click does. The shell looks at it in ``_press``; a button
+      knows nothing about it.
+    - enabled: a button that is not enabled ignores clicks but still shows its
+      hint.
+    - color: its ground. The colour of the text follows from it.
+    - hint: an explanation, shown while the mouse is over the button.
     """
 
     def __init__(self, rect: pygame.Rect | tuple[int, int, int, int], label: str, key: object, *,
@@ -101,6 +115,7 @@ class Button:
             ground = (min(255, red + 24), min(255, green + 24), min(255, blue + 24))
         canvas.rect(ground, self.rect, border_radius=5)
         canvas.rect(INK if self.enabled else SOFT_INK, self.rect, 1, border_radius=5)
+        # A long label gets a smaller font, and is cut off only if that is not enough.
         font = fit(fonts, ("label", "label_min", "tile_min"), self.label, self.rect.width - 12)
         ink = text_on(ground) if self.enabled else SOFT_INK
         canvas.text(font, shorten(font, self.label, self.rect.width - 8), self.rect.center, ink, center=True)
@@ -117,7 +132,11 @@ def dim(canvas: Canvas) -> None:
 
 
 def draw_paragraph(canvas: Canvas, fonts: Fonts, key: str, text: str, rect: pygame.Rect, color: Color = INK) -> int:
-    """Draw wrapped text from the top of ``rect`` and return the y just below it."""
+    """Draw wrapped text from the top of ``rect`` and return the y just below it.
+
+    ``key`` names the font. Returning the end lets the caller go on right
+    below.
+    """
 
     font = fonts[key]
     y = rect.top
@@ -131,7 +150,7 @@ def draw_paragraph(canvas: Canvas, fonts: Fonts, key: str, text: str, rect: pyga
 # The panel beside the board
 # --------------------------------------------------------------------------
 def card_rect(seat: int) -> pygame.Rect:
-    """Return the area of a player's card."""
+    """Return the area of a player's card. The four stand below each other in seat order."""
 
     return pygame.Rect(PANEL_LEFT, CARD_TOP + seat * (CARD_HEIGHT + CARD_GAP), PANEL_WIDTH, CARD_HEIGHT)
 
@@ -145,14 +164,18 @@ def chart_rect(seat: int, region: int) -> pygame.Rect:
 
 
 def badge_rect(seat: int, index: int) -> pygame.Rect:
-    """Return the area of a lobby's badge on a player's card."""
+    """Return the area of a lobby's badge on a player's card. There are three places, filled from the bottom."""
 
     card = card_rect(seat)
     return pygame.Rect(card.right - 162, card.bottom - 24 - (2 - index) * 21, 152, 18)
 
 
 def bar_slot(slot: int, columns: int = 1) -> pygame.Rect:
-    """Return a place in the action bar: slots run left to right, top to bottom."""
+    """Return a place in the action bar: slots run left to right, top to bottom.
+
+    ``columns`` makes a wider place out of several neighbours, as for the
+    button that rolls the dice.
+    """
 
     width = (BAR_RECT.width - (BAR_COLUMNS - 1) * BAR_GAP) // BAR_COLUMNS
     height = (BAR_RECT.height - (BAR_ROWS - 1) * BAR_GAP) // BAR_ROWS
@@ -164,13 +187,15 @@ def bar_slot(slot: int, columns: int = 1) -> pygame.Rect:
 def draw_panel(canvas: Canvas, fonts: Fonts, game: LongGrassGame, prompt: str, seats: Mapping[Holder, int]) -> None:
     """Draw the calendar, the four party cards, the log and the prompt.
 
-    ``seats`` may be fewer than the engine knows, while votes are counted.
+    ``prompt`` says who has to do what. ``seats`` may be fewer than the engine
+    knows, while votes are counted.
     """
 
     _draw_header(canvas, fonts, game)
     for player in game.players:
         _draw_card(canvas, fonts, game, player, seats[player.index])
     _draw_log(canvas, fonts, game)
+    # The prompt stands in chalk on the desk, right above the action bar.
     font = fit(fonts, ("name", "label", "label_min"), prompt, PROMPT_RECT.width)
     canvas.text(font, shorten(font, prompt, PROMPT_RECT.width),
                 (PROMPT_RECT.left, PROMPT_RECT.centery - font.get_height() / 2), CHALK)
@@ -187,6 +212,8 @@ def _draw_header(canvas: Canvas, fonts: Fonts, game: LongGrassGame) -> None:
                                                 ("Public assets", game.assets, PUBLIC_ASSETS))):
         y = HEADER_RECT.top + 2 + row * 24
         canvas.text(fonts["label"], label, (left, y), CHALK)
+        # A row of small blocks, 110 pixels wide in all, however many there
+        # are. Those that count are lit.
         width = (110 - (most - 1) * 2) / most
         for step in range(most):
             block = pygame.Rect(round(left + 112 + step * (width + 2)), y + 2, round(width), 13)
@@ -198,11 +225,13 @@ def _draw_card(canvas: Canvas, fonts: Fonts, game: LongGrassGame, player: PartyS
 
     rect = card_rect(player.index)
     party = PARTIES[player.party]
+    # The card of whoever has to decide is lighter and has a red edge.
     to_move = game.phase == "playing" and game.actor() == player.index
     canvas.rect(PAPER if to_move else PAPER_SHADE, rect, border_radius=4)
     canvas.rect(party.color, pygame.Rect(rect.left, rect.top, 12, rect.height), border_radius=4)
     canvas.rect(TAPE if to_move else FOLDER_EDGE, rect, 3 if to_move else 1, border_radius=4)
 
+    # On the left: the party, who leads it, its seats and money, and what it is now.
     left = rect.left + CHART_LEFT
     canvas.text(fonts["head"], party.short, (left, rect.top + 7), INK)
     after = left + fonts["head"].size(party.short)[0] + 10
@@ -215,11 +244,13 @@ def _draw_card(canvas: Canvas, fonts: Fonts, game: LongGrassGame, player: PartyS
     ink = STAMP if game.in_office(player.index) else SOFT_INK
     canvas.text(font, role, (left, rect.top + 52), ink)
 
+    # Top right: the score, in large figures.
     months = str(player.months)
     size = fonts["title"].size(months)
     canvas.text(fonts["title"], months, (rect.right - 12 - size[0], rect.top + 4), INK)
     canvas.text(font, "months", (rect.right - 12 - font.size("months")[0], rect.top + 34), SOFT_INK)
 
+    # Bottom left: a small bar chart of the party's support in the seven regions.
     for index, region in enumerate(REGIONS):
         area = chart_rect(player.index, index)
         room = pygame.Rect(area.left, area.top, area.width, CHART_HEIGHT)
@@ -228,6 +259,7 @@ def _draw_card(canvas: Canvas, fonts: Fonts, game: LongGrassGame, player: PartyS
         canvas.rect(party.color, pygame.Rect(room.left, room.bottom - height, room.width, height))
         canvas.text(fonts["tile_min"], REGION_CODES[region.key], (room.centerx, room.bottom + 8), SOFT_INK, center=True)
 
+    # Bottom right: a badge for every lobby, pale while the lobby is upset.
     for index, deal in enumerate(player.lobbies):
         badge = badge_rect(player.index, index + 3 - len(player.lobbies))
         upset = deal.upset_until >= game.year
@@ -242,6 +274,7 @@ def log_lines(fonts: Fonts, game: LongGrassGame) -> list[str]:
 
     font = fonts["text_min"]
     lines: list[str] = []
+    # From the newest entry backwards, until the next one would not fit any more.
     for entry in reversed(game.log):
         wrapped = wrap(font, entry, LOG_RECT.width - 20)
         if (len(lines) + len(wrapped)) * font.get_height() > LOG_RECT.height - 10:
@@ -272,12 +305,18 @@ class Tip:
 
 
 def tip_at(game: LongGrassGame, pos: tuple[int, int]) -> Tip | None:
-    """Return the explanation for whatever lies under the mouse: a space, a region's bar or a lobby."""
+    """Return the explanation for whatever lies under the mouse: a space, a region's bar or a lobby.
 
+    It goes through the same places that the drawing functions use. The answer
+    is None if there is nothing to explain.
+    """
+
+    # On the board?
     position = space_at(pos)
     if position is not None:
         space = wording.space_of(position)
         return Tip(space.name, wording.space_help(space))
+    # On a party's card? Then perhaps on one of its seven bars, or on a badge.
     for player in game.players:
         if not card_rect(player.index).collidepoint(pos):
             continue
@@ -299,7 +338,8 @@ def poll(game: LongGrassGame, region: str, office: Collection[int] | None = None
     """Return how a region's seats would be shared if everybody voted today, without any luck.
 
     ``office`` lists the players judged by the economy; usually those in the
-    government.
+    government. For a recount it has to be those who governed before the
+    election. The seats come back as {holder: seats} and may hold fractions.
     """
 
     if office is None:
@@ -307,6 +347,7 @@ def poll(game: LongGrassGame, region: str, office: Collection[int] | None = None
     weights = parliament.region_weights(region, [player.support for player in game.players], office, game.economy)
     seats = next(entry.seats for entry in REGIONS if entry.key == region)
     total = sum(weights.values())
+    # Everybody's share of all the weight in the region, turned into seats.
     return {holder: seats * weight / total for holder, weight in weights.items()}
 
 
@@ -318,7 +359,10 @@ def draw_tip(canvas: Canvas, fonts: Fonts, tip: Tip, mouse: tuple[int, int]) -> 
     width = max([fonts["name"].size(tip.title)[0], *(font.size(line)[0] for line in lines)]) + 24
     rect = pygame.Rect(mouse[0] + 16, mouse[1] + 18, width,
                        18 + fonts["name"].get_height() + len(lines) * font.get_height())
+    # Push the note back onto the page if it would hang over an edge.
     rect.clamp_ip(pygame.Rect(6, 6, SCREEN_WIDTH - 12, SCREEN_HEIGHT - 12))
+    # A tip must not cover what it explains. For the action bar it goes above
+    # the bar, and elsewhere it moves above the mouse if it would lie under it.
     if BAR_RECT.collidepoint(mouse):
         rect.bottomright = (BAR_RECT.right, PROMPT_RECT.top - 4)
     elif rect.collidepoint(mouse):
@@ -342,7 +386,7 @@ SEAT_ROW_HEIGHT = 92
 
 @dataclass
 class SeatSetup:
-    """What the setup screen knows about one seat."""
+    """What the setup screen knows about one seat: its party, whether a human sits there, and their name."""
 
     party: str
     is_human: bool
@@ -365,7 +409,12 @@ def name_box(seat: int) -> pygame.Rect:
 
 @dataclass(frozen=True)
 class SetupChoices:
-    """The settings on the right of the setup screen, as they are shown."""
+    """The settings on the right of the setup screen, as they are shown.
+
+    ``level`` and ``clock`` are display names. ``has_save`` adds the button
+    that resumes a game, and ``sure`` is True after a first click on the start
+    button that would replace it.
+    """
 
     level: str
     clock: str
@@ -379,6 +428,7 @@ def setup_buttons(seats: Sequence[SeatSetup], choices: SetupChoices) -> list[But
     """Return every button of the setup screen."""
 
     buttons = []
+    # Each seat: two arrows for its party, and who plays it.
     for number, seat in enumerate(seats):
         row = seat_row(number)
         buttons += [
@@ -388,16 +438,19 @@ def setup_buttons(seats: Sequence[SeatSetup], choices: SetupChoices) -> list[But
                    ("human", number), color=STAMP if seat.is_human else PAPER),
         ]
     side = SETUP_SIDE
+    # Two arrows each for the level of the computer players and the debate clock.
     for index, key in enumerate(("level", "clock")):
         top = side.top + 34 + index * 78
         buttons += [Button((side.left, top, 40, 36), "<", (key, -1)),
                     Button((side.right - 40, top, 40, 36), ">", (key, 1))]
     half = (side.width - 10) // 2
+    # The start button asks again before it replaces a saved game.
     start = "Yes, replace the saved game" if choices.has_save and choices.sure else "Start a new game"
     buttons.append(Button((side.left, side.top + 168, side.width, 52), start, "start", color=TAPE))
     if choices.has_save:
         buttons.append(Button((side.left, side.top + 230, side.width, 40), "Carry on with the saved game", "resume",
                               color=STAMP))
+    # The small buttons at the bottom, two in a row.
     small = (("Shuffle the parties", "shuffle"), ("How to play", "help"),
              (f"Sound: {'on' if choices.sound else 'off'}", "toggle_sound"),
              (f"Full screen: {'on' if choices.fullscreen else 'off'}", "toggle_fullscreen"))
@@ -415,6 +468,7 @@ def draw_setup(canvas: Canvas, fonts: Fonts, seats: Sequence[SeatSetup], choices
     canvas.text(fonts["cover"], "The Long Grass", (SETUP_SHEET.left - 4, 44), CHALK)
     canvas.text(fonts["quote"], wording.TAGLINE, (SETUP_SHEET.left, 126), SOFT_CHALK)
 
+    # The list of seats, on a sheet of paper.
     canvas.rect(FOLDER_EDGE, SETUP_SHEET.inflate(8, 8), border_radius=6)
     canvas.rect(PAPER, SETUP_SHEET, border_radius=3)
     for number, seat in enumerate(seats):
@@ -427,6 +481,7 @@ def draw_setup(canvas: Canvas, fonts: Fonts, seats: Sequence[SeatSetup], choices
         canvas.text(fonts["title"], party.short, (row.left + 54, row.top + 17), INK)
         full = fit(fonts, ("text_min",), party.name, 260)
         canvas.text(full, shorten(full, party.name, 266), (row.left + 54, row.top + 52), SOFT_INK)
+        # Only humans can change their name, so only they get a box around it.
         box = name_box(number)
         if seat.is_human:
             canvas.rect(WHITE, box, border_radius=4)
@@ -435,6 +490,7 @@ def draw_setup(canvas: Canvas, fonts: Fonts, seats: Sequence[SeatSetup], choices
         name = seat.name + ("|" if typing == number else "")
         canvas.text(fonts["name"], name, (box.left + 10, box.centery - fonts["name"].get_height() / 2), ink)
 
+    # The settings beside it, the player's record, and the fine print.
     for index, (title, value) in enumerate((("Computer players", choices.level), ("Debate clock", choices.clock))):
         top = SETUP_SIDE.top + index * 78
         canvas.text(fonts["label"], title, (SETUP_SIDE.left, top + 8), SOFT_CHALK)
@@ -459,7 +515,11 @@ HELP_BOTTOM = HELP_RECT.bottom - 60
 
 
 def help_plan(fonts: Fonts) -> list[tuple[str, str, tuple[int, int]]]:
-    """Return every line of the help page as (font, text, position), in two columns and the largest font that fits."""
+    """Return every line of the help page as (font, text, position), in two columns.
+
+    It tries three fonts from large to small and takes the first in which
+    everything fits on the page. The tests check that the smallest always does.
+    """
 
     for key in ("quote", "text", "text_min"):
         plan = _help_columns(fonts, key)
@@ -475,6 +535,7 @@ def _help_columns(fonts: Fonts, key: str) -> list[tuple[str, str, tuple[int, int
     head, line_height = fonts["name"].get_height() + 2, fonts[key].get_height()
     sections = [(title, wrap(fonts[key], text, width)) for title, text in wording.HELP]
     heights = [head + len(lines) * line_height + 14 for _title, lines in sections]
+    # Try every place to start the second column, and take the one whose longer column is shortest.
     split = min(range(1, len(heights)), key=lambda count: max(sum(heights[:count]), sum(heights[count:])))
     plan = []
     for x, column in ((HELP_RECT.left + 40, sections[:split]), (HELP_RECT.left + 80 + width, sections[split:])):
@@ -527,6 +588,7 @@ def draw_over(canvas: Canvas, fonts: Fonts, game: LongGrassGame) -> None:
     canvas.text(fonts["number"], f"{game.label(winner.index)} stays in power longest", (left, OVER_RECT.top + 24), INK)
     canvas.text(fonts["quote"], f"{winner.name} governed, in one way or another, for {winner.months} of "
                                 f"{TOTAL_YEARS * 12} months.", (left, OVER_RECT.top + 76), SOFT_INK)
+    # The winner's bar has the full length, and the others are drawn in proportion.
     longest = max(1, winner.months)
     for place, player in enumerate(ranking):
         top = OVER_RECT.top + 122 + place * 92
@@ -537,6 +599,7 @@ def draw_over(canvas: Canvas, fonts: Fonts, game: LongGrassGame) -> None:
         canvas.rect(party.color, bar)
         canvas.text(fonts["head"], str(player.months), (bar.right + 12, top + 2), INK)
         canvas.text(fonts["text"], wording.EPILOGUES[place], (left + 150, top + 36), INK)
+    # What nobody ever found.
     buried = [f"{wording.scandal_title(file.card)} ({game.label(file.owner)})" for file in game.long_grass]
     found = (f"Still in the long grass: {wording.listing(buried)}." if buried
              else "The long grass is empty. Somebody must have been careless.")

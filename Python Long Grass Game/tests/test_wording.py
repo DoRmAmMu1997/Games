@@ -58,8 +58,10 @@ class GameTests(unittest.TestCase):
     def test_an_election_that_comes_next_is_announced(self) -> None:
         """The year has changed already when the last file is found, but the voters have not been asked yet."""
 
+        # Before the first election the lobbies pick their parties.
         game = new_game()
         self.assertEqual(wording.calendar(game), ("Year 1 of 15", "the election comes first"))
+        # The last action of the second term. The file in the grass is found in the same step.
         game = make_game()
         game.year = 9
         skip_to(game, 3)
@@ -69,6 +71,7 @@ class GameTests(unittest.TestCase):
         self.assertEqual((game.awaiting, game.year), ("scandal", 10))
         self.assertEqual(wording.calendar(game), ("Year 11 of 15", "the election comes first"))
         self.assertFalse(wording.is_last_term(game), "support still counts")
+        # Answer the scandal and everything else until the next turn begins.
         settle(game)
         self.assertEqual(wording.calendar(game), ("Year 11 of 15", "5 years to the end"))
         self.assertTrue(wording.is_last_term(game))
@@ -145,6 +148,8 @@ class BillTests(unittest.TestCase):
         """Each number in the text is one that the engine applies."""
 
         for card in BILLS:
+            # Pass the bill in a real game, and compare what has changed with
+            # what the text promises.
             funds, support, economy, assets = self.passed(card)
             text = wording.bill_effect(card)
             with self.subTest(card.title):

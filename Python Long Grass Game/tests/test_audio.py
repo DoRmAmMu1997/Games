@@ -608,16 +608,20 @@ class ShellSoundTests(WindowTestCase):
         game = make_game()
         app = self.at_table(game)
         heard = self.listen(app)
+        # Five steps from Parliament there is a scandal.
         load_dice(game, 5, 1)
         click(app, ("roll", ()))
         app._update(0)
         self.assertEqual([name for name in heard if name != "click"], ["roll"])
+        # The dice come to rest, and the player picks the 5.
         app._update(settings.DICE_MS)
         click(app, ("choose_die", (0,)))
+        # The engine knows of the scandal now, but nobody may hear or read about it yet.
         news = app._news_shown()
         app._update(0)
         self.assertEqual([name for name in heard if name != "click"], ["roll"])
         self.assertEqual(app._news_shown(), news)
+        # A hop for every step, and then the news.
         while app._walking():
             app._update(16)
         app._update(16)
@@ -660,6 +664,7 @@ class ShellSoundTests(WindowTestCase):
     def test_the_game_ends_with_a_jingle(self) -> None:
         """A cheerful one if a human won or nobody was playing, and the band stops. It returns with the next game."""
 
+        # Who wins, which seats are human, and what the band plays.
         for winner, humans, jingle in ((0, (0,), "win"), (1, (0,), "lose"), (1, (), "win")):
             with self.subTest(winner=winner, humans=humans):
                 game = make_game(humans=humans)

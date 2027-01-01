@@ -3,13 +3,13 @@
 This file owns every rule: dice and movement, elections, coalitions, votes,
 money and the score. It never imports pygame.
 
-How other code drives it
-------------------------
-``game.awaiting`` says what input is needed next, and ``game.actor()`` says
-whose decision it is. The window calls an action method when a human clicks;
-the AI and the tests call the very same methods. Each one returns True if it
-did something and False if it is not allowed right now, so a stray click can
-never break the rules. ``options()`` lists everything that is allowed.
+How other code drives it ------------------------ ``game.awaiting`` says what
+input is needed next, and ``game.actor()`` says whose decision it is. The
+window calls an action method when a human clicks; the AI and the tests call
+the very same methods. Each one returns True if it did something and False if
+it is not allowed right now, so a stray click can never break the rules.
+``options()`` lists everything that is allowed (or, for the countless possible
+coalitions, a few sensible ones).
 
 ===============  =====================================================
 ``awaiting``     the answer
@@ -41,6 +41,25 @@ all that, the engine keeps an ``agenda``: a plain list of steps still to do.
 ``_advance`` takes the first step off the list and carries it out, again and
 again, until a step has to wait for a player's decision. A step that causes
 something else simply puts new steps at the front.
+
+An example. Seat 2 is choosing this turn's action, and the agenda holds what
+comes after it::
+
+    [("turn", 3), ("year_end",)]
+
+Seat 2 moves no confidence, and the government falls. That puts a step at the
+front, so a new government is formed before seat 3 gets its turn::
+
+    [("form", 2, 0), ("turn", 3), ("year_end",)]
+
+How the file is laid out ------------------------ First come the agenda and the
+methods that only read the game. Then each subject has a section of its own, in
+the order in which a game meets them: elections, governments, dice, actions,
+votes, bills, lobbies, scandals, news and debates, the calendar, and saving. A
+few naming habits help to find one's way: ``_step_...`` carries out a step of
+the agenda, ``_land_...`` a space of the board, ``can_...`` says whether
+something is allowed, and a plain verb such as ``campaign`` is a decision that
+a player takes.
 """
 
 from __future__ import annotations
@@ -152,7 +171,7 @@ from settings import (
 # Something a player may do: the name of an action method and its arguments.
 Option = tuple[str, tuple]
 
-# How each vote leans when blocs decide whom to follow.
+# How each vote leans when blocs decide whom to follow. Its keys are also the three votes there are.
 VOTES = {"aye": 1, "no": -1, "abstain": 0}
 
 # Lines of history kept for the log panel.
@@ -170,21 +189,25 @@ class LongGrassGame:
 
     Key attributes:
 
-    - ``players``: the four parties in seat order; ``current`` is whose turn it is.
+    - ``players``: the four parties in seat order; ``current`` is whose turn it
+      is.
     - ``bloc_seats`` and ``goodwill``: each bloc's members, and how much it
       likes each player (0 to 3).
-    - ``government``: who governs. It is None only while one is being formed.
+    - ``government``: who governs. It is None until the first one is formed,
+      and between an election or a fall and the next.
     - ``year``: 0 to 14. An election is held before years 0, 5 and 10.
     - ``economy`` (0 to 10) and ``assets`` (what is left to sell).
     - ``deals`` and ``market``: the lobbies dealt at the start, and those that
       nobody has signed.
     - ``order_paper``: the bills lying open, as numbers in ``cards.BILLS``.
-    - ``long_grass``: scandals that were kicked there and have not come back yet.
+    - ``long_grass``: scandals that were kicked there and have not come back
+      yet.
     - ``formation``, ``vote``, ``scandal``, ``debate``: the process under way,
       if there is one.
     - ``results``: the last election by region, for the results screen.
     - ``bulletin``, ``log``: the latest news, and the history of the game.
-    - ``unread``, ``events``: news and sound-worthy moments since the window last looked.
+    - ``unread``, ``events``: news and sound-worthy moments since the window
+      last looked.
     """
 
     def __init__(self, table: list[tuple[str, bool, str]], seed: int | None = None,
@@ -192,14 +215,25 @@ class LongGrassGame:
         """Start a game with the lobby draft and the opening election.
 
         ``table`` lists four seats as (name, is human, party key); every party
-        must be different. ``seed`` makes all luck repeatable.
+        must be different. ``seed`` makes all luck repeatable: two games with
+        the same seed and the same decisions are the same game. ``ai_profile``
+        is the level of the computer players; the engine only keeps it for
+        them.
+
+        When this method returns, the game is already waiting for its first
+        decision, the draft.
         """
 
         parties = [party for _name, _human, party in table]
         if len(table) != TOTAL_PLAYERS or len(set(parties)) != len(parties) or not set(parties) <= set(PARTIES):
             raise ValueError(f"The game needs {TOTAL_PLAYERS} seats with different, known parties.")
+        # All luck of the game comes from this one generator. Nothing else may
+        # use chance, or a seeded game could not be repeated.
         self.rng = random.Random(seed)
         self.ai_profile = ai_profile
+        # ``dict(...)`` copies the party's table of support. Without a copy a
+        # campaign would change the table in board_data.py, and with it every
+        # later game.
         self.players = [PartyState(seat, name, human, party, dict(PARTIES[party].support))
                         for seat, (name, human, party) in enumerate(table)]
         self.bloc_seats = dict.fromkeys(BLOCS, 0)
@@ -210,6 +244,8 @@ class LongGrassGame:
         self.economy = STARTING_ECONOMY
         self.assets = PUBLIC_ASSETS
 
+        # Where the game stands: the year, whose turn it is, and which decision
+        # by whom it is waiting for. ``_wait`` sets the last two.
         self.year = 0
         self.current = 0
         self.phase = "playing"
@@ -223,11 +259,16 @@ class LongGrassGame:
         self.results: dict[str, dict[Holder, int]] | None = None
         self.judged: frozenset[int] = frozenset()    # who was in office at the last election
 
+        # Shuffle the eight lobbies and deal two to each seat. ``[::2]`` takes
+        # every second one from the first on and ``[1::2]`` from the second on,
+        # so ``zip`` makes four pairs that have nothing in common.
         lobbies = list(LOBBIES)
         self.rng.shuffle(lobbies)
         self.deals = list(zip(lobbies[::2], lobbies[1::2], strict=True))
         self.market: list[str] = []
         self.long_grass: list[BuriedFile] = []
+        # The four piles of cards, and the first bills. A deck holds only
+        # numbers; the cards themselves are in cards.py and debate.py.
         self.scandal_deck = Deck(len(SCANDALS))
         self.headline_deck = Deck(len(HEADLINES))
         self.question_deck = Deck(len(QUESTIONS))
@@ -235,6 +276,7 @@ class LongGrassGame:
         self.order_paper: list[int] = []
         self._fill_order_paper()
 
+        # What is going on at the moment, if anything, and what there is to tell about the past.
         self.formation: Formation | None = None
         self.scandal: Scandal | None = None
         self.debate: Debate | None = None
@@ -245,6 +287,8 @@ class LongGrassGame:
         self.log: list[str] = []
         self.events: list[str] = []
 
+        # The whole plan so far: everybody picks a lobby, the country votes,
+        # and the first year begins.
         drafts: list[tuple] = [("draft", seat) for seat in range(TOTAL_PLAYERS)]
         self.agenda: list[tuple] = [*drafts, ("election", False), *self._year_plan()]
         self._advance()
@@ -255,8 +299,14 @@ class LongGrassGame:
     def _advance(self) -> None:
         """Carry out steps from the agenda until one has to wait for a player.
 
-        A step called "election" is carried out by ``_step_election``. It
-        returns True if it is now waiting for a decision.
+        Nearly every action method ends with a call of this one: the decision
+        has been carried out, so go on with whatever comes next.
+
+        Beginner note: a step is a tuple such as ``("turn", 3)``: a name, and
+        perhaps some details. ``step, *details`` takes it apart. ``getattr``
+        then finds the method that belongs to the name; for "turn" that is
+        ``_step_turn``, and it is called with the 3. Each of these methods
+        returns True if it is now waiting for a decision, which ends the loop.
         """
 
         waiting = False
@@ -272,14 +322,23 @@ class LongGrassGame:
         return True
 
     def actor(self) -> int:
-        """Return the seat whose decision the game is waiting for."""
+        """Return the seat whose decision the game is waiting for.
+
+        That is not always the player whose turn it is. Everybody votes on a
+        bill, and a file that somebody trips over has to be faced by its owner.
+        """
 
         return self._acting
 
     def turn_order(self) -> list[int]:
-        """Return this year's order of play. A different seat opens each term."""
+        """Return this year's order of play. A different seat opens each term.
+
+        The first term is played in the order 0, 1, 2, 3, the second 1, 2, 3, 0
+        and the third 2, 3, 0, 1, so that nobody always moves first.
+        """
 
         term = self.year // YEARS_PER_TERM
+        # The remainder after dividing by 4 leads from the last seat back to seat 0.
         return [(term + place) % TOTAL_PLAYERS for place in range(TOTAL_PLAYERS)]
 
     def election_ahead(self) -> bool:
@@ -290,6 +349,7 @@ class LongGrassGame:
     def _year_plan(self) -> list[tuple]:
         """Return a year's agenda: a leak, a turn for everybody, and then the reckoning."""
 
+        # Year 0 is spared: nobody has been in power long enough to hide anything.
         leak: list[tuple] = [("leak",)] if self.year else []
         return [*leak, *(("turn", seat) for seat in self.turn_order()), ("year_end",)]
 
@@ -299,10 +359,14 @@ class LongGrassGame:
     def label(self, holder: Holder) -> str:
         """Return the short name of a player's party or a bloc, such as "BJP" or "TDP"."""
 
+        # A bloc is known by a text and a player by a number.
         return BLOCS[holder].name if isinstance(holder, str) else PARTIES[self.players[holder].party].short
 
     def house(self) -> dict[Holder, int]:
-        """Return every holder's seats: the four players and all blocs."""
+        """Return every holder's seats: the four players and all blocs, as {holder: seats}.
+
+        The numbers always add up to 543 once the first election has been held.
+        """
 
         house: dict[Holder, int] = {player.index: player.seats for player in self.players}
         house.update(self.bloc_seats)
@@ -320,12 +384,16 @@ class LongGrassGame:
         return self.government is not None and self.government.includes(holder)
 
     def government_seats(self) -> int:
-        """Return how many seats the government can count on."""
+        """Return how many seats the government can count on, if nobody breaks ranks."""
 
         return self.seats_of(holder for holder in self.house() if self.in_office(holder))
 
     def is_minority(self) -> bool:
-        """True if the government holds fewer than 272 seats."""
+        """True if the government holds fewer than 272 seats.
+
+        Such a government can still rule. It only has to find other votes for
+        its bills, and against a motion of no confidence.
+        """
 
         return self.government_seats() < MAJORITY
 
@@ -340,33 +408,58 @@ class LongGrassGame:
         return government.partners.get(seat, 0)
 
     def bloc_price(self, bloc: str, seat: int) -> int:
-        """Return the cabinet posts a bloc wants for joining a government led by ``seat``."""
+        """Return the cabinet posts a bloc wants for joining a government led by ``seat``.
 
+        The price grows with its size and falls with every point of goodwill,
+        but nobody joins for nothing.
+        """
+
+        # Beginner note: ``//`` rounds down. Turning the number negative,
+        # dividing, and turning it back rounds up instead: 30 seats are 3
+        # posts, not 2.
         size = -(-self.bloc_seats[bloc] // SEATS_PER_POST)    # rounded up
         return max(1, size - self.goodwill[bloc][seat])
 
     def yearly_income(self, player: PartyState) -> int:
-        """Return the crores a party will receive at the end of this year."""
+        """Return the crores a party will receive at the end of this year.
+
+        It is made of four parts: a fixed sum, a share for its seats, the
+        earnings of its ministries, and the road diggers' gift. Ministries earn
+        less with every public asset that has been sold.
+        """
 
         ministries = self.posts_of(player.index) * self.assets // ASSETS_PER_CRORE
         diggers = DIGGERS_FUNDS if self.has_perk(player, "diggers") else 0
         return YEARLY_FUNDS + player.seats // SEATS_PER_CRORE + ministries + diggers
 
     def standings(self) -> list[PartyState]:
-        """Return the players from first to last: by months in power, then seats, then money."""
+        """Return the players from first to last: by months in power, then seats, then money.
+
+        Beginner note: ``sorted`` puts small values first, so the numbers are
+        turned negative to begin with the largest. A tuple is compared part by
+        part: seats only matter if the months are equal, and so on. The seat
+        number at the end makes sure that there is never a tie.
+        """
 
         return sorted(self.players, key=lambda player: (-player.months, -player.seats, -player.funds, player.index))
 
     def options(self) -> list[Option]:
         """Return everything the acting player may do now, as (method name, arguments).
 
+        The computer players choose from this list, the simulation and the
+        random tests play from it, and the window uses it to see which actions
+        are possible. A new kind of decision has to be added here, or nobody
+        but a human could take it.
+
         For forming a government this offers a few sensible proposals only;
-        ``proposal_error`` judges any other. An empty list means the game is over.
+        ``proposal_error`` judges any other. An empty list means the game is
+        over.
         """
 
         player = self.players[self._acting]
         state = self.awaiting
         found: list[Option] = []
+        # One branch for each value of ``awaiting``, in the order in which a game meets them.
         if state == "draft":
             found = [("pick_lobby", (key,)) for key in self.deals[player.index]]
         elif state == "recount":
@@ -419,6 +512,7 @@ class LongGrassGame:
     def _note(self, message: str) -> None:
         """Add one line to the log the side panel shows."""
 
+        # A slice from the end keeps the newest lines and drops the oldest.
         self.log = [*self.log, message][-LOG_LINES:]
 
     def _announce(self, kind: str, title: str, text: str = "") -> None:
@@ -430,32 +524,41 @@ class LongGrassGame:
         self._note(title)
 
     def _emit(self, kind: str) -> None:
-        """Queue one sound-worthy moment for ``drain_events``."""
+        """Queue one sound-worthy moment for ``drain_events``.
+
+        The engine knows nothing about sounds. It only says what has happened,
+        and the window has a sound of the same name for every kind (see
+        ``SFX_RECIPES`` in settings.py).
+        """
 
         self.events.append(kind)
 
     def drain_events(self) -> list[str]:
         """Return every queued event, oldest first, and empty the queue.
 
-        The window calls this once per frame and turns each kind into a
-        sound. No rule ever reads the queue, so it cannot change the game.
+        The window calls this once per frame and turns each kind into a sound.
+        No rule ever reads the queue, so it cannot change the game.
+
+        Beginner note: ``events, self.events = self.events, []`` swaps in a
+        new, empty list and hands the old one out in a single step.
         """
 
         events, self.events = self.events, []
         return events
 
     def drain_news(self) -> list[Bulletin]:
-        """Return the news since the last call, oldest first.
+        """Return the news since the last call, oldest first, and forget it.
 
-        Several things can happen in one step. ``bulletin`` holds only the last
-        of them, so the window asks here to tell them all.
+        Several things can happen in one step: a government is formed, and a
+        scandal breaks. ``bulletin`` holds only the last of them, so the window
+        asks here to tell them all.
         """
 
         unread, self.unread = self.unread, []
         return unread
 
     def _support(self) -> list[dict[str, int]]:
-        """Return every player's support table, in seat order."""
+        """Return every player's support table, in seat order. The election maths asks for them like this."""
 
         return [player.support for player in self.players]
 
@@ -466,14 +569,20 @@ class LongGrassGame:
         """
 
         before = player.support[region]
+        # Beginner note: ``max(0, min(limit, value))`` keeps a value between 0 and a limit.
         player.support[region] = max(0, min(MAX_SUPPORT, before + points))
         return player.support[region] - before
 
     def _lose_support(self, player: PartyState, points: int) -> None:
-        """Take points away one at a time in random regions where the party has any."""
+        """Take points away one at a time in random regions where the party has any.
+
+        Point by point, so that a large loss is spread over the country and
+        does not wipe out one region.
+        """
 
         for _ in range(points):
             popular = [region for region in REGION_KEYS if player.support[region]]
+            # There is nothing left to lose.
             if not popular:
                 return
             self._change_support(player, self.rng.choice(popular), -1)
@@ -483,6 +592,7 @@ class LongGrassGame:
 
         for _ in range(points):
             open_regions = [region for region in REGION_KEYS if player.support[region] < MAX_SUPPORT]
+            # Everybody everywhere loves this party already.
             if not open_regions:
                 return
             self._change_support(player, self.rng.choice(open_regions), 1)
@@ -496,8 +606,15 @@ class LongGrassGame:
     # Elections
     # ------------------------------------------------------------------
     def _step_election(self, snap: bool) -> bool:
-        """Count the votes in every region, then let players ask for recounts."""
+        """Count the votes in every region, then let players ask for recounts.
 
+        ``snap`` is True for an election between the regular ones. The
+        government ends here. Forming a new one is put on the agenda, after the
+        recounts.
+        """
+
+        # Voters judge whoever is in office by the economy. Remember who that
+        # was, because a recount comes after the government has gone.
         self.judged = frozenset(player.index for player in self.players if self.in_office(player.index))
         self.results = parliament.hold_election(self._support(), self.judged, self.economy, self.rng)
         self.election_count += 1
@@ -512,11 +629,13 @@ class LongGrassGame:
                        f"{self.label(largest.index)} is the largest party with {largest.seats} seats.")
         self._emit("election")
         recounts: list[tuple] = [("recount", player.index) for player in self.players if player.recounts]
+        # Beginner note: assigning to the empty slice ``[:0]`` inserts several
+        # items at the front of a list, in this order.
         self.agenda[:0] = [*recounts, ("form", None, None)]
         return False
 
     def _seat_house(self) -> None:
-        """Give everybody the seats they won in ``results``."""
+        """Give everybody the seats they won in ``results``. Used after an election and after a recount."""
 
         assert self.results is not None, "seats come from an election"
         totals = parliament.house_totals(self.results)
@@ -538,12 +657,18 @@ class LongGrassGame:
         return True
 
     def demand_recount(self, region: str) -> bool:
-        """Have one region counted again, for better or worse."""
+        """Have one region counted again, for better or worse.
+
+        The votes are drawn again with new luck, for everybody and not only for
+        the player who asked. Support and the economy have not changed since
+        the election, so only luck can make a difference.
+        """
 
         if self.awaiting != "recount" or region not in REGION_KEYS:
             return False
         assert self.results is not None, "a recount needs a result"
         player = self.players[self._acting]
+        # Only this region changes; the seats of the whole House are then added up again.
         before = player.seats
         self.results[region] = parliament.count_region(region, self._support(), self.judged, self.economy, self.rng)
         self._seat_house()
@@ -561,7 +686,7 @@ class LongGrassGame:
         """Start forming a government: largest party first.
 
         After a government has fallen, ``first`` is the party that brought it
-        down and ``last`` the fallen PM's.
+        down and ``last`` the fallen PM's. After an election both are None.
         """
 
         self.formation = Formation(self.formation_order(first, last), FORMATION_TRIES, fallen=last is not None)
@@ -571,11 +696,20 @@ class LongGrassGame:
     def formation_order(self, first: int | None, last: int | None) -> list[int]:
         """Return who may try to form a government, in order: by seats, except for ``first`` and ``last``."""
 
+        # Beginner note: False sorts before True. The fallen PM's party
+        # therefore comes last, whoever brought it down first, and everybody
+        # else in between by size.
         return sorted((player.index for player in self.players if player.seats),
                       key=lambda seat: (seat == last, seat != first, -self.players[seat].seats, seat))
 
     def _step_designate(self) -> bool:
-        """Ask the next party in line to form a government, or give up on this House."""
+        """Ask the next party in line to form a government, or give up on this House.
+
+        If nobody is left to ask, there are two ways out, and one of them is
+        always open, so a game can never get stuck. After a government has
+        fallen there is one snap election a term. Otherwise the largest party
+        governs without a majority.
+        """
 
         formation = self._require_formation()
         if formation.order:
@@ -583,6 +717,7 @@ class LongGrassGame:
         if formation.fallen and not self.snap_used:
             self.snap_used = True
             self.formation = None
+            # Before every election somebody finds a file in the long grass.
             self.agenda[:0] = [("dig",), ("election", True)]
             return False
         largest = max(self.players, key=lambda player: player.seats)
@@ -590,7 +725,13 @@ class LongGrassGame:
         return False
 
     def _require_formation(self) -> Formation:
-        """Return the formation under way, on code paths that only run during one."""
+        """Return the formation under way, on code paths that only run during one.
+
+        Beginner note: ``self.formation`` may be None, and Python cannot know
+        that it is not None here. The ``assert`` states it, for the reader and
+        for the type checker, and stops at once with a clear message should it
+        ever be wrong.
+        """
 
         assert self.formation is not None, "no government is being formed"
         return self.formation
@@ -618,6 +759,10 @@ class LongGrassGame:
 
         ``offers`` gives the cabinet posts offered to each invited rival. Blocs
         always join at their price, so naming one is enough.
+
+        The answer is a sentence for the player. The coalition dialog asks
+        after every click and shows it, so nobody has to guess what is still
+        missing.
         """
 
         if self.awaiting != "formation":
@@ -632,18 +777,25 @@ class LongGrassGame:
                 return "Offer at least one post."
             if posts <= formation.refusals.get((seat, rival), 0):
                 return f"{self.label(rival)} has refused that. Offer more posts."
+        # Now the coalition as a whole: does everybody bring something?
         if any(not self.house().get(partner) for partner in partners):
             return "A partner with no seats is no help."
+        # Are there enough posts? The PM's party has to keep at least one.
         given = sum(offers.values()) + sum(self.bloc_price(bloc, seat) for bloc in blocs)
         if given >= CABINET_POSTS:
             return f"That is {given} posts. You can give away {CABINET_POSTS - 1}."
+        # And does it add up to a majority?
         seats = self.seats_of([seat, *partners])
         if seats < MAJORITY:
             return f"That is {seats} seats. You need {MAJORITY}."
         return None
 
     def propose_government(self, blocs: Collection[str], offers: Mapping[int, int]) -> bool:
-        """Propose a coalition. Blocs join at once; invited rivals are asked in turn."""
+        """Propose a coalition. Blocs join at once; invited rivals are asked in turn.
+
+        Nothing is decided yet when this returns, unless no rival had to be
+        asked: ``_step_invite`` counts the answers.
+        """
 
         if self.proposal_error(blocs, offers) is not None:
             return False
@@ -657,16 +809,23 @@ class LongGrassGame:
         return True
 
     def _step_invite(self) -> bool:
-        """Ask the next invited rival, or see whether the coalition stands."""
+        """Ask the next invited rival, or see whether the coalition stands.
+
+        A coalition can survive a refusal if the others are enough for a
+        majority. If not, the proposal has failed, and the party may try again
+        until it runs out of proposals.
+        """
 
         formation = self._require_formation()
         if formation.queue:
             return self._wait("invitation", formation.queue[0])
+        # Everybody has answered.
         seat = formation.order[0]
         if self.seats_of([seat, *formation.blocs, *formation.accepted]) >= MAJORITY:
             self._install(Government(seat, {rival: formation.offers[rival] for rival in formation.accepted},
                                      {bloc: self.bloc_price(bloc, seat) for bloc in formation.blocs}))
             return False
+        # Not enough. The same party tries again, or the next one gets its chance.
         formation.tries -= 1
         if formation.tries:
             return self._wait("formation", seat)
@@ -684,6 +843,7 @@ class LongGrassGame:
         if accept:
             formation.accepted.append(rival)
         else:
+            # Remember the offer, because asking again makes sense only with a better one.
             formation.refusals[(formation.order[0], rival)] = formation.offers[rival]
             self._note(f"{self.label(rival)} turns {self.label(formation.order[0])} down")
         self.agenda.insert(0, ("invite",))
@@ -696,10 +856,14 @@ class LongGrassGame:
         Each rival is invited for a small and for a generous number of posts,
         with the cheapest blocs that make up the rest. A window can offer one
         of these as a starting point.
+
+        Each proposal is a pair: the blocs, and the posts offered to rivals.
+        The list is empty if no simple coalition reaches a majority.
         """
 
         seat = self._require_formation().order[0]
         rivals = [player for player in self.players if player.index != seat and player.seats]
+        # Nobody at all, or one rival for 3 posts, or one rival for 5.
         invitations: list[dict[int, int]] = [{}]
         invitations += [{rival.index: posts} for rival in rivals for posts in SUGGESTED_POSTS]
         found = []
@@ -710,10 +874,15 @@ class LongGrassGame:
         return found
 
     def _blocs_for_majority(self, seat: int, offers: Mapping[int, int]) -> tuple[str, ...]:
-        """Return the blocs with the best seats per post that would complete a majority."""
+        """Return the blocs with the best seats per post that would complete a majority.
+
+        If all of them together are not enough, all are returned, and
+        ``proposal_error`` will turn the result down.
+        """
 
         seats = self.seats_of([seat, *offers])
         chosen: list[str] = []
+        # The fewest posts for each seat come first.
         by_value = sorted((bloc for bloc in BLOCS if self.bloc_seats[bloc]),
                           key=lambda bloc: self.bloc_price(bloc, seat) / self.bloc_seats[bloc])
         for bloc in by_value:
@@ -724,12 +893,18 @@ class LongGrassGame:
         return tuple(chosen)
 
     def _install(self, government: Government) -> None:
-        """Swear in a new government."""
+        """Swear in a new government.
+
+        It is entered in the list of prime ministers unless the same party goes
+        on, because that list decides who can be blamed for the past.
+        """
 
         self.government = government
         self.formation = None
+        # A PM who carries on, with other partners perhaps, is not somebody new.
         if not self.past_pms or self.past_pms[-1] != government.pm:
             self.past_pms.append(government.pm)
+        # The news says with whom it governs, or that it has to do without a majority.
         members: list[Holder] = [*government.partners, *government.blocs]
         partners = ", ".join(self.label(member) for member in members)
         if self.is_minority():
@@ -744,7 +919,7 @@ class LongGrassGame:
     # Dice and movement
     # ------------------------------------------------------------------
     def _step_turn(self, seat: int) -> bool:
-        """Begin a player's turn."""
+        """Begin a player's turn, which always starts with a roll of the dice. This is where a game can be saved."""
 
         self.current = seat
         self.dice = (0, 0)
@@ -764,7 +939,7 @@ class LongGrassGame:
         return True
 
     def choose_die(self, index: int) -> bool:
-        """Move by the first (0) or the second (1) die."""
+        """Move by the first (0) or the second (1) die. The other one is ignored."""
 
         if self.awaiting != "choose_die" or index not in (0, 1):
             return False
@@ -772,7 +947,12 @@ class LongGrassGame:
         return True
 
     def _move(self, steps: int) -> None:
-        """Walk the current player's token forward, then land."""
+        """Walk the current player's token forward, then land.
+
+        The token goes space by space, because a corner on the way counts as
+        well: a toll may be due there, and Parliament pays its allowance to
+        anybody who reaches or passes it.
+        """
 
         player = self.players[self.current]
         for _ in range(steps):
@@ -783,13 +963,15 @@ class LongGrassGame:
                 player.funds += PARLIAMENT_ALLOWANCE
                 self._note(f"{self.label(player.index)} draws its allowance (+{PARLIAMENT_ALLOWANCE})")
                 self._emit("funds")
+        # Whatever the space brings comes first, and then the action that ends the turn.
         self.agenda[:0] = [("land",), ("action",)]
         self._advance()
 
     def _step_land(self) -> bool:
         """Resolve the space the current player's token stands on.
 
-        A space of kind "rally" is handled by ``_land_rally``.
+        A space of kind "rally" is handled by ``_land_rally``. Each of these
+        methods returns True if it asks for a decision and False if it is done.
         """
 
         player = self.players[self.current]
@@ -801,7 +983,7 @@ class LongGrassGame:
         return False
 
     def _land_rally(self, player: PartyState) -> bool:
-        """A rally: a small one is free, a big one costs money."""
+        """A rally: a small one is free, a big one costs money. Without the money there is nothing to decide."""
 
         if player.funds >= RALLY_COST:
             return self._wait("rally", player.index)
@@ -823,6 +1005,8 @@ class LongGrassGame:
 
         region = SPACES[player.position].region
         assert region is not None, "every rally space has a region"
+        # A big rally wins a little more than a campaign, and a small one half
+        # as much, rounded down.
         gain = REGION_CAMPAIGNS[region] + BIG_RALLY_BONUS if big else REGION_CAMPAIGNS[region] // 2
         if big:
             player.funds -= RALLY_COST
@@ -831,7 +1015,7 @@ class LongGrassGame:
         self._emit("rally")
 
     def _land_commission(self, player: PartyState) -> bool:
-        """The Election Commission grants one more recount."""
+        """The Election Commission grants one more recount, up to the limit."""
 
         if player.recounts < MAX_RECOUNTS:
             player.recounts += 1
@@ -839,14 +1023,14 @@ class LongGrassGame:
         return False
 
     def poach_targets(self, player: PartyState) -> list[Holder]:
-        """Return everybody whose members this player could invite to the resort."""
+        """Return everybody whose members this player could invite to the resort: rivals and blocs with seats."""
 
         if player.funds < POACH_COST:
             return []
         return [holder for holder, seats in self.house().items() if seats and holder != player.index]
 
     def _land_resort(self, player: PartyState) -> bool:
-        """The resort: a chance to win over somebody's members."""
+        """The resort: a chance to win over somebody's members, for those who can pay for the rooms."""
 
         return bool(self.poach_targets(player)) and self._wait("resort", player.index)
 
@@ -862,7 +1046,11 @@ class LongGrassGame:
         return True
 
     def _try_poaching(self, player: PartyState, target: Holder) -> None:
-        """Pay for the rooms and roll to see who checks in."""
+        """Pay for the rooms and roll to see who checks in.
+
+        The money is gone in any case. A 4 or more brings members over, a 2 or
+        3 brings nobody, and on a 1 somebody talks to the press.
+        """
 
         player.funds -= POACH_COST
         player.deals += 1
@@ -874,6 +1062,7 @@ class LongGrassGame:
             if die <= POACH_LEAK:
                 self._new_scandal(player)
             return
+        # Nobody can lose more members than they have.
         moved = min(self.house()[target], POACH_BASE + self.rng.randint(1, 6))
         if isinstance(target, str):
             self.bloc_seats[target] -= moved
@@ -889,13 +1078,14 @@ class LongGrassGame:
     # The action that ends a turn
     # ------------------------------------------------------------------
     def _step_action(self) -> bool:
-        """Ask the current player for this turn's action."""
+        """Ask the current player for this turn's action, the last thing in a turn."""
 
         return self._wait("action", self.current)
 
     def can_campaign(self, player: PartyState, region: str) -> bool:
         """True if the player can afford a campaign and the region has room for more support."""
 
+        # An unknown region counts as full, so a wrong key is refused instead of causing an error.
         return (player.funds >= self.campaign_price(player)
                 and player.support.get(region, MAX_SUPPORT) < MAX_SUPPORT)
 
@@ -910,13 +1100,20 @@ class LongGrassGame:
         return GARLAND_STEP if self.has_perk(player, "garland") else CAMPAIGN_STEP
 
     def campaign(self, region: str) -> bool:
-        """Spend money to win support in one region."""
+        """Spend money to win support in one region.
+
+        Like all methods that carry out a decision, it first checks whether the
+        decision is allowed now, then changes the game, then writes a line in
+        the log and names a sound, and finally lets the agenda go on.
+        """
 
         player = self.players[self._acting]
         if self.awaiting != "action" or not self.can_campaign(player, region):
             return False
+        # Pay first: the price rises as soon as the campaign is counted.
         player.funds -= self.campaign_price(player)
         player.campaigns += 1
+        # Close to the limit there may be room for less than the campaign could win.
         won = self._change_support(player, region, REGION_CAMPAIGNS[region])
         self._note(f"{self.label(player.index)} campaigns in {region_place(region)} (+{won})")
         self._emit("campaign")
@@ -930,7 +1127,12 @@ class LongGrassGame:
                 and self.goodwill[bloc][player.index] < MAX_GOODWILL)
 
     def court(self, bloc: str) -> bool:
-        """Spend money on a bloc's goodwill."""
+        """Spend money on a bloc's goodwill, one point at a time.
+
+        A bloc that likes a party votes with it and joins its government for
+        fewer posts. Favours fade: at the end of every term each bloc forgets
+        one point.
+        """
 
         player = self.players[self._acting]
         if self.awaiting != "action" or not self.can_court(player, bloc):
@@ -965,7 +1167,10 @@ class LongGrassGame:
                 and not self.in_office(player.index))
 
     def move_no_confidence(self) -> bool:
-        """Ask the House to bring the government down."""
+        """Ask the House to bring the government down.
+
+        Two votes are cast already: the mover is for it, and the PM against it.
+        """
 
         player = self.players[self._acting]
         if self.awaiting != "action" or not self.can_move_motion(player):
@@ -978,7 +1183,12 @@ class LongGrassGame:
         return True
 
     def _open_vote(self, kind: str, mover: int, votes: dict[Holder, str], bill: int | None = None) -> None:
-        """Start a vote. Seats already in ``votes`` are not asked; the rest vote in turn after the mover."""
+        """Start a vote. Seats already in ``votes`` are not asked; the rest vote in turn after the mover.
+
+        ``kind`` is "motion" or "bill", and ``bill`` a place in
+        ``cards.BILLS``. A party without a single member in the House has no
+        vote.
+        """
 
         after = [(mover + place) % TOTAL_PLAYERS for place in range(1, TOTAL_PLAYERS)]
         self.vote = Vote(kind, mover, votes,
@@ -1002,7 +1212,11 @@ class LongGrassGame:
         return self.vote
 
     def cast_vote(self, choice: str) -> bool:
-        """Vote "aye", "no" or "abstain" with all of the party's seats."""
+        """Vote "aye", "no" or "abstain" with all of the party's seats.
+
+        Votes are open and cast one after the other, so whoever votes later
+        knows how the others have voted.
+        """
 
         if self.awaiting != "vote" or choice not in VOTES:
             return False
@@ -1013,7 +1227,10 @@ class LongGrassGame:
         return True
 
     def bloc_vote(self, bloc: str, votes: Mapping[Holder, str]) -> str:
-        """Return how a bloc votes, given how the players voted: with whoever pulls harder."""
+        """Return how a bloc votes, given how the players voted: with whoever pulls harder.
+
+        If nobody pulls, or two sides pull equally hard, it stays out of it.
+        """
 
         pull = self.bloc_pull(bloc, votes)
         if pull == 0:
@@ -1025,6 +1242,10 @@ class LongGrassGame:
 
         It weighs every player's vote by its goodwill towards them. A bloc in
         the government likes the PM ``OFFICE_GOODWILL`` more than it says.
+
+        For example, a bloc likes seat 0 two points and seat 1 one point. If
+        seat 0 votes aye and seat 1 no, the pull is 2 - 1 = 1, and the bloc
+        votes aye.
         """
 
         pull = 0
@@ -1037,6 +1258,7 @@ class LongGrassGame:
     def _count_vote(self, vote: Vote) -> None:
         """Let the blocs vote, count, and carry out the result."""
 
+        # The vote is over. The blocs are asked last, because they follow the players.
         self.vote = None
         house = self.house()
         votes = dict(vote.votes)
@@ -1049,7 +1271,10 @@ class LongGrassGame:
             self._settle_bill(self.players[vote.mover], BILLS[vote.bill], self.last_vote)
 
     def _settle_motion(self, mover: int, record: VoteRecord) -> None:
-        """Bring the government down, or let the mover pay for failing."""
+        """Bring the government down, or let the mover pay for failing.
+
+        ``mover`` is the seat of whoever moved it, and ``record`` the result.
+        """
 
         government = self.government
         assert government is not None, "a motion needs a government"
@@ -1067,7 +1292,12 @@ class LongGrassGame:
         self._lose_support(self.players[mover], FAILED_MOTION_LOSS)
 
     def _government_falls(self, reason: str, first: int | None = None) -> None:
-        """End the government. ``first`` may try to form the next one before anybody else."""
+        """End the government, and put the forming of a new one next on the agenda.
+
+        ``reason`` is told in the news. ``first`` may try to form the next
+        government before anybody else: whoever brings a government down has
+        earned that. The fallen PM's party comes last.
+        """
 
         assert self.government is not None, "only a government can fall"
         fallen = self.government.pm
@@ -1087,6 +1317,7 @@ class LongGrassGame:
 
             return bool(self.assets) or BILLS[bill].kind != "sell_off"
 
+        # Take away what can no longer be tabled, and then draw until three lie open.
         self.order_paper = [bill for bill in self.order_paper if sellable(bill)]
         while len(self.order_paper) < ORDER_PAPER:
             bill = self.bill_deck.draw(self.rng)
@@ -1094,7 +1325,12 @@ class LongGrassGame:
                 self.order_paper.append(bill)
 
     def bills_for(self, player: PartyState) -> list[int]:
-        """Return the places on the order paper this player may use: money bills are the PM's alone."""
+        """Return the places on the order paper this player may use: money bills are the PM's alone.
+
+        A place is a position in ``order_paper``, from 0 to 2, and not the
+        number of the bill. A party without members in the House cannot table
+        anything.
+        """
 
         is_pm = self.government is not None and self.government.pm == player.index
         return [index for index, bill in enumerate(self.order_paper)
@@ -1122,13 +1358,18 @@ class LongGrassGame:
         if self.awaiting == "session" and index is None:
             self._advance()
             return True
+        # The same method serves two situations, a session and the PM's bill
+        # before the action, and each has its own rule.
         allowed = {"session": index in self.bills_for(player),
                    "action": index is not None and self.can_table(player, index)}
         if index is None or not allowed.get(self.awaiting, False):
             return False
+        # The PM's own bill is extra: put the action back on the agenda, to be
+        # asked for after the vote.
         if self.awaiting == "action":
             self.bill_used = True
             self.agenda.insert(0, ("action",))
+        # Take the bill, and lay out a new one in its place. Whoever tables a bill votes for it.
         bill = self.order_paper.pop(index)
         self._fill_order_paper()
         self._note(f"{self.label(player.index)} tables {BILLS[bill].title}")
@@ -1154,6 +1395,7 @@ class LongGrassGame:
         if record.tally.carried:
             self._announce("vote", f"{bill.title} passes, {ayes} to {noes}", bill.text)
             self._emit("vote_won")
+            # A bill of kind "reform" is carried out by ``_pass_reform``, and so on.
             getattr(self, f"_pass_{bill.kind}")(mover, bill, record.votes)
         else:
             self._announce("vote", f"{bill.title} is lost, {noes} to {ayes}", bill.text)
@@ -1162,6 +1404,9 @@ class LongGrassGame:
                 self._government_falls("A government that loses a money bill cannot stay.")
             else:
                 self._lose_support(mover, LOST_BILL_LOSS)
+        # Now the lobbies look at how their parties voted. A party without a
+        # vote broke no promise. Defying one's own lobby wins a little respect,
+        # because nobody saw it coming.
         for seat, (key, wanted) in self.lobby_wishes(bill.kind).items():
             said_aye = record.votes.get(seat) == "aye"
             if seat in record.votes and said_aye != (wanted == "aye"):
@@ -1169,13 +1414,18 @@ class LongGrassGame:
                 self._gain_support(self.players[seat], CONSCIENCE_GAIN)
 
     def _pass_populist(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
-        """Everybody who helped is popular in the bill's regions, and the economy pays."""
+        """Everybody who helped is popular in the bill's regions, and the economy pays.
+
+        The mover gains most, every other aye a little, and a no loses support.
+        Leaving the room changes nothing.
+        """
 
         for player in self.players:
             vote = votes.get(player.index)
             gain = POPULIST_MOVER if player is mover else {"aye": POPULIST_AYE, "no": POPULIST_NO}.get(vote or "", 0)
             for region in bill.regions:
                 self._change_support(player, region, gain)
+            # The gift suppliers thank their party, however it voted.
             if self.has_perk(player, "gifts"):
                 self._change_support(player, bill.regions[0], GIFTS_GAIN)
         self._change_economy(POPULIST_ECONOMY)
@@ -1192,6 +1442,7 @@ class LongGrassGame:
         mover.funds += SELL_OFF_FUNDS
         self.assets -= 1
         self._change_support(mover, bill.regions[0], -BILL_GRUDGE)
+        # This may have been the last asset, and then no other sell-off can stay open.
         self._fill_order_paper()
 
     def _pass_money(self, mover: PartyState, bill: BillCard, votes: Mapping[Holder, str]) -> None:
@@ -1223,7 +1474,11 @@ class LongGrassGame:
         return True
 
     def has_perk(self, player: PartyState, key: str) -> bool:
-        """True if the player has signed this lobby and it is not sulking."""
+        """True if the player has signed this lobby and it is not sulking.
+
+        Every rule that depends on a lobby's help asks here, so that a perk
+        stops everywhere at once when the lobby is upset.
+        """
 
         return any(deal.key == key and deal.upset_until < self.year for deal in player.lobbies)
 
@@ -1253,6 +1508,8 @@ class LongGrassGame:
         if self.awaiting != "lobby" or (key is not None and key not in self.lobby_offers(player)):
             return False
         if key is not None:
+            # Take it off the market, or away from the rival who upset it. A
+            # lobby is always in exactly one place.
             self.market = [other for other in self.market if other != key]
             for rival in self.players:
                 rival.lobbies = [deal for deal in rival.lobbies if deal.key != key]
@@ -1263,12 +1520,21 @@ class LongGrassGame:
         return True
 
     def _add_lobby(self, player: PartyState, key: str) -> None:
-        """Give a player a lobby whose promises count from the next full term."""
+        """Give a player a lobby in the middle of the game.
+
+        What it wants to see done in a whole term, such as two campaigns,
+        counts only from the next term on. All its other wishes count at once.
+        """
 
         player.lobbies.append(LobbyDeal(key, since_term=self.year // YEARS_PER_TERM + 1))
 
     def _break_string(self, player: PartyState, key: str) -> None:
-        """A promise to a lobby was broken: it sulks, or after the second time walks out."""
+        """A promise to a lobby was broken: it sulks, or after the second time walks out.
+
+        ``key`` names the lobby, which the player must have signed. A sulking
+        lobby gives no help for the rest of this year and all of the next, and
+        a rival may sign it.
+        """
 
         deal = next(deal for deal in player.lobbies if deal.key == key)
         deal.breaks += 1
@@ -1277,11 +1543,13 @@ class LongGrassGame:
             self._note(f"{self.label(player.index)} upsets the {LOBBIES[key].name}")
             self._emit("lobby_upset")
             return
+        # The second broken promise: it takes some money along and moves in with a rival.
         player.lobbies.remove(deal)
         taken = min(WALKOUT_FUNDS, player.funds)
         player.funds -= taken
         # There are eight lobbies and three rivals with room for three each, so
-        # somebody always has a free place.
+        # somebody always has a free place. The one with the fewest lobbies
+        # gets it; between equals, whoever sits next after the player.
         after = [self.players[(player.index + place) % TOTAL_PLAYERS] for place in range(1, TOTAL_PLAYERS)]
         host = min((rival for rival in after if len(rival.lobbies) < MAX_LOBBIES),
                    key=lambda rival: len(rival.lobbies))
@@ -1295,13 +1563,16 @@ class LongGrassGame:
         """At the end of a term, see whether the garland makers and the resort owners got enough."""
 
         term = self.year // YEARS_PER_TERM
+        # Only these two lobbies look at a whole term. All others are judged on
+        # the spot, when a vote is cast or a question refused.
         kept = {"garland": player.campaigns >= GARLAND_PROMISE, "resort": player.deals >= RESORT_PROMISE}
+        # A copy of the list, because a lobby that walks out is taken off it.
         for deal in list(player.lobbies):
             if deal.since_term <= term and not kept.get(deal.key, True):
                 self._break_string(player, deal.key)
 
     def _pay_toll(self, player: PartyState) -> None:
-        """At a corner, pay the rival whose lobby runs the toll plaza."""
+        """At a corner, pay the rival whose lobby runs the toll plaza, as far as the money reaches."""
 
         for owner in self.players:
             if owner is not player and self.has_perk(owner, "toll"):
@@ -1315,7 +1586,7 @@ class LongGrassGame:
     # Scandals and the long grass
     # ------------------------------------------------------------------
     def _land_scandal(self, player: PartyState) -> bool:
-        """Something has come out."""
+        """Something has come out. The scandal itself is put on the agenda."""
 
         self._new_scandal(player)
         return False
@@ -1323,20 +1594,31 @@ class LongGrassGame:
     def _step_leak(self) -> bool:
         """Every year somebody's secret gets out, and the press looks at the PM first."""
 
+        # ``choices`` draws one player, and these weights say how likely each
+        # one is: the PM counts double.
         scrutiny = [PM_SCRUTINY if self.government is not None and self.government.pm == player.index else 1
                     for player in self.players]
         self._new_scandal(self.rng.choices(self.players, scrutiny)[0])
         return False
 
     def _new_scandal(self, player: PartyState) -> None:
-        """Draw a scandal. Each lobby after the first makes it worse, because somebody asks who paid."""
+        """Draw a scandal. Each lobby after the first makes it worse, because somebody asks who paid.
+
+        It is put at the front of the agenda, so it has to be answered before
+        anything else happens.
+        """
 
         card = self.scandal_deck.draw(self.rng)
         severity = SCANDALS[card].severity + max(0, len(player.lobbies) - 1)
         self.agenda.insert(0, ("scandal", player.index, card, min(WORST_NEW_SCANDAL, severity), False))
 
     def _step_scandal(self, seat: int, card: int, severity: int, dug_up: bool) -> bool:
-        """Confront a party with a scandal."""
+        """Confront a party with a scandal.
+
+        ``card`` is a place in ``cards.SCANDALS``. ``dug_up`` is True if the
+        file comes from the long grass, and then it cannot be kicked back
+        there.
+        """
 
         self.scandal = Scandal(seat, card, severity, dug_up)
         origin = "Dug up from the long grass. " if dug_up else ""
@@ -1362,39 +1644,55 @@ class LongGrassGame:
         return 0 if self.has_perk(self.players[scandal.owner], "paperwork") else scandal.severity * KICK_COST
 
     def predecessor(self, seat: int) -> int | None:
-        """Return the last other party that led a government before the present one, or None."""
+        """Return the last other party that led a government before the present one, or None.
+
+        ``past_pms`` lists every PM in order, so the search goes from its end
+        and skips two parties: the one that asks, and the one that governs now.
+        """
 
         sitting = None if self.government is None else self.government.pm
         return next((pm for pm in reversed(self.past_pms) if pm not in (seat, sitting)), None)
 
     def scandal_choices(self) -> list[str]:
-        """Return the answers open to the party in trouble."""
+        """Return the answers open to the party in trouble. Admitting it is always possible."""
 
         scandal = self._require_scandal()
         player = self.players[scandal.owner]
         before = self.predecessor(scandal.owner)
         choices = ["admit"]
+        # The worst scandals cannot be denied any more: no die shows a 7.
         if scandal.severity < MAX_SEVERITY:
             choices.append("deny")
+        # Only somebody in office can blame a predecessor, the PM or a partner,
+        # only once a term, and not if that party now sits in the same
+        # government.
         if (before is not None and self.in_office(scandal.owner) and not self.in_office(before)
                 and not player.blamed):
             choices.append("blame")
+        # What has been found once cannot be buried again.
         if not scandal.dug_up and player.funds >= self.kick_price():
             choices.append("kick")
         return choices
 
     def respond_scandal(self, choice: str) -> bool:
-        """Answer the open scandal: "admit", "deny", "blame" or "kick" it into the long grass."""
+        """Answer the open scandal: "admit", "deny", "blame" or "kick" it into the long grass.
+
+        A denial that nobody believes does not end the scandal. It gets one
+        step worse, and the same player has to answer again.
+        """
 
         if self.awaiting != "scandal" or choice not in self.scandal_choices():
             return False
         scandal = self._require_scandal()
         player = self.players[scandal.owner]
+        # The die is only rolled for a denial.
         if choice == "deny" and self.rng.randint(1, 6) < self.deny_needs():
             scandal.severity += 1
             self._note(f"Nobody believes {self.label(player.index)}. It gets worse.")
             self._emit("deny_fail")
             return True
+        # All other answers, and a denial that works, end it: "kick" is carried
+        # out by ``_answer_kick``.
         getattr(self, f"_answer_{choice}")(player, scandal)
         self.scandal = None
         self._advance()
@@ -1410,7 +1708,7 @@ class LongGrassGame:
             self._break_string(player, "kursi")
 
     def _answer_deny(self, player: PartyState, scandal: Scandal) -> None:
-        """The denial worked."""
+        """The denial worked. Nothing else happens, and the matter is closed."""
 
         self._note(f"{self.label(player.index)} denies it, and it works")
         self._emit("deny_ok")
@@ -1421,6 +1719,7 @@ class LongGrassGame:
         before = self.predecessor(player.index)
         assert before is not None, "blaming needs a predecessor"
         total = scandal.severity * SCANDAL_LOSS
+        # If the loss is an odd number, the predecessor takes the larger half.
         self._lose_support(player, total // 2)
         self._lose_support(self.players[before], total - total // 2)
         player.blamed = True
@@ -1439,13 +1738,13 @@ class LongGrassGame:
         self._note(f"{self.label(player.index)} kicks it into the long grass")
 
     def _grow_grass(self) -> None:
-        """Every buried file gets worse with the years."""
+        """Every buried file gets worse with the years. Called at the end of each one."""
 
         for file in self.long_grass:
             file.severity = min(MAX_SEVERITY, file.severity + 1)
 
     def _dig_up(self, file: BuriedFile) -> None:
-        """Bring a file back into the light. Its owner has to answer at once."""
+        """Bring a file back into the light. Its owner has to answer at once, whoever found it."""
 
         self.long_grass.remove(file)
         self._emit("dig")
@@ -1474,7 +1773,10 @@ class LongGrassGame:
                 and self.long_grass[index].owner == player.index)
 
     def water_grass(self, index: int) -> bool:
-        """Water the long grass: one of your files gets harder to find, or is forgotten."""
+        """Water the long grass: one of your files gets harder to find, or is forgotten.
+
+        ``index`` is the file's place in ``long_grass``.
+        """
 
         player = self.players[self._acting]
         if self.awaiting != "action" or not self.can_water(player, index):
@@ -1499,6 +1801,7 @@ class LongGrassGame:
 
         if self.awaiting != "inquiry" or target == self._acting or target not in range(TOTAL_PLAYERS):
             return False
+        # Either the target has something to hide, or the suspicion alone has to do.
         files = [file for file in self.long_grass if file.owner == target]
         name = self.label(target)
         if files:
@@ -1526,6 +1829,8 @@ class LongGrassGame:
     def _apply_headline(self, player: PartyState, card: HeadlineCard) -> None:
         """Carry out a headline's effects; ``player`` is the "you" of the card."""
 
+        # Who is meant by "the leader" or "last place"? That is settled before
+        # the first effect, or one effect could change who the next one hits.
         ranking = self.standings()
         targets = {
             "you": [player],
@@ -1540,6 +1845,7 @@ class LongGrassGame:
                 self._change_economy(effect.amount)
             elif effect.what == "goodwill":
                 self._make_a_friend(player)
+            # The other two kinds of effect touch every party that the card means.
             for target in targets[effect.who]:
                 if effect.what == "funds":
                     target.funds = max(0, target.funds + effect.amount)
@@ -1548,7 +1854,7 @@ class LongGrassGame:
                     self._lose_support(target, max(0, -effect.amount))
 
     def _make_a_friend(self, player: PartyState) -> None:
-        """Let a random bloc like the player a little more."""
+        """Let a random bloc like the player a little more, if one still can."""
 
         open_blocs = [bloc for bloc, seats in self.bloc_seats.items()
                       if seats and self.goodwill[bloc][player.index] < MAX_GOODWILL]
@@ -1561,11 +1867,15 @@ class LongGrassGame:
         return self._wait("debate_invite", player.index)
 
     def join_debate(self, attend: bool) -> bool:
-        """Go on air, or refuse to appear."""
+        """Go on air, or refuse to appear.
+
+        Refusing costs a little support, and the panel shows never forgive it.
+        """
 
         player = self.players[self._acting]
         if self.awaiting != "debate_invite":
             return False
+        # Staying away costs support, and is a broken promise for friends of the panel shows.
         if not attend:
             self._lose_support(player, DEBATE_REFUSAL_LOSS)
             self._note(f"{self.label(player.index)} refuses to appear (-{DEBATE_REFUSAL_LOSS})")
@@ -1578,7 +1888,11 @@ class LongGrassGame:
         return True
 
     def _go_live(self, player: PartyState) -> None:
-        """Pick the questions, shuffle their lines and start the debate."""
+        """Pick the questions, shuffle their lines and start the debate.
+
+        A party that has signed lobbies is asked about one of them, in place of
+        one of the ordinary questions.
+        """
 
         questions: list[int | str] = []
         while len(questions) < DEBATE_QUESTIONS:
@@ -1586,8 +1900,10 @@ class LongGrassGame:
             number = self.question_deck.draw(self.rng)
             if number not in questions:
                 questions.append(number)
+        # Somebody in the studio knows who pays for the party.
         if player.lobbies:
             questions[self.rng.randrange(DEBATE_QUESTIONS)] = self.rng.choice(player.lobbies).key
+        # ``sample`` with the full length returns a shuffled copy: a new order for every question.
         self.debate = Debate(questions, [self.rng.sample(LINE_KINDS, len(LINE_KINDS)) for _ in questions])
         self._emit("debate")
         self._wait("debate", player.index)
@@ -1607,7 +1923,11 @@ class LongGrassGame:
         return question, [question.lines[kind] for kind in self.debate.orders[self.debate.index]]
 
     def answer_question(self, choice: int | None) -> bool:
-        """Say one of the three lines (0 to 2), or None if time ran out."""
+        """Say one of the three lines (0 to 2), or None if time ran out.
+
+        The line is given by its place on the screen. ``orders`` knows which
+        kind of line stands there.
+        """
 
         if self.awaiting != "debate" or choice not in (0, 1, 2, None):
             return False
@@ -1615,6 +1935,7 @@ class LongGrassGame:
         assert debate is not None, "nobody is on air"
         player = self.players[self._acting]
         mark = "silence" if choice is None else debate.orders[debate.index][choice]
+        # Friends in the panel shows mistake the first gaffe of the evening for wisdom.
         if mark == "gaffe" and "wisdom" not in debate.marks and self.has_perk(player, "panel"):
             mark = "wisdom"
         debate.marks.append(mark)
@@ -1629,6 +1950,7 @@ class LongGrassGame:
         """Count what the evening was worth."""
 
         points = award(debate.marks)
+        # Only one of these two lines does anything, depending on the sign.
         self._gain_support(player, max(0, points))
         self._lose_support(player, max(0, -points))
         self.debate = None
@@ -1644,7 +1966,11 @@ class LongGrassGame:
     # The calendar
     # ------------------------------------------------------------------
     def _step_year_end(self) -> bool:
-        """Score the year, pay everybody, and move the calendar on."""
+        """Score the year, pay everybody, and move the calendar on.
+
+        This is where months in power are won. After the last year the game
+        ends, and after every fifth one there is an election first.
+        """
 
         government = self.government
         assert government is not None, "somebody always governs at the end of a year"
@@ -1652,6 +1978,7 @@ class LongGrassGame:
             player.funds += self.yearly_income(player)
             if self.has_perk(player, "resort"):
                 self._make_a_friend(player)
+            # Office is worth months and costs support, more for the PM than for a partner.
             if player.index == government.pm:
                 player.months += MONTHS_PM
                 self._lose_support(player, WEARINESS_PM - KURSI_RELIEF * self.has_perk(player, "kursi"))
@@ -1661,12 +1988,14 @@ class LongGrassGame:
         self._grow_grass()
         self._note(f"Year {self.year + 1} ends: {self.label(government.pm)} was in power")
         self._emit("year_end")
+        # Was that the last year of the game, or at least of this term?
         if self.year + 1 == TOTAL_YEARS:
             self.year += 1
             return self._finish()
         if (self.year + 1) % YEARS_PER_TERM == 0:
             self._end_term()
         self.year += 1
+        # A new year: everything that is allowed once a year is allowed again.
         self.motion_used = False
         self.bill_used = False
         self.agenda += self._year_plan()
@@ -1680,6 +2009,7 @@ class LongGrassGame:
             player.campaigns = 0
             player.deals = 0
         self.snap_used = False
+        # Every bloc forgets one point of goodwill towards everybody.
         self.goodwill = {bloc: [max(0, liking - 1) for liking in row] for bloc, row in self.goodwill.items()}
         self.agenda += [("dig",), ("election", False)]
 
@@ -1697,7 +2027,13 @@ class LongGrassGame:
     # Save and load
     # ------------------------------------------------------------------
     def to_dict(self) -> dict:
-        """Return the whole game as plain data. Only the start of a turn can be saved."""
+        """Return the whole game as plain data. Only the start of a turn can be saved.
+
+        At that moment nothing is half done: no vote, no debate, no scandal.
+        All that matters fits into numbers, texts, lists and dicts, which is
+        what a JSON file can hold. The rest of the agenda follows from the year
+        and the current seat. The log and the last news are not kept.
+        """
 
         government = self.government
         if self.awaiting != "pre_roll" or government is None:
@@ -1705,12 +2041,13 @@ class LongGrassGame:
         return {
             "version": SAVE_VERSION,
             "ai_profile": self.ai_profile,
+            # ``asdict`` turns a dataclass into a dict of its fields.
             "players": [asdict(player) for player in self.players],
             "bloc_seats": dict(self.bloc_seats),
             "goodwill": {bloc: list(row) for bloc, row in self.goodwill.items()},
             "government": {
                 "pm": government.pm,
-                # JSON keys are always text.
+                # JSON keys are always text, so seat 2 is written as "2" and read back as a number.
                 "partners": {str(seat): posts for seat, posts in government.partners.items()},
                 "blocs": dict(government.blocs),
             },
@@ -1730,7 +2067,7 @@ class LongGrassGame:
         }
 
     def _decks(self) -> dict[str, Deck]:
-        """Return the four decks by the name they are saved under."""
+        """Return the four decks by the name they are saved under. Saving and loading both use it."""
 
         return {"scandal": self.scandal_deck, "headline": self.headline_deck,
                 "question": self.question_deck, "bill": self.bill_deck}
@@ -1739,9 +2076,16 @@ class LongGrassGame:
     def from_dict(cls, data: dict) -> LongGrassGame:
         """Rebuild a game from ``to_dict``'s data, waiting for the same player to roll.
 
-        Anything a real game could not have saved raises ValueError (or
-        KeyError or TypeError, where a part is missing or misshapen), so a
-        damaged file can never lead to a broken game.
+        Values that a real game could not have saved raise ValueError. Where a
+        part is missing or misshapen, the attempt to read it raises KeyError,
+        TypeError or AttributeError. The window treats them all alike, so a
+        damaged file can never lead to a broken game. (It also checks the
+        level, which the engine does not know.)
+
+        Beginner note: a ``@classmethod`` belongs to the class and not to one
+        game, so it can be called before there is a game:
+        ``LongGrassGame.from_dict(data)``. It starts an ordinary new game and
+        then replaces everything in it.
         """
 
         if data["version"] != SAVE_VERSION:
@@ -1764,6 +2108,8 @@ class LongGrassGame:
         game.motion_used, game.bill_used, game.snap_used = (
             data[name] is True for name in ("motion_used", "bill_used", "snap_used"))
         game.election_count = _whole(data["election_count"], 1, TOTAL_YEARS * TOTAL_PLAYERS)
+        # Each of the eight lobbies has to be somewhere, and nowhere twice.
+        # Comparing two sorted lists checks both at once.
         game.market = list(data["market"])
         if sorted([*game.market, *(deal.key for player in game.players for deal in player.lobbies)]) != sorted(LOBBIES):
             raise ValueError("Every lobby must be signed once or on offer.")
@@ -1780,6 +2126,8 @@ class LongGrassGame:
             for saved in data["long_grass"]
         ]
 
+        # What is still to come this year: a turn for everybody after the
+        # current player, and the end of the year.
         current = _whole(data["current"], 0, TOTAL_PLAYERS - 1)
         order = game.turn_order()
         still_to_play = order[order.index(current) + 1:]
@@ -1791,7 +2139,11 @@ class LongGrassGame:
 
 
 def _whole(value: Any, low: int, high: int) -> int:
-    """Return ``value`` if it is a whole number from ``low`` to ``high``; raise ValueError if not."""
+    """Return ``value`` if it is a whole number from ``low`` to ``high``; raise ValueError if not.
+
+    Beginner note: in Python True counts as the number 1, so a damaged file
+    could smuggle it in as one. That is why it is ruled out first.
+    """
 
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise ValueError(f"{value!r} should be a whole number from {low} to {high}.")
@@ -1799,7 +2151,12 @@ def _whole(value: Any, low: int, high: int) -> int:
 
 
 def _name(value: Any) -> str:
-    """Return a saved name if it could have been typed on the setup screen; raise ValueError if not."""
+    """Return a saved name if it could have been typed on the setup screen; raise ValueError if not.
+
+    A NUL character, for example, cannot be drawn, and a name with ten thousand
+    letters would take for ever to shorten. The message quotes no more than the
+    first 40 characters.
+    """
 
     if not isinstance(value, str) or not value.isprintable() or not 0 < len(value) <= NAME_LENGTH:
         raise ValueError(f"{value!r:.40} is no name for a player.")
@@ -1810,6 +2167,7 @@ def _load_pile(numbers: Any, size: int) -> list[int]:
     """Return a saved pile of cards, checking that each card exists and none appears twice."""
 
     checked = [_whole(number, 0, size - 1) for number in numbers]
+    # A set keeps every number only once, so it is shorter if one was there twice.
     if len(set(checked)) != len(checked):
         raise ValueError("The same card appears twice in a saved pile.")
     return checked
@@ -1818,6 +2176,8 @@ def _load_pile(numbers: Any, size: int) -> list[int]:
 def _load_player(player: PartyState, saved: dict) -> None:
     """Fill a fresh player with saved values, checking each."""
 
+    # Every number has to lie in the range that the rules allow. A flag has to
+    # be a real true or false.
     player.support = {region: _whole(saved["support"][region], 0, MAX_SUPPORT) for region in REGION_KEYS}
     player.seats = _whole(saved["seats"], 0, TOTAL_SEATS)
     player.funds = _whole(saved["funds"], 0, MOST_FUNDS)

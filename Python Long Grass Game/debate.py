@@ -4,6 +4,10 @@ The aim is not to answer. Each question comes with three lines: an *evasive*
 one that says nothing at all (good), an *answer* that really tells the viewers
 something (bad), and a *gaffe* (worse). The clock belongs to the window; the
 engine only hears which line was chosen, or that time ran out.
+
+To add a question, add a ``_question(...)`` to ``QUESTIONS``, always with the
+evasive line first, then the answer, then the gaffe. The engine shuffles them
+before they are shown.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ from dataclasses import dataclass
 
 from settings import DEBATE_AWARDS, DEBATE_MARKS
 
+# The three kinds of line, in the order in which they are written below.
 LINE_KINDS = ("evasive", "answer", "gaffe")
 
 
@@ -25,7 +30,11 @@ class Question:
 
 
 def _question(text: str, evasive: str, answer: str, gaffe: str) -> Question:
-    """Make a question from its text and its three lines."""
+    """Make a question from its text and its three lines.
+
+    ``zip`` pairs the first kind with the first line, the second with the
+    second and so on, and ``dict`` turns the pairs into {kind: line}.
+    """
 
     return Question(text, dict(zip(LINE_KINDS, (evasive, answer, gaffe), strict=True)))
 
@@ -239,13 +248,23 @@ LOBBY_QUESTIONS = {
 
 
 def score(marks: Iterable[str]) -> int:
-    """Add up a performance from its marks (keys of ``DEBATE_MARKS``)."""
+    """Add up a performance from its marks (keys of ``DEBATE_MARKS``).
+
+    Three dodged questions, one answer and one gaffe are worth 3 - 1 - 2 = 0.
+    """
 
     return sum(DEBATE_MARKS[mark] for mark in marks)
 
 
 def award(marks: Iterable[str]) -> int:
-    """Return the points of support a performance wins, or loses if negative."""
+    """Return the points of support a performance wins, or loses if negative.
+
+    ``DEBATE_AWARDS`` lists (score, points) from the best to the worst, and the
+    first line that the score reaches counts.
+
+    Beginner note: ``next(...)`` takes the first match and stops looking. It is
+    a loop with a ``return`` in it, written in one line.
+    """
 
     total = score(marks)
     return next(points for at_least, points in DEBATE_AWARDS if total >= at_least)

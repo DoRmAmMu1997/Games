@@ -8,6 +8,17 @@ What is on screen follows from ``game.awaiting``. The buttons and the open
 dialog are built anew from the game's state every frame, and the very same
 lists are used for drawing and for clicks, so the two always agree.
 
+The engine is always ahead -------------------------- A decision changes the
+game at once: the token is on its new space, the votes are counted, the
+government has fallen. The window then takes its time to show that. The dice
+tumble, the token walks, the regions report one by one. Until such a *show* is
+over, nobody can decide anything (``_busy``), and nothing on the screen may
+give away what is still to come. ``_notice_news`` finds out what has changed
+and starts the shows, ``_run_shows`` lets time pass in them, and
+``_shown_game`` is the game as far as it may be told already. Headlines wait in
+line for the slip of paper in the middle of the board, and each one stays there
+until somebody could have read it (``_tell_news``).
+
 A headless self-test runs when the LONG_GRASS_AUTOTEST environment variable is
 set: the computer plays a whole game against itself without any pauses, and
 nothing is written to the player's files.
@@ -20,6 +31,10 @@ Display: everything is laid out on a 1280x880 page, and ``canvas.Canvas`` draws
 that page at the window's (or, in fullscreen, the screen's) real resolution.
 Mouse positions are converted back into page coordinates before anything looks
 at them.
+
+Where to start reading ---------------------- ``run`` is the heart of the
+program. From there follow the input (``_handle_event``), the passing of time
+(``_update``) and the picture (``_draw``), one after the other.
 """
 
 from __future__ import annotations
@@ -97,8 +112,10 @@ from settings import (
 )
 from ui import Button, SeatSetup, SetupChoices
 
+# What the setup screen calls the speeds of the debate clock.
 CLOCK_NAMES = {"normal": "Normal", "relaxed": "Relaxed", "off": "Off"}
-# The icon beside each kind of news.
+# The icon beside each kind of news. A kind that is missing here, such as
+# "scandal", has an icon of its own name.
 NEWS_ICONS = {
     "election": "commission",
     "recount": "commission",
@@ -107,6 +124,7 @@ NEWS_ICONS = {
     "vote": "session",
     "game_over": "parliament",
 }
+# News that does not come from the engine.
 WELCOME = Bulletin("parliament", "The House is empty", "Elections are due. Everybody has promised everything.")
 WELCOME_BACK = Bulletin("parliament", "The House resumes", "Nobody has noticed that you were away.")
 COUNTING = Bulletin("election", "The votes are being counted", "Every party is confident. That is not a good sign.")
@@ -364,12 +382,17 @@ def load_saved_game(*, persist: bool = True) -> LongGrassGame | None:
     """Load the saved game, returning ``None`` if there is no usable save.
 
     A damaged file is logged and renamed to ``savegame.bad.json``, so the
-    resume button disappears instead of failing on every click, and the file
-    is kept for anyone who wants to look at it. A file that cannot be read
-    right now (say, locked by a virus scanner) stays where it is.
+    resume button disappears instead of failing on every click, and the file is
+    kept for anyone who wants to look at it. A file that cannot be read right
+    now (say, locked by a virus scanner) stays where it is.
+
+    Beginner note: a save file comes from outside the program, so anything may
+    be in it. The engine checks every value, and whatever is wrong ends up in
+    the ``except`` below instead of crashing the game later.
     """
 
     try:
+        # First only read the file: there may be none, or it may be out of reach for the moment.
         raw = SAVEGAME_PATH.read_bytes()
     except FileNotFoundError:
         return None
@@ -378,6 +401,7 @@ def load_saved_game(*, persist: bool = True) -> LongGrassGame | None:
             _log_error(error)
         return None
     try:
+        # Then make sense of it.
         game = LongGrassGame.from_dict(json.loads(raw.decode("utf-8")))
         if game.ai_profile not in ai.PROFILES:
             raise ValueError(f"Unknown level: {game.ai_profile!r}")
@@ -408,7 +432,16 @@ def clear_saved_game() -> None:
 # --------------------------------------------------------------------------
 @dataclass
 class DebateNote:
-    """One finished question of a debate, shown for a moment: what was said and what it was worth."""
+    """One finished question of a debate, shown for a moment: what was said and what it was worth.
+
+    Attributes:
+
+    - sheet: the dialog with the question. It is kept, because the engine has
+      moved on to the next one already.
+    - marks: how all questions so far went.
+    - line: which of the three lines was chosen, or None if time ran out.
+    - left_ms: for how many more milliseconds the note is shown.
+    """
 
     sheet: Sheet
     marks: list[str]
@@ -429,14 +462,32 @@ class LongGrassApp:
     - ``coalition``: the government a human is putting together.
     - ``sounds`` and ``music``: the effects and the march; both are silent
       without a sound card.
-    - ``wait_ms``, ``count_ms``, ``division_ms``, ``dice_ms``, ``note``: what is
-      being shown, and for how much longer. The engine is always ahead; these
-      only decide when the next decision may be made.
+    - ``dice_ms``, ``division_ms``, ``note``, ``wait_ms``: the tumbling dice,
+      the result of a vote, the verdict in a debate and the pause before the
+      computer's next decision, with the time that each has left. ``count_ms``
+      runs the other way: it says how far the count on election night has got.
+    - ``headline`` and ``unread``: the news on the slip of paper, and what is
+      to be told after it. ``news_ms`` is the time that the headline still has
+      for itself.
+    - ``before``: a copy of the game from before the latest decision, to be
+      shown until the picture has caught up.
+    - ``places`` and ``routes``: where each token is drawn, and the points it
+      still has to walk to.
+    - ``guard_ms``: for how much longer new choices ignore a press.
+    - ``dealer``: the random generator that deals the parties and gives every
+      new game its luck.
     - ``persist``: False in the self-test, so nothing is written to disk.
+
+    Names that begin with an underscore are used only inside this class.
     """
 
     def __init__(self, persist: bool = True, seed: int | None = None) -> None:
-        """Open the window and show the setup screen."""
+        """Open the window and show the setup screen.
+
+        Options and statistics are read even if ``persist`` is False; they are
+        only never written. ``seed`` makes the parties and the games of this
+        window repeatable, which the tests need.
+        """
 
         self.persist = persist
         self.options = load_options(persist=persist)
@@ -468,11 +519,14 @@ class LongGrassApp:
         self._reset_table()
 
     def _reset_table(self) -> None:
-        """Forget everything that was being shown about a game."""
+        """Forget everything that was being shown about a game, so that nothing of it leaks into the next one."""
 
+        # The open dialog, and the coalition that is being put together in it.
         self.opened: str | None = None
         self.coalition: Coalition | None = None
         self._ideas = 0
+        # The shows. Most timers hold the milliseconds that are left;
+        # ``count_ms`` counts up instead.
         self.note: DebateNote | None = None
         self.wait_ms = 0.0
         self.count_ms: float | None = None    # None: no votes are being counted
@@ -486,10 +540,13 @@ class LongGrassApp:
         self.clock_ms: float | None = None
         self.unseen_results = False
         self.skipping_debate = False
+        # The tokens by seat: where each is drawn, the way it still has to go,
+        # how many steps it has taken on it, and the space it has walked to.
         self.places: dict[int, tuple[float, float]] = {}
         self.routes: dict[int, list[tuple[float, float]]] = {}
         self.steps: dict[int, int] = {}
         self._walked: dict[int, int] = {}
+        # The latest dice, election, vote and turn that have been noticed.
         self._seen: dict[str, object] = {}
         self._unheard: list[str] = []    # events whose sound waits for a token to arrive
 
@@ -532,7 +589,7 @@ class LongGrassApp:
         self._set_option("fullscreen", self.fullscreen)
 
     def _set_option(self, key: str, value: object) -> None:
-        """Change an option and write it to disk."""
+        """Change an option and write it to disk. ``key`` is "sound", "fullscreen", "level" or "clock"."""
 
         self.options[key] = value
         if self.persist:
@@ -571,12 +628,13 @@ class LongGrassApp:
         return self.game
 
     def start_game(self, game: LongGrassGame) -> None:
-        """Sit down at the table with this game."""
+        """Sit down at the table with this game, whether it is new or was resumed."""
 
         self._reset_table()
         self.game = game
         self.screen = "playing"
         self.helping = False
+        # Put the tokens on their spaces, with nowhere to go.
         for player in game.players:
             self.places[player.index] = token_center(player.position, player.index)
             self.routes[player.index] = []
@@ -589,15 +647,16 @@ class LongGrassApp:
         game.drain_news()
 
     def _start_from_setup(self) -> None:
-        """Start the game that the setup screen describes."""
+        """Start the game that the setup screen describes. A seat without a name is called "Player 1" and so on."""
 
         table = [(seat.name.strip() or f"Player {number + 1}", seat.is_human, seat.party)
                  for number, seat in enumerate(self.seats)]
         self.start_game(LongGrassGame(table, self.dealer.getrandbits(32), self.options["level"]))
 
     def _to_setup(self) -> None:
-        """Leave the table. The game was saved at the start of the turn."""
+        """Leave the table. The game was saved at the start of the turn, so it can be resumed there."""
 
+        # The band stopped playing when the game was over.
         if self.screen == "over":
             self.music.start(MUSIC_FADE_IN_MS)
         self.screen = "setup"
@@ -606,7 +665,7 @@ class LongGrassApp:
         self._reset_table()
 
     def _finish(self) -> None:
-        """Let the band finish and show the last page."""
+        """Let the band finish and show the last page, once the last news has been read."""
 
         self._record_result()
         self.screen = "over"
@@ -647,7 +706,11 @@ class LongGrassApp:
         Beginner note: this is the classic game loop. Every pass handles all
         waiting input, updates the state, and draws a whole new frame.
         ``clock.tick(FPS)`` sleeps just long enough to hold the loop at FPS
-        frames per second.
+        frames per second, and returns how many milliseconds have passed.
+        Everything that moves uses that number, so the game runs at the same
+        speed on a slow computer, only less smoothly. A frame that took very
+        long, because the window was being dragged, counts for no more than
+        LONGEST_FRAME_MS.
         """
 
         hurry = max_frames is not None
@@ -658,15 +721,21 @@ class LongGrassApp:
                 self._handle_event(event)
             self._update(elapsed, hurry)
             self._draw()
+            # Until here the new frame was drawn out of sight; now it replaces the old one.
             pygame.display.flip()
             frames += 1
             if hurry and self.screen == "over":
                 return
 
     def _update(self, elapsed: float, hurry: bool = False) -> None:
-        """Let ``elapsed`` milliseconds pass: finish what is being shown, then let the computer decide."""
+        """Let ``elapsed`` milliseconds pass: finish what is being shown, then let the computer decide.
+
+        ``hurry`` is the self-test's speed: every show is skipped, and the
+        computer decides once in every frame.
+        """
 
         self.music.update()
+        # Time also passes for the guard, and new choices start it again.
         self._tick("guard_ms", elapsed)
         self._seen_long_enough()
         if self.screen != "playing":
@@ -680,12 +749,18 @@ class LongGrassApp:
             self._notice_news()
             self._skip_ahead()
         self._play_events()
+        # Several headlines are told one after the other, and the computer
+        # waits for the last of them. A human need not wait. This has to be
+        # asked before the last one leaves the queue, or its first moment would
+        # count as waiting already.
         telling = bool(self.unread)
         if self._news_in_sight():
             self._tick("news_ms", elapsed)
             self._tell_news()
+        # Time stands still behind the help page and the menu, also for the debate clock.
         if self._busy() or self.helping or self.opened == "menu":
             return
+        # Give the last news a moment before the final page covers it.
         if game.phase == "game_over":
             if not telling and self._tick("wait_ms", elapsed):
                 self._finish()
@@ -695,13 +770,21 @@ class LongGrassApp:
             self._let_computer_decide()
 
     def _tick(self, name: str, elapsed: float) -> bool:
-        """Count a timer down, and return True once it has run out."""
+        """Count a timer down, and return True once it has run out.
+
+        ``name`` is the attribute that holds the timer, such as "wait_ms". It
+        never goes below 0.
+        """
 
         setattr(self, name, max(0.0, getattr(self, name) - elapsed))
         return getattr(self, name) == 0
 
     def _let_computer_decide(self) -> None:
-        """Make one decision for a computer player, and show its debates line by line."""
+        """Make one decision for a computer player, and show its debates line by line.
+
+        If somebody has skipped the debate, all the questions that are left are
+        answered at once.
+        """
 
         game = self._require_game()
         self._remember()
@@ -737,6 +820,8 @@ class LongGrassApp:
     def _election_waits(self) -> bool:
         """True while the last vote of a term is being shown, and the election that followed at once has to wait."""
 
+        # The vote is on the screen, and the engine has held more elections
+        # than the window has noticed.
         return bool(self.division_ms) and self._seen["election"] != self._require_game().election_count
 
     def _news_in_sight(self) -> bool:
@@ -747,6 +832,8 @@ class LongGrassApp:
     def _tell_news(self) -> None:
         """Put the next headline on the news slip, as soon as the one before has been in sight for long enough."""
 
+        # Nothing to tell, or the last headline still needs its time, or the
+        # next one would give an election away.
         if not self.unread or self.news_ms or (self._election_waits() and self.unread[0].kind == "election"):
             return
         self.headline = self.unread.pop(0)
@@ -764,22 +851,29 @@ class LongGrassApp:
         game = self._require_game()
         if game.phase == "game_over":
             self._record_result()
+        # The dice were rolled (at the start of a turn they are put back to 0 and 0).
         if self._news("dice", game.dice) and any(game.dice):
             self.dice_ms = DICE_MS
+        # Somebody stands on another space than the one their token has walked to.
         for player in game.players:
             if player.position != self._walked[player.index]:
                 self._send_token(player.index, player.position)
         if self._walking():
             return
+        # A vote: colour the House with its result for a while.
         if self._news("vote", game.last_vote):
             self.division_ms = DIVISION_MS
+        # An election: start the count, unless the vote before it is still
+        # being shown. Humans may then read the result before play goes on.
         if not self._election_waits() and self._news("election", game.election_count):
             self.count_ms = 0.0
             self.unseen_results = self._watched()
+        # New headlines go to the end of the line, and the first one on the slip if that is free.
         self.unread += game.drain_news()
         self._tell_news()
         if game.awaiting != "debate":
             self.skipping_debate = False
+        # A new turn begins, and this is the moment at which a game can be saved.
         if game.awaiting == "pre_roll" and self._news("turn", (game.year, game.current)) and self.persist \
                 and self._watched():
             _atomic_write(SAVEGAME_PATH, game.to_dict())
@@ -792,8 +886,10 @@ class LongGrassApp:
             now = [kind for kind in self._unheard if kind == "roll"]
             self._unheard = [kind for kind in self._unheard if kind != "roll"]
         else:
+            # While an election has to wait, neither it nor anything after it may be heard.
             end = self._unheard.index("election") if self._election_waits() else len(self._unheard)
             now, self._unheard = self._unheard[:end], self._unheard[end:]
+        # Several equal events sound only once. A dict keeps the order, which a set would not.
         for kind in dict.fromkeys(now):
             self.sounds.play(kind)
 
@@ -811,9 +907,14 @@ class LongGrassApp:
         return True
 
     def _send_token(self, seat: int, position: int) -> None:
-        """Let a token walk from space to space until it reaches ``position``."""
+        """Let a token walk from space to space until it reaches ``position``.
+
+        ``_walked`` holds the space at the end of its way, so the same move is
+        not noticed twice.
+        """
 
         start = self._walked[seat]
+        # The remainder counts the steps correctly past the end of the board, from space 27 to 0.
         steps = (position - start) % len(SPACES)
         self.steps[seat] = 0
         self.routes[seat] = [token_center((start + step) % len(SPACES), seat) for step in range(1, steps + 1)]
@@ -822,10 +923,12 @@ class LongGrassApp:
     def _run_shows(self, elapsed: float) -> None:
         """Move everything that is being shown along by ``elapsed`` milliseconds."""
 
+        # The token waits until the dice have come to rest.
         if self.dice_ms:
             self._tick("dice_ms", elapsed)
         else:
             self._walk_tokens(TOKEN_SPEED * elapsed / 1000)
+        # One region reports after the other, and the full result stays for one more beat.
         if self.count_ms is not None:
             self.count_ms += elapsed
             if self.count_ms >= REGION_COUNT_MS * (len(REGION_KEYS) + 1):
@@ -838,13 +941,20 @@ class LongGrassApp:
             self._tick("division_ms", elapsed)
 
     def _walk_tokens(self, distance: float) -> None:
-        """Move each token along its route. One frame may finish several short steps."""
+        """Move each token along its route. One frame may finish several short steps.
+
+        Beginner note: ``distance`` is a budget. The token spends it on the way
+        to the next point of its route. If something is left when it gets
+        there, it goes on to the point after that, so its speed is the same at
+        any frame rate. With an endless budget it jumps to the end.
+        """
 
         for seat, route in self.routes.items():
             left = distance
             while route and left > 0:
                 here, there = self.places[seat], route[0]
                 gap = pygame.Vector2(there).distance_to(here)
+                # Arrived: drop this point from the route, with a little hop that climbs the scale.
                 if gap <= left:
                     self.places[seat] = there
                     route.pop(0)
@@ -852,6 +962,7 @@ class LongGrassApp:
                         self.sounds.play("hop", pitch_step=self.steps[seat])
                     self.steps[seat] += 1
                 else:
+                    # Not there yet: go as far as the budget reaches.
                     point = pygame.Vector2(here).move_towards(there, left)
                     self.places[seat] = (point.x, point.y)
                 left -= gap
@@ -867,7 +978,7 @@ class LongGrassApp:
         return bool(self.dice_ms or any(self.routes.values()))
 
     def _skip_ahead(self) -> None:
-        """Finish everything that is being shown at once."""
+        """Finish everything that is being shown at once. The game itself is not touched."""
 
         self.count_ms = None
         self.note = None
@@ -881,7 +992,11 @@ class LongGrassApp:
     # Debates
     # ------------------------------------------------------------------
     def _run_debate_clock(self, elapsed: float) -> None:
-        """Give a human a limited time for each question, if the clock is on."""
+        """Give a human a limited time for each question, if the clock is on.
+
+        ``clock_ms`` is None while no clock is running, so the first call for a
+        new question starts it with the full time.
+        """
 
         game = self._require_game()
         seconds = DEBATE_CLOCKS[self.options["clock"]]
@@ -902,12 +1017,15 @@ class LongGrassApp:
         game = self._require_game()
         debate = game.debate
         assert debate is not None, "nobody is on air"
+        # Keep the question and the order of its lines before the engine moves on.
         sheet = dialogs.debate_sheet(game)
         order = debate.orders[debate.index]
         if by_computer:
             ai.take_action(game)
         else:
             game.answer_question(line)
+        # Look up which line the computer chose. A gaffe that was taken for
+        # wisdom is marked as wisdom, but it was still the gaffe.
         mark = debate.marks[-1]
         if by_computer:
             line = order.index({"wisdom": "gaffe"}.get(mark, mark))
@@ -928,7 +1046,12 @@ class LongGrassApp:
             self._handle_key(event)
 
     def _handle_click(self, pos: tuple[int, int]) -> None:
-        """Press whatever is under the mouse. A click on nothing skips the wait."""
+        """Press whatever is under the mouse. A click on nothing skips the wait.
+
+        ``pos`` is a point of the page. Choices in a dialog come first, then
+        the buttons, and on the setup screen the boxes for the names. A button
+        that has only just appeared swallows the click and does nothing.
+        """
 
         for button in [*self._rows(), *self._buttons()]:
             if button.hit(pos):
@@ -937,9 +1060,11 @@ class LongGrassApp:
                     self.sounds.play("click")
                     self._press(button.key)
                 return
+        # The help page covers everything, so nothing below it can be clicked.
         if self.helping:
             return
         if self.screen == "setup":
+            # A click into a name starts typing there, and a click anywhere else ends it.
             boxes = [number for number, seat in enumerate(self.seats)
                      if seat.is_human and ui.name_box(number).collidepoint(pos)]
             self.typing = boxes[0] if boxes else None
@@ -949,9 +1074,15 @@ class LongGrassApp:
     def _seen_long_enough(self) -> bool:
         """True if what can be pressed now has been on the screen for long enough to be seen.
 
-        New choices often appear right under the mouse. The guard starts again
-        whenever they change, and also after every decision, because the same
+        New choices often appear right under the mouse. Without a guard, the
+        second half of a double click would press them, and so would a click
+        that was meant to hurry the computer. The guard starts again whenever
+        the choices change, and also after every decision, because the same
         question can come twice in a row.
+
+        Beginner note: ``showing`` is a tuple of everything that decides which
+        controls there are. Comparing it with the last one tells whether
+        something has changed, without comparing the controls themselves.
         """
 
         at_table = self.screen == "playing"
@@ -971,7 +1102,11 @@ class LongGrassApp:
         self._skip_ahead()
 
     def _handle_key(self, event: pygame.event.Event) -> None:
-        """Route a key: display and sound first, then typing, then choices by number."""
+        """Route a key: display and sound first, then typing, then choices by number.
+
+        The order matters. F11 and Ctrl+M always work, and while a name is
+        being typed an "h" is a letter and does not open the help page.
+        """
 
         if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
             self._toggle_fullscreen()
@@ -995,6 +1130,8 @@ class LongGrassApp:
             seat.name = seat.name[:-1]
         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE, pygame.K_TAB):
             self.typing = None
+        # ``unicode`` is the character that a key press stands for, and empty
+        # for keys such as Shift.
         elif event.unicode and event.unicode.isprintable() and len(seat.name) < NAME_LENGTH:
             seat.name += event.unicode
 
@@ -1007,7 +1144,14 @@ class LongGrassApp:
             self.opened = None if self.opened else "menu"
 
     def _choose_by_key(self, event: pygame.event.Event) -> None:
-        """Pick a choice by its number, or press the main button with Enter or the space bar."""
+        """Pick a choice by its number, or press the main button with Enter or the space bar.
+
+        A choice has the number that stands beside it. In the dialog for the
+        dice that is the value of the die. The main button is the red one. If a
+        list of choices is open instead, Enter takes the first of them. The
+        space bar only presses the harmless buttons (see SPACE_KEYS); with
+        nothing to press it skips what is being shown.
+        """
 
         sheet, rows = self._sheet(), self._rows()
         chosen: list[Button] = []
@@ -1032,7 +1176,16 @@ class LongGrassApp:
     # What buttons do
     # ------------------------------------------------------------------
     def _press(self, key: Any) -> None:
-        """Carry out what a button or a choice stands for."""
+        """Carry out what a button or a choice stands for.
+
+        A key comes in one of three forms:
+
+        - a text such as "help" is something the window does itself;
+        - ``("campaign", ("south",))``, a name with a tuple of arguments, is a
+          call of the engine;
+        - anything else, such as ``("party", 2, 1)``, changes the setup screen
+          or the coalition being put together.
+        """
 
         if isinstance(key, str):
             self._press_named(key)
@@ -1044,7 +1197,7 @@ class LongGrassApp:
             self._change_coalition(*key)
 
     def _call_engine(self, name: str, arguments: tuple) -> None:
-        """Make a decision for the human whose turn it is."""
+        """Make a decision for the human whose turn it is: call the engine method with this name."""
 
         self.decisions += 1
         self.opened = None
@@ -1098,7 +1251,11 @@ class LongGrassApp:
             self.running = False
 
     def _change_setup(self, what: str, value: int, step: int = 0) -> None:
-        """Change a seat or a setting on the setup screen."""
+        """Change a seat or a setting on the setup screen.
+
+        ``what`` is "party" or "human" with the number of a seat, or "level" or
+        "clock" with the step to the next or the last setting.
+        """
 
         self.sure = False
         if what == "party":
@@ -1109,6 +1266,8 @@ class LongGrassApp:
             seat.name = f"Player {value + 1}" if seat.is_human else wording.LEADERS[value]
             self.typing = None
         else:
+            # Go to the neighbour in the list of names; the remainder leads
+            # from the last back to the first.
             names = list(ai.PROFILES) if what == "level" else list(DEBATE_CLOCKS)
             self._set_option(what, names[(names.index(self.options[what]) + value) % len(names)])
 
@@ -1118,6 +1277,7 @@ class LongGrassApp:
         parties = list(PARTIES)
         taken = {seat.party for seat in self.seats}
         index = parties.index(self.seats[number].party)
+        # Skip the parties that sit at the table, the present one included.
         while parties[index] in taken:
             index = (index + step) % len(parties)
         self.seats[number].party = parties[index]
@@ -1126,7 +1286,12 @@ class LongGrassApp:
     # Putting a coalition together
     # ------------------------------------------------------------------
     def _plan(self) -> Coalition:
-        """Return the coalition being put together, starting from a good suggestion for each new attempt."""
+        """Return the coalition being put together, starting from a good suggestion for each new attempt.
+
+        ``_call_engine`` throws the plan away with every decision, so there is
+        none when somebody is asked to form a government, or asked again after
+        a refusal.
+        """
 
         if self.coalition is None:
             self.coalition = dialogs.suggestion(self._require_game())
@@ -1143,10 +1308,15 @@ class LongGrassApp:
         self.coalition = ideas[self._ideas]
 
     def _change_coalition(self, what: str, holder: Any, step: int = 0) -> None:
-        """Invite a bloc or leave it out, or change the posts offered to a rival."""
+        """Invite a bloc or leave it out, or change the posts offered to a rival.
+
+        ``what`` is "offer" with the rival's seat and the step, or "bloc" with
+        its key.
+        """
 
         plan = self._plan()
         if what == "offer":
+            # An offer of no posts takes the rival out of the coalition.
             posts = plan.offers.get(holder, 0) + step
             plan.offers = {**plan.offers, holder: posts} if posts > 0 else \
                 {rival: offer for rival, offer in plan.offers.items() if rival != holder}
@@ -1159,20 +1329,32 @@ class LongGrassApp:
     # What can be pressed right now
     # ------------------------------------------------------------------
     def _human_to_act(self) -> bool:
-        """True if the engine waits for a human and nothing else is being shown."""
+        """True if the engine waits for a human and nothing else is being shown.
+
+        Everything that lets somebody decide asks here first, so no click can
+        get ahead of what is still being shown.
+        """
 
         game = self._require_game()
         return (game.phase == "playing" and game.players[game.actor()].is_human and not self._busy()
                 and not self._results_open())
 
     def _results_open(self) -> bool:
-        """True while the election result waits to be read by a human who is not asked for a recount anyway."""
+        """True while the election result waits to be read by a human who is not asked for a recount anyway.
+
+        It steps aside if somebody has to answer a scandal first.
+        """
 
         game = self._require_game()
         return self.unseen_results and self.count_ms is None and game.awaiting not in ("recount", "scandal")
 
     def _sheet(self) -> Sheet | None:
-        """Return the dialog that is open now, if it is a list of choices."""
+        """Return the dialog that is open now, if it is a list of choices.
+
+        The menu covers everything else, then comes the last question of a
+        debate while its note is shown, then a dialog that the player has
+        opened, and finally the engine's own question.
+        """
 
         if self.screen != "playing":
             return None
@@ -1188,7 +1370,11 @@ class LongGrassApp:
         return dialogs.sheet_for(game)
 
     def _rows(self) -> list[Button]:
-        """Return the choices of the open dialog as clickable areas."""
+        """Return the choices of the open dialog as clickable areas.
+
+        They come from the same layout that draws the dialog. While the note on
+        a debate is shown its lines are only there to be read.
+        """
 
         sheet = self._sheet()
         if sheet is None or self.helping or (self.note is not None and self.opened is None):
@@ -1196,8 +1382,9 @@ class LongGrassApp:
         return [Button(row.rect, row.choice.label, row.choice.call) for row in dialogs.layout(self.fonts, sheet).rows]
 
     def _buttons(self) -> list[Button]:
-        """Return the buttons that are drawn as buttons."""
+        """Return the buttons that are drawn as buttons, for whatever is on the screen now."""
 
+        # Full pages have buttons of their own, and nothing else can be pressed on them.
         if self.helping:
             return ui.help_buttons()
         if self.screen == "setup":
@@ -1205,6 +1392,7 @@ class LongGrassApp:
         if self.screen == "over":
             return ui.over_buttons()
         game = self._require_game()
+        # At the table two buttons are always there. The rest depends on what the engine waits for.
         buttons = [Button(ui.bar_slot(6), "How to play", "help"), Button(ui.bar_slot(7), "Menu", "menu")]
         if self.opened == "menu":
             return buttons
@@ -1222,8 +1410,13 @@ class LongGrassApp:
         return buttons
 
     def _action_buttons(self, game: LongGrassGame) -> list[Button]:
-        """Return the six things a turn can end with. The hints say what each is good for."""
+        """Return the five actions that end a turn, and the PM's bill, which does not.
 
+        All six are always there. Those that are not possible now are disabled.
+        The hints say what each is good for, and who may use it.
+        """
+
+        # The engine lists what is possible; a set of the method names is all that is needed here.
         methods = {name for name, _arguments in game.options()}
         price = game.campaign_price(game.players[game.actor()])
         return [
@@ -1253,10 +1446,15 @@ class LongGrassApp:
     # Drawing
     # ------------------------------------------------------------------
     def _draw(self) -> None:
-        """Draw the current screen, its buttons, and the note that explains what the mouse points at."""
+        """Draw the current screen, its buttons, and the note that explains what the mouse points at.
+
+        Every frame starts from the empty desk or board, which covers the last
+        one.
+        """
 
         mouse = self._window_to_logical(pygame.mouse.get_pos())
         self.window.surface.blit(self.renderer.base if self.screen == "playing" else self.renderer.desk, (0, 0))
+        # The help page has only its own button, although the screen behind it is still drawn.
         buttons = self._buttons()
         if self.screen == "setup":
             # Every party has something to hide, even before the game begins.
@@ -1281,6 +1479,9 @@ class LongGrassApp:
         game, shown = self._require_game(), self._shown_game()
         renderer, window = self.renderer, self.window
         sheet = self._sheet()
+        # The board, from the back to the front. ``shown`` is the game as far
+        # as it may be told; the dice are always the real ones, because they
+        # come first.
         renderer.draw_house(window, *self._house_view(mouse, sheet))
         files = [(holder_color(shown, file.owner), file.severity) for file in shown.long_grass]
         renderer.draw_grass(window, files)
@@ -1289,6 +1490,7 @@ class LongGrassApp:
         for rect, value in zip(board_render.DICE_RECTS, game.dice, strict=True):
             if value:
                 board_render.draw_die(window, rect, random.randint(1, 6) if self.dice_ms else value)
+        # Mark both spaces that the player could move to.
         if game.awaiting == "choose_die" and not self._busy():
             for die in game.dice:
                 renderer.draw_landing(window, (game.players[game.current].position + die) % len(SPACES), die)
@@ -1296,6 +1498,7 @@ class LongGrassApp:
         ui.draw_panel(window, self.fonts, shown, self._prompt(),
                       shown.house() if self.count_ms is None else self._counted(game))
 
+        # At most one dialog on top of it.
         if self._results_open() and self.opened is None:
             viewer = next(player.index for player in game.players if player.is_human)
             dialogs.draw_results(window, self.fonts, game, viewer, None)
@@ -1310,6 +1513,7 @@ class LongGrassApp:
         """Draw a dialog, and in a debate the marks, the clock and the verdict on the last line."""
 
         note = self.note if self.opened is None else None
+        # A verdict is stamped on the line that was chosen, while the note on it is shown.
         stamp = None
         if note is not None:
             text, color = dialogs.VERDICTS[note.marks[-1]]
@@ -1320,6 +1524,7 @@ class LongGrassApp:
             rect = dialogs.layout(self.fonts, sheet).rect
             marks = note.marks if note is not None else game.debate.marks if game.debate is not None else []
             seconds = DEBATE_CLOCKS[self.options["clock"]]
+            # The clock shows only while it runs.
             left = None if note is not None or seconds is None or self.clock_ms is None else \
                 max(0.0, self.clock_ms / (seconds * 1000))
             dialogs.draw_studio(self.window, self.fonts, rect, marks, left)
@@ -1327,7 +1532,11 @@ class LongGrassApp:
                 dialogs.draw_stamp(self.window, self.fonts, rect.center, *dialogs.VERDICTS["silence"])
 
     def _news_shown(self) -> Bulletin:
-        """Return the latest bulletin that may be told, or a word of welcome before anything has happened."""
+        """Return the headline to be shown now, or a word of welcome before anything has happened.
+
+        It may be older than the engine's latest: news waits until the token
+        has arrived, and several headlines are told one after the other.
+        """
 
         if self.count_ms is not None:
             return COUNTING
@@ -1344,7 +1553,14 @@ class LongGrassApp:
 
     def _house_view(self, mouse: tuple[int, int],
                     sheet: Sheet | None) -> tuple[list[Color | None], str, str, str]:
-        """Return the seats' colours and the words in the middle of the House, whatever it is showing."""
+        """Return the seats' colours and the words in the middle of the House, whatever it is showing.
+
+        The House shows, in this order: the count on election night, the result
+        of a vote, a vote that is still being taken, a coalition that is being
+        put together, and otherwise the parties in and out of government. The
+        answer is (a colour for each of the 543 seats, a title, a number, a
+        caption).
+        """
 
         game = self._require_game()
         house = game.house()
@@ -1354,6 +1570,8 @@ class LongGrassApp:
             record = game.last_vote
             # Members may have moved since, and after an election the whole House is new.
             return self._vote_view(record.votes, record.house, "carried" if record.tally.carried else "lost")
+        # While the mouse is on a choice, show what the House would look like
+        # with that vote, the blocs included.
         if game.awaiting == "vote" and game.vote is not None:
             votes = dict(game.vote.votes)
             if self._human_to_act() and sheet is not None:
@@ -1362,12 +1580,14 @@ class LongGrassApp:
                         votes[game.actor()] = row.key[1][0]
             votes.update((bloc, game.bloc_vote(bloc, votes)) for bloc, seats in game.bloc_seats.items() if seats)
             return self._vote_view(votes, house, "so far")
+        # Only the members of the coalition get their colours. The rest stays empty.
         if game.awaiting == "formation" and self._human_to_act():
             members = self._plan().members(game.actor())
             order = hemicycle.sitting_order(house, members)
             colors = [holder_color(game, holder) if holder in members else None
                       for holder in hemicycle.fill_seats(house, order, TOTAL_SEATS) if holder is not None]
             return colors, "Your coalition", str(game.seats_of(members)), f"{MAJORITY} needed"
+        # The usual view: everybody's seats, with the government on the left.
         government = game.government
         members = [] if government is None else [government.pm, *government.partners, *government.blocs]
         order = hemicycle.sitting_order(house, members)
@@ -1391,13 +1611,13 @@ class LongGrassApp:
         return colors, "Counting", str(sum(counted.values())), caption
 
     def _reported(self) -> tuple[str, ...]:
-        """Return the regions that have finished counting."""
+        """Return the regions that have finished counting: one more for every REGION_COUNT_MS."""
 
         assert self.count_ms is not None, "no votes are being counted"
         return REGION_KEYS[:int(self.count_ms // REGION_COUNT_MS)]
 
     def _counted(self, game: LongGrassGame) -> dict[Holder, int]:
-        """Return everybody's seats in the regions that have reported so far."""
+        """Return everybody's seats in the regions that have reported so far, as {holder: seats}."""
 
         assert game.results is not None, "there has been no election"
         counted: dict[Holder, int] = dict.fromkeys(game.house(), 0)
@@ -1408,8 +1628,14 @@ class LongGrassApp:
 
     def _vote_view(self, votes: dict[Holder, str], house: dict[Holder, int],
                    caption: str) -> tuple[list[Color | None], str, str, str]:
-        """Show a vote: ayes on the left, then those who stay out of it, then noes."""
+        """Show a vote: ayes on the left, then those who stay out of it, then noes.
 
+        ``votes`` says who voted how, and ``house`` how many seats each of them
+        had. For a finished vote those are the seats of the day on which it was
+        taken.
+        """
+
+        # Sort by vote. An empty text stands for somebody who has not voted yet.
         places = {"aye": 0, "abstain": 1, "": 2, "no": 3}
         order = sorted((holder for holder in house if house[holder]),
                        key=lambda holder: places[votes.get(holder, "")])
@@ -1417,7 +1643,7 @@ class LongGrassApp:
         return board_render.vote_colors(votes, order, house), "Ayes and noes", f"{tally.ayes} : {tally.noes}", caption
 
     def _prompt(self) -> str:
-        """Say who has to do what."""
+        """Say who has to do what, for the line above the action bar."""
 
         game = self._require_game()
         if game.phase == "game_over":
@@ -1426,12 +1652,16 @@ class LongGrassApp:
             return "The votes are being counted."
         if self._results_open():
             return "Read the result, and then carry on."
+        # While a token walks, speak of whoever is moving. The engine may be
+        # waiting for somebody else already, and that would give away what
+        # happens on arrival.
         player = game.players[game.current if self._walking() else game.actor()]
         name = f"{player.name} ({game.label(player.index)})"
         if self._walking():
             return f"{name} is on the move."
         if not player.is_human:
             return f"{name} is thinking."
+        # A few states get words of their own.
         words = {"pre_roll": "roll the dice", "action": "what do you do this year?", "formation": "find a majority",
                  "recount": "accept or recount?", "vote": "how do you vote?", "debate": "do not answer"}
         return f"{name}, {words.get(game.awaiting, 'your decision')}"
@@ -1463,7 +1693,11 @@ class LongGrassApp:
 # Entry point
 # --------------------------------------------------------------------------
 def main() -> None:
-    """Initialize pygame, run the app, and always shut pygame down."""
+    """Initialize pygame, run the app, and always shut pygame down.
+
+    Beginner note: ``finally`` runs whatever happens above it, even after an
+    error, so the window never stays open behind a crashed program.
+    """
 
     # Ask for real pixels on a scaled Windows display (see ``_display_scale``).
     # SDL reads this when pygame starts, and other systems ignore it. "system"
@@ -1478,6 +1712,7 @@ def main() -> None:
         if os.path.exists(icon):
             with contextlib.suppress(pygame.error):
                 pygame.display.set_icon(pygame.image.load(icon))
+        # The self-test: four computer players, a fixed seed, and no files.
         if os.environ.get("LONG_GRASS_AUTOTEST"):
             app = LongGrassApp(persist=False)
             table = [(wording.LEADERS[seat], False, party) for seat, party in enumerate(list(PARTIES)[:TOTAL_PLAYERS])]

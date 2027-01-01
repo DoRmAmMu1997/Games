@@ -1,9 +1,11 @@
-"""Checks for the written content: cards, lobbies and debate questions.
+"""Checks for the written content: cards, lobbies, debate questions and the help page.
 
 The game uses real party names, so its jokes have to be fair. These tests hold
-every line of text to the ground rules in README.md: no card, lobby or
-question names a party or a politician, or jokes about religion, caste or
-tragedy.
+the content to the ground rules in README.md: no card, lobby or question names
+a party or a politician, or jokes about religion, caste or tragedy.
+
+They cannot read between the lines. Whether a card reminds somebody of a real
+case is for people to judge.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ SENSITIVE = ("hindu", "muslim", "sikh", "christian", "buddhist", "jain", "temple
 def written_content() -> Iterator[tuple[str, str]]:
     """Yield every line of written text with a name that says where it comes from."""
 
+    # The cards, then the lobbies, the debates, the board, and the texts of the window.
     for deck in (cards.SCANDALS, cards.HEADLINES, cards.BILLS):
         for card in deck:
             yield card.title, f"{card.title}. {card.text}"

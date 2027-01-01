@@ -5,6 +5,11 @@ Ground rules for new cards (``tests/test_content.py`` checks the first two):
 - Every card can hit any party, so none names one.
 - No real politicians, and nothing about religion, caste or tragedy.
 - Scandals are invented. If a card reminds you of a real case, change it.
+
+To add a card, add a line to one of the tables below. The engine finds it by
+its place in the table and never mentions a card by name, so nothing else has
+to change. Texts have to fit their dialog; ``tests/test_layout.py`` checks that
+they do.
 """
 
 from __future__ import annotations
@@ -15,7 +20,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ScandalCard:
-    """An embarrassment. ``severity`` (1 to 3) is how bad it is when it breaks."""
+    """An embarrassment.
+
+    ``severity`` (1 to 3) is how bad it is when it breaks. Each step costs
+    support when it is admitted, makes a denial harder to believe, and makes
+    the file dearer to kick into the long grass.
+    """
 
     title: str
     text: str
@@ -61,10 +71,15 @@ SCANDALS = (
 
 @dataclass(frozen=True)
 class Effect:
-    """One thing a headline changes: ``amount`` of ``what`` for ``who`` (a key of ``TARGETS``).
+    """One thing a headline changes: ``amount`` of ``what`` for ``who``.
 
-    ``what`` is "support", "funds", "economy" (one value for the whole
-    country) or "goodwill" (a random bloc likes the player more).
+    Attributes:
+
+    - who: whom it touches, a key of ``TARGETS``.
+    - what: "support", "funds", "economy" (one value for the whole country, so
+      ``who`` does not matter) or "goodwill" (a random bloc likes the player
+      more).
+    - amount: how much is added; below 0 it is taken away.
     """
 
     who: str
@@ -74,7 +89,7 @@ class Effect:
 
 @dataclass(frozen=True)
 class HeadlineCard:
-    """News that changes something at once, for good or ill."""
+    """News that changes something at once, for good or ill. A card can have several effects."""
 
     title: str
     text: str
@@ -94,7 +109,14 @@ TARGETS = {
 
 
 def describe(effect: Effect, party: str) -> str:
-    """Return an effect in words, such as "Government +2 support". ``party`` has drawn the card."""
+    """Return an effect in words, such as "Government +2 support" or "BJP -Rs 8 cr".
+
+    ``party`` is the name of whoever has drawn the card, which the card calls
+    "you".
+
+    Beginner note: ``:+d`` in an f-string writes a whole number with its sign,
+    so 2 becomes "+2".
+    """
 
     whom = party if effect.who == "you" else TARGETS[effect.who]
     if effect.what == "economy":
@@ -171,8 +193,14 @@ HEADLINES = (
 class BillCard:
     """A bill the House can vote on.
 
-    ``kind`` is "populist", "reform", "sell_off" or "money". ``regions`` are
-    those a populist bill pleases, or the one that another bill upsets.
+    Attributes:
+
+    - title, text: what it is called, and what its supporters say about it.
+    - kind: "populist", "reform", "sell_off" or "money". The kind decides what
+      the bill does; the engine carries out a "reform" in its method
+      ``_pass_reform``.
+    - regions: for a populist bill the regions it pleases, and for a reform or
+      a sell-off the one it upsets. A money bill has none.
     """
 
     title: str
@@ -212,8 +240,10 @@ BILLS = (
 class Deck:
     """A shuffled pile of card numbers that is shuffled again when it runs out.
 
-    It holds positions in one of the tuples above, not the cards themselves,
-    so it can be saved as plain numbers.
+    It holds positions in one of the tuples above, not the cards themselves, so
+    it can be saved as plain numbers. Drawing from a pile, and not picking a
+    random card each time, means that no card comes twice before all the others
+    have been seen.
     """
 
     def __init__(self, size: int, order: list[int] | None = None) -> None:
@@ -223,8 +253,13 @@ class Deck:
         self.order = list(order or [])
 
     def draw(self, rng: random.Random) -> int:
-        """Take the top card, shuffling a new pile first if the old one is used up."""
+        """Take the top card, shuffling a new pile first if the old one is used up.
 
+        ``rng`` is the game's own random generator, so the same seed always
+        gives the same cards.
+        """
+
+        # An empty list counts as False.
         if not self.order:
             self.order = list(range(self.size))
             rng.shuffle(self.order)

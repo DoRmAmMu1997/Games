@@ -1,8 +1,8 @@
 """Save-file checks: a game comes back as it was, and a damaged save is refused.
 
 ``LongGrassGame.from_dict`` is the only door a save file comes through. It
-raises ValueError (or KeyError and TypeError for missing and misshapen data)
-for anything that could not have been saved by a real game.
+raises ValueError for a value that no real game could have, and KeyError,
+TypeError or AttributeError where something is missing or misshapen.
 """
 
 from __future__ import annotations
@@ -28,18 +28,22 @@ from models import BuriedFile
 def busy_game() -> LongGrassGame:
     """Return a game in its seventh year with something in every corner of its state."""
 
+    # The seventh year, seat 3 to move, and seat 1 governs with a rival and a bloc.
     game = make_game()
     game.year = 6
     skip_to(game, 3)
     set_house(game, (150, 120, 90, 60), {"tdp": 40, "jdu": 30})
     govern(game, 1, {2: 3}, {"tdp": 2})
+    # Three lobbies are signed, and one of them is upset.
     sign(game, 0, "kursi", "toll")
     sign(game, 2, "paperwork")
     game.players[0].lobbies[1].breaks = 1
     game.players[0].lobbies[1].upset_until = 7
+    # What the players remember of this term.
     game.players[2].blamed = True
     game.players[3].campaigns = 2
     game.players[3].deals = 1
+    # Two buried files, a friend, a poor country, and everything used up for this year.
     game.long_grass = [BuriedFile(0, 4, 2), BuriedFile(3, 9, 4)]
     game.goodwill["tdp"] = [0, 2, 1, 0]
     game.economy, game.assets = 3, 2
@@ -119,6 +123,9 @@ class DamagedSaveTests(unittest.TestCase):
 
             return lambda save: save["players"][0].update(change)
 
+        # What is wrong with the save, and a small function that does it.
+        # Beginner note: a ``lambda`` is a function without a name, written in
+        # one line.
         damage: dict[str, Callable[[dict], object]] = {
             "unknown version": lambda save: save.update(version=99),
             "a missing player": lambda save: save["players"].pop(),
@@ -168,6 +175,7 @@ class DamagedSaveTests(unittest.TestCase):
         }
         for name, spoil in damage.items():
             with self.subTest(name):
+                # A fresh and perfectly good save for each of them, as it would come from a file.
                 save = json.loads(json.dumps(busy_game().to_dict()))
                 spoil(save)
                 with self.assertRaises((ValueError, KeyError, TypeError)):

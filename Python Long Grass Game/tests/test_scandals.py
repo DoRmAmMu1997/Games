@@ -120,17 +120,21 @@ class ResponseTests(unittest.TestCase):
     def test_blame_needs_office_a_predecessor_and_works_once_a_term(self) -> None:
         """The opposition has nobody to blame, nor does the first government; and not twice in a term."""
 
+        # In opposition.
         self.assertNotIn("blame", self.ready().scandal_choices())
+        # The first government there has ever been.
         first = make_game()
         first.past_pms = []
         govern(first, 0)
         break_scandal(first, 0)
         self.assertNotIn("blame", first.scandal_choices())
+        # The predecessor sits in the same government now.
         partner = make_game()
         partner.past_pms = [2]
         govern(partner, 0, {2: 3})
         break_scandal(partner, 0)
         self.assertNotIn("blame", partner.scandal_choices())
+        # It works once, and not a second time.
         again = make_game()
         again.past_pms = [2]
         govern(again, 0)
@@ -156,6 +160,7 @@ class ResponseTests(unittest.TestCase):
         game = make_game()
         game.past_pms = [2]
         govern(game, 0)
+        # The last turn of a term. Seat 0 has blamed somebody already, and has a file in the grass.
         game.year = settings.YEARS_PER_TERM - 1
         game.players[0].blamed = True
         game.long_grass = [BuriedFile(0, 0, 2)]
@@ -163,6 +168,7 @@ class ResponseTests(unittest.TestCase):
         to_action(game)
         game.save_money()
         self.assertEqual((game.awaiting, game.actor(), game.year), ("scandal", 0, settings.YEARS_PER_TERM))
+        # The file is found before the election: no second time in this term.
         self.assertNotIn("blame", game.scandal_choices())
         settle(game)
         self.assertFalse(game.players[0].blamed)
@@ -218,6 +224,7 @@ class LeakTests(unittest.TestCase):
         settle(game)
         self.assertEqual((game.year, game.scandal), (0, None))
         for year in (1, 2, 3):
+            # Play until the year changes, as quietly as possible.
             while game.year < year:
                 if game.awaiting == "pre_roll":
                     to_action(game)

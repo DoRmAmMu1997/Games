@@ -4,9 +4,16 @@ Where everything lies is decided by small functions such as ``space_rect``, so
 the shell can test clicks against the very places that are drawn.
 ``BoardRenderer`` does the drawing. It never changes the game.
 
-The empty board is drawn once and then copied, because it only changes with
-the window's size. The seats and the grass are kept too, until somebody's
-seats or files change.
+The empty board is drawn once and then copied, because it only changes with the
+window's size. The seats and the grass are kept too, until somebody's seats or
+files change.
+
+All art is made of rectangles, circles, lines and polygons, so there are no
+picture files to load. Everything goes through ``Canvas``, in page coordinates.
+
+Beginner note: drawing works like painting in layers. What is drawn later
+covers what was drawn before, so the order of the calls matters: first the
+desk, then the board on it, and the tokens last.
 """
 
 from __future__ import annotations
@@ -59,6 +66,7 @@ from settings import (
     WHITE,
 )
 
+# The whole board, the free area inside its ring of spaces, and the centre of the half-circle.
 BOARD = pygame.Rect(BOARD_LEFT, BOARD_TOP, BOARD_SIZE, BOARD_SIZE)
 MIDDLE = BOARD.inflate(-2 * CORNER_SIZE, -2 * CORNER_SIZE)
 HOUSE_CENTRE = (MIDDLE.centerx, MIDDLE.top + HOUSE_BASE)
@@ -100,26 +108,39 @@ PIPS = {
 # Where things are
 # --------------------------------------------------------------------------
 def space_rect(position: int) -> pygame.Rect:
-    """Return the area of a space. Parliament is the top left corner and play runs clockwise."""
+    """Return the area of a space. Parliament is the top left corner and play runs clockwise.
+
+    Beginner note: ``divmod(position, 7)`` gives the side of the board (0 is
+    the top, 1 the right, 2 the bottom and 3 the left) and the step along that
+    side. Step 0 is the corner, which is larger than the other spaces.
+    """
 
     side, step = divmod(position, SPACES_PER_SIDE)
     length = CELL_SIZE if step else CORNER_SIZE
+    # How far the space is from where its side begins. The bottom and the left
+    # side run backwards, so for them the same distance is measured from the
+    # other end.
     along = CORNER_SIZE + CELL_SIZE * (step - 1) if step else 0
     far = BOARD_SIZE - CORNER_SIZE
     back = BOARD_SIZE - along - length
+    # The top left corner of the space, for each of the four sides. ``[side]`` picks one.
     corner = ((along, 0), (far, along), (back, far), (0, back))[side]
     size = (length, CORNER_SIZE) if side % 2 == 0 else (CORNER_SIZE, length)
     return pygame.Rect(corner, size).move(BOARD.topleft)
 
 
 def space_at(pos: tuple[int, int]) -> int | None:
-    """Return the space under a point of the page, or None."""
+    """Return the space under a point of the page, or None if there is none."""
 
     return next((space.position for space in SPACES if space_rect(space.position).collidepoint(pos)), None)
 
 
 def token_center(position: int, seat: int) -> tuple[float, float]:
-    """Return where a player's token stands on a space, so that four fit side by side."""
+    """Return where a player's token stands on a space, so that four fit side by side.
+
+    ``seat - 1.5`` is -1.5, -0.5, 0.5 and 1.5 for the four seats, which spreads
+    the row evenly around the middle of the space.
+    """
 
     rect = space_rect(position)
     return rect.centerx + (seat - 1.5) * TOKEN_STEP, rect.bottom - TOKEN_STRIP / 2
@@ -143,7 +164,7 @@ def house_font(fonts: Fonts, keys: Sequence[str], text: str, above: float) -> Sc
 
 
 def grass_height(severities: Sequence[int]) -> int:
-    """Return how high the grass has grown over files of these severities."""
+    """Return how high the grass has grown over files of these severities, up to a limit."""
 
     return min(GRASS_HEIGHT, SHORT_GRASS + GRASS_GROWTH * sum(severities))
 
@@ -151,8 +172,8 @@ def grass_height(severities: Sequence[int]) -> int:
 def file_rects(severities: Sequence[int]) -> list[pygame.Rect]:
     """Return where the buried files stick out of the grass. A worse file sticks out further.
 
-    In short grass a file ends where the lawn does, or it would lie on the
-    spaces below.
+    They are spread evenly over the lawn, except for its right end, where the
+    sign stands.
     """
 
     ground = GRASS_RECT.bottom - grass_height(severities) + 24
@@ -171,6 +192,9 @@ def holder_color(game: LongGrassGame, holder: Holder) -> Color:
 # --------------------------------------------------------------------------
 # Icons: one small drawing for each kind of space, about 24 units wide
 # --------------------------------------------------------------------------
+# Each icon is drawn on a little grid of its own, with (0, 0) in the middle and
+# about 12 units to each side. The pen turns those units into page pixels, so
+# an icon can have any size.
 class _Pen:
     """Draws an icon around a centre; one unit is a 24th of the icon's size."""
 
@@ -311,6 +335,7 @@ def _icon_commission(pen: _Pen) -> None:
     pen.box(-1.2, -4, 2.4, 6, pen.ground)
 
 
+# Which function draws the icon of which kind of space.
 ICONS: dict[str, Callable[[_Pen], None]] = {
     "parliament": _icon_parliament,
     "rally": _icon_rally,
@@ -333,11 +358,12 @@ def draw_icon(canvas: Canvas, kind: str, centre: tuple[float, float], size: int)
     square = pygame.Rect(0, 0, size, size)
     square.center = (round(centre[0]), round(centre[1]))
     canvas.rect(ground, square, border_radius=6)
+    # Leave a margin around the drawing: it fills three quarters of its square.
     ICONS[kind](_Pen(canvas, square.center, size * 0.76, ground))
 
 
 def draw_die(canvas: Canvas, rect: pygame.Rect, value: int) -> None:
-    """Draw one die."""
+    """Draw one die. ``PIPS`` says which of the nine places have a dot for each value."""
 
     canvas.rect(PAPER, rect, border_radius=9)
     canvas.rect(INK, rect, 2, border_radius=9)
@@ -348,18 +374,28 @@ def draw_die(canvas: Canvas, rect: pygame.Rect, value: int) -> None:
 
 def draw_blades(canvas: Canvas, area: pygame.Rect, blades: random.Random, height: float,
                 shades: Sequence[Color]) -> None:
-    """Draw one layer of grass along the bottom of ``area``. ``blades`` decides how each one leans."""
+    """Draw one layer of grass along the bottom of ``area``.
+
+    ``blades`` is a random generator that decides how each blade leans. Whoever
+    calls this gives it a fixed seed, so the same lawn looks the same every
+    time it is drawn.
+    """
 
     x = area.left - 2.0
     while x < area.right:
         tall = height * blades.uniform(0.6, 1.0)
+        # The tip leans to one side, but never out of the area.
         tip = min(area.right - 1.0, max(area.left + 1.0, x + blades.uniform(-0.16, 0.16) * tall))
+        # A blade is a thin triangle: two points on the ground and one in the air.
         canvas.polygon(blades.choice(shades), ((x, area.bottom), (x + 5, area.bottom), (tip + 1, area.bottom - tall)))
         x += blades.uniform(1.6, 3.4)
 
 
 def draw_file(canvas: Canvas, rect: pygame.Rect, color: Color, tilt: float) -> None:
-    """Draw a file tied with red tape, leaning a little. The tab has its owner's colour."""
+    """Draw a file tied with red tape, leaning a little. The tab has its owner's colour.
+
+    ``tilt`` pushes the top corners sideways, and lifts one side a little.
+    """
 
     corners = (rect.topleft, rect.topright, rect.bottomright, rect.bottomleft)
     leaning = [(x + (tilt if y == rect.top else 0), y + (tilt / 3 if x == rect.left else -tilt / 3))
@@ -388,7 +424,7 @@ def draw_sign(canvas: Canvas, fonts: Fonts, foot: tuple[int, int], lines: Sequen
 # Text on spaces
 # --------------------------------------------------------------------------
 def icon_rect(space: Space) -> pygame.Rect:
-    """Return the square for a space's icon. Corners have a larger one."""
+    """Return the square for a space's icon, near the top of the space. Corners have a larger one."""
 
     rect = space_rect(space.position)
     size = 40 if space.position in CORNERS else 30
@@ -398,7 +434,12 @@ def icon_rect(space: Space) -> pygame.Rect:
 
 
 def space_label(fonts: Fonts, space: Space) -> list[tuple[ScaledFont, str, Color]]:
-    """Return the lines of text on a space: its name, and on a rally how many seats the region has, if that fits."""
+    """Return the lines of text on a space as (font, text, colour).
+
+    That is its name and, on a rally, how many seats the region has, if there
+    is room. The largest font in which the name takes at most two lines is
+    used.
+    """
 
     rect = space_rect(space.position)
     width = rect.width - 8
@@ -409,6 +450,7 @@ def space_label(fonts: Fonts, space: Space) -> list[tuple[ScaledFont, str, Color
             break
     label = [(font, line, INK) for line in lines]
     small = fonts["tile_min"]
+    # What is left between the icon and the strip where the tokens stand.
     room = rect.bottom - TOKEN_STRIP - icon_rect(space).bottom
     if space.region is not None and font.get_height() * len(lines) + small.get_height() <= room:
         label.append((small, f"{REGION_SEATS[space.region]} seats", SOFT_INK))
@@ -419,8 +461,16 @@ class BoardRenderer:
     """Draws everything inside the board for one window size.
 
     ``desk`` is the empty desk, for the screens without a board, and ``base``
-    the desk with the empty board on it. The shell makes a new one whenever the window's size changes, so what is
-    kept here always has the right scale.
+    the desk with the empty board on it. The shell makes a new renderer
+    whenever the window's size changes, so what is kept here always has the
+    right scale.
+
+    Three more pictures are kept as pairs: what they show, and the picture
+    itself. They are drawn again only when what they should show has changed.
+
+    Beginner note: keeping a result to use it again is called *caching*. The
+    House is made of 1086 circles. Drawing them once and copying the picture 60
+    times a second is far cheaper than drawing them 60 times.
     """
 
     def __init__(self, canvas: Canvas, fonts: Fonts) -> None:
@@ -431,6 +481,7 @@ class BoardRenderer:
         self._draw_desk(Canvas(self.desk, canvas.scale, canvas.offset))
         self.base = self.desk.copy()
         self._draw_ring(Canvas(self.base, canvas.scale, canvas.offset))
+        # Where the 543 seats are on the page.
         self.seats = [(HOUSE_CENTRE[0] + x, HOUSE_CENTRE[1] + y) for x, y in hemicycle.seat_plan(
             TOTAL_SEATS, HOUSE_INNER_RADIUS, HOUSE_OUTER_RADIUS, HOUSE_ROWS)]
         self._house: tuple[object, pygame.Surface] | None = None
@@ -445,6 +496,7 @@ class BoardRenderer:
 
         canvas.fill(DESK)
         area = canvas.visible_area()
+        # Many faint lines make the grain of the wood. The seed keeps them in place.
         grain = random.Random(3)
         for _ in range(area.height // 7):
             y = grain.uniform(area.top, area.bottom)
@@ -456,6 +508,7 @@ class BoardRenderer:
 
         canvas.rect(FOLDER_EDGE, BOARD.inflate(12, 12), border_radius=10)
         canvas.rect(NOTE_SHEET, MIDDLE)
+        # The faint rules of a government note sheet.
         for y in range(MIDDLE.top + 26, MIDDLE.bottom, 26):
             canvas.line(NOTE_RULE, (MIDDLE.left, y), (MIDDLE.right, y), 1)
         for space in SPACES:
@@ -471,6 +524,7 @@ class BoardRenderer:
         draw_icon(canvas, space.kind, icon.center, icon.width)
         label = space_label(self.fonts, space)
         height = sum(font.get_height() for font, _line, _color in label)
+        # Centre the lines of text between the icon and the tokens.
         y = icon.bottom + (rect.bottom - TOKEN_STRIP - icon.bottom - height) / 2
         for font, line, color in label:
             canvas.text(font, line, (rect.centerx, y + font.get_height() / 2), color, center=True)
@@ -480,16 +534,26 @@ class BoardRenderer:
     # The House
     # ------------------------------------------------------------------
     def draw_house(self, canvas: Canvas, colors: Sequence[Color | None], title: str, total: str, caption: str) -> None:
-        """Draw 543 seats in these colours (None is an empty seat), with a few words in the middle."""
+        """Draw 543 seats in these colours (None is an empty seat), with a few words in the middle.
+
+        ``title``, ``total`` and ``caption`` stand below each other inside the
+        half-circle, for example "BJP governs", "290" and "272 needed".
+        """
 
         key = tuple(colors)
+        # Only draw the seats again if a colour has changed.
         if self._house is None or self._house[0] != key:
             area = pygame.Rect(0, 0, 2 * HOUSE_OUTER_RADIUS + 20, HOUSE_OUTER_RADIUS + 20)
             area.midbottom = (HOUSE_CENTRE[0], HOUSE_CENTRE[1] + 10)
             real = canvas.real_rect(area)
+            # Beginner note: ``SRCALPHA`` makes a picture that starts out fully
+            # transparent, so the note sheet shows between the seats. The
+            # second canvas draws on that picture with the same page
+            # coordinates as always.
             picture = pygame.Surface(real.size, pygame.SRCALPHA)
             page = Canvas(picture, canvas.scale, (canvas.offset[0] - real.x, canvas.offset[1] - real.y))
             for seat, color in zip(self.seats, colors, strict=True):
+                # A dark circle with a slightly smaller coloured one on top makes a rim.
                 page.smooth_circle(INK if color else SOFT_INK, seat, SEAT_RADIUS + 0.6)
                 page.smooth_circle(color or EMPTY_SEAT, seat, SEAT_RADIUS - 0.5)
             self._house = (key, picture)
@@ -508,7 +572,11 @@ class BoardRenderer:
     # The long grass
     # ------------------------------------------------------------------
     def draw_grass(self, canvas: Canvas, files: Sequence[tuple[Color, int]]) -> None:
-        """Draw the lawn at the bottom. ``files`` are the buried ones: their owner's colour and severity."""
+        """Draw the lawn at the bottom. ``files`` are the buried ones: their owner's colour and severity.
+
+        The picture is a little taller than the lawn, because files stick out
+        of it.
+        """
 
         key = tuple(files)
         if self._lawn is None or self._lawn[0] != key:
@@ -531,8 +599,13 @@ class BoardRenderer:
         draw_blades(canvas, GRASS_RECT, blades, height * 0.82, (GRASS, GRASS_LIGHT, GRASS, GRASS_DARK))
 
     def draw_meadow(self, canvas: Canvas, colors: Sequence[Color]) -> None:
-        """Draw grass along the whole bottom of the screen, with a file in it for each of these colours."""
+        """Draw grass along the whole bottom of the screen, with a file in it for each of these colours.
 
+        This is the lawn of the pages without a board. It reaches both edges of
+        a wide screen, beyond the page itself.
+        """
+
+        # A strip along the bottom of whatever the window shows, which may be wider than the page.
         area = canvas.visible_area()
         area = pygame.Rect(area.left, area.bottom - MEADOW_HEIGHT, area.width, MEADOW_HEIGHT)
         key = tuple(colors)
@@ -542,6 +615,7 @@ class BoardRenderer:
             page = Canvas(picture, canvas.scale, (canvas.offset[0] - real.x, canvas.offset[1] - real.y))
             blades = random.Random(5)
             draw_blades(page, area, blades, 150, (GRASS_DARK, GRASS_DARK, GRASS))
+            # Spread the files over the page, each at one of three heights.
             step = 928 / max(4, len(colors))
             for number, color in enumerate(colors):
                 rect = pygame.Rect(round(150 + number * step), area.bottom - 148 + number % 3 * 16, 62, 84)
@@ -560,12 +634,15 @@ class BoardRenderer:
     # Tokens, dice and highlights
     # ------------------------------------------------------------------
     def draw_tokens(self, canvas: Canvas, game: LongGrassGame, places: Mapping[int, tuple[float, float]]) -> None:
-        """Draw the four tokens at ``places``. The PM's wears a garland."""
+        """Draw the four tokens at ``places``, as {seat: centre}. The PM's wears a garland."""
 
+        # The token of whoever is moving is drawn last, so it lies on top.
         for player in sorted(game.players, key=lambda player: player.index == game.current):
             party = PARTIES[player.party]
             centre = places[player.index]
             if game.government is not None and game.government.pm == player.index:
+                # Twelve marigolds in a circle. ``tau`` is a full turn, so each
+                # stands a twelfth of a turn further on.
                 for petal in range(12):
                     angle = petal * math.tau / 12
                     canvas.smooth_circle((236, 158, 24), (centre[0] + math.cos(angle) * (TOKEN_RADIUS + 1),
@@ -585,7 +662,11 @@ class BoardRenderer:
         canvas.text(self.fonts["label"], str(die), badge, WHITE, center=True)
 
     def draw_news(self, canvas: Canvas, kind: str, title: str, lines: Sequence[str]) -> None:
-        """Draw the latest headline on a slip of paper beside the dice."""
+        """Draw the latest headline on a slip of paper beside the dice.
+
+        ``kind`` picks the icon, and ``lines`` is the text, already broken into
+        lines.
+        """
 
         canvas.rect(PAPER_SHADE, NEWS_RECT.move(3, 3))
         canvas.rect(PAPER, NEWS_RECT)
@@ -603,6 +684,9 @@ class BoardRenderer:
 
 def vote_colors(votes: Mapping[Holder, str], order: Sequence[Holder],
                 house: Mapping[Holder, int]) -> list[Color | None]:
-    """Return every seat's colour in a vote. Those who have not voted yet have empty seats."""
+    """Return every seat's colour in a vote, in the order in which the holders sit.
+
+    Those who have not voted yet have empty seats.
+    """
 
     return [VOTE_COLORS[votes[holder]] if holder in votes else None for holder in order for _ in range(house[holder])]

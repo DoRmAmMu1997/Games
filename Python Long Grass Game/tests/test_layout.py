@@ -128,6 +128,7 @@ class HouseTests(WindowTestCase):
     def test_no_word_touches_a_seat(self) -> None:
         """The seats curve inwards, so the line at the top has the least room, and "Congress governs" is long."""
 
+        # Everything that can stand there: a title, a number and a caption below each other.
         lines = [(board_render.HOUSE_TITLE, f"{party.short} governs") for party in PARTIES.values()]
         lines += [(board_render.HOUSE_TITLE, title) for title in ("Nobody governs", "Your coalition", "Ayes and noes",
                                                                   "Counting")]
@@ -139,6 +140,9 @@ class HouseTests(WindowTestCase):
                 font = board_render.house_font(fonts, keys, text, above)
                 width, height = font.size(text)
                 with self.subTest(fonts=name, text=text):
+                    # The upper corners of a line are what comes closest to the
+                    # seats. ``hypot`` is their distance from the centre of the
+                    # half-circle.
                     corner = math.hypot(width / 2, above + height / 2)
                     self.assertLessEqual(corner, settings.HOUSE_INNER_RADIUS - settings.SEAT_RADIUS)
 
@@ -164,8 +168,10 @@ class PanelTests(WindowTestCase):
             card = ui.card_rect(0)
             chart = ui.chart_rect(0, 0)
             with self.subTest(fonts=name):
+                # The three lines of text end above the bar chart,
                 texts = card.top + 52 + fonts["label_min"].get_height()
                 self.assertLessEqual(texts, chart.top)
+                # and the longest role, sum and party name end before the score begins.
                 longest = fonts["label_min"].size("Waiting for a government")[0]
                 self.assertLess(card.left + ui.CHART_LEFT + longest, card.right - 70)
                 seats = fonts["label"].size("543 seats, Rs 1000 cr")[0]
@@ -283,8 +289,14 @@ class SheetTests(WindowTestCase):
     """Every dialog the game can show, with every card in it."""
 
     def sheets(self) -> Iterator[tuple[str, LongGrassGame, dialogs.Sheet]]:
-        """Yield each kind of dialog at its longest."""
+        """Yield each kind of dialog at its longest.
 
+        Every card, bill and question is shown once, with as many lobbies,
+        partners and prices around it as possible. What fits here fits in a
+        real game.
+        """
+
+        # A crowded table: long party names, a full coalition and seven lobbies signed.
         game = make_game(humans=(0, 1, 2, 3), parties=("inc", "bjp", "cpim", "tmc"))
         set_house(game, (128, 110, 96, 94), {"jdu": 18, "sad": 12, "ss": 16, "tdp": 22, "bjd": 14, "npp": 6})
         govern(game, 1)
@@ -297,48 +309,58 @@ class SheetTests(WindowTestCase):
         yield "campaign", game, dialogs.campaign_sheet(game)
         yield "court", game, dialogs.court_sheet(game)
         yield "menu", game, dialogs.menu_sheet(game, False, False)
+        # Six files to water.
         game.long_grass = [BuriedFile(0, card, 3) for card in range(6)]
         yield "water", game, dialogs.water_sheet(game)
+        # All bills, three at a time, before the action and in a session.
         for start in range(0, len(BILLS) - 2, 2):
             game.order_paper = [start, start + 1, start + 2]
             yield f"bills {start}", game, dialogs.bill_sheet(game)
             game.awaiting = "session"
             yield f"session {start}", game, self.sheet(game)
             game.awaiting = "action"
+        # Voting on each of them, with everybody else's vote known.
         for number, card in enumerate(BILLS):
             game.vote = Vote("bill", 1, {1: "aye", 2: "abstain", 3: "abstain"}, [0], number)
             game.awaiting = "vote"
             yield f"vote on {card.title}", game, self.sheet(game)
         game.vote = Vote("motion", 1, {1: "aye", 0: "no"}, [2])
         yield "motion", game, self.sheet(game)
+        # Every scandal, dug up, and one that can still be buried.
         for number, scandal in enumerate(SCANDALS):
             game.scandal = Scandal(0, number, 3, True)
             game.awaiting = "scandal"
             yield scandal.title, game, self.sheet(game)
         game.scandal = Scandal(0, 1, 3, False)
         yield "a fresh scandal", game, self.sheet(game)
+        # The spaces that ask for a decision.
         for state, position in (("rally", 1), ("debate_invite", 6), ("inquiry", 7), ("resort", 19)):
             game.players[0].position, game.awaiting = position, state
             yield state, game, self.sheet(game)
+        # Every debate question, those about the lobbies included.
         for number, question in enumerate([*debate.QUESTIONS, *debate.LOBBY_QUESTIONS.values()]):
             key: int | str = number if number < len(debate.QUESTIONS) else \
                 list(debate.LOBBY_QUESTIONS)[number - len(debate.QUESTIONS)]
             game.debate = Debate([key], [list(debate.LINE_KINDS)])
             game.awaiting = "debate"
             yield question.text, game, dialogs.debate_sheet(game)
+        # Dice that lead to the spaces with the longest explanations.
         for position, dice in ((0, (3, 6)), (11, (1, 4)), (18, (1, 3))):
             game.players[0].position, game.dice, game.awaiting = position, dice, "choose_die"
             yield f"dice from {position}", game, self.sheet(game)
+        # An invitation to a coalition that has nearly everybody in it.
         game.formation = Formation([1, 0], 2, False, blocs=tuple(BLOCS)[:5], offers={0: 4, 2: 3, 3: 2},
                                    accepted=[2, 3])
         game.awaiting = "invitation"
         yield "invitation", game, self.sheet(game)
 
+        # The draft, with every lobby once.
         draft = new_game()
         keys = list(LOBBIES)
         for first, second in zip(keys[::2], keys[1::2], strict=True):
             draft.deals[0] = (first, second)
             yield f"draft {first}", draft, self.sheet(draft)
+        # The lobby market with one to seven lobbies on offer.
         market = make_game()
         market.awaiting = "lobby"
         for offers in range(1, len(LOBBIES)):
@@ -362,15 +384,20 @@ class SheetTests(WindowTestCase):
     def check(self, fonts: Fonts, sheet: dialogs.Sheet) -> None:
         """Assert that a dialog fits the page, and that its texts fit the dialog."""
 
+        # The folder stays on the page and leaves the top of the House visible.
         plan = dialogs.layout(fonts, sheet)
         self.assertLessEqual(plan.rect.bottom, settings.SHEET_BOTTOM)
         self.assertGreaterEqual(plan.rect.top, board_render.MIDDLE.top + 60)
+        # No line of the title or the text is wider than the folder.
         width = settings.SHEET_WIDTH - 2 * dialogs.MARGIN
         for key, lines in (("head", plan.title), ("text", plan.text)):
             for line in lines:
                 self.assertLessEqual(fonts[key].size(line)[0], width, line)
+        # No two choices overlap.
         for first, second in itertools.combinations(plan.rows, 2):
             self.assertFalse(first.rect.colliderect(second.rect))
+        # Every choice lies inside the folder and below the text. Its label has
+        # room beside the price, and its explanation ends above its lower edge.
         text_bottom = plan.text_top + len(plan.text) * fonts["text"].get_height()
         for row in plan.rows:
             self.assertTrue(plan.rect.contains(row.rect))
@@ -409,6 +436,7 @@ class SheetTests(WindowTestCase):
     def test_the_news_fits_its_slip_of_paper(self) -> None:
         """Every scandal, headline and bill, in at most two lines of headline and a few of text."""
 
+        # Each kind of news as the engine words it, with the longest party name.
         longest = "Congress"
         news = [(f"{longest}: {card.title}", f"Dug up from the long grass. {card.text}") for card in SCANDALS]
         news += [headline_news(card, longest) for card in HEADLINES]
@@ -431,6 +459,7 @@ class FormationTests(WindowTestCase):
     def test_its_controls_have_room_of_their_own(self) -> None:
         """Three rivals and seven blocs, the bar of seats and three buttons."""
 
+        # Every bloc has seats, so every row of the dialog is needed.
         game = make_game(humans=(1,))
         set_house(game, (110, 120, 90, 60), dict.fromkeys(BLOCS, 20))
         game.government = None
@@ -438,7 +467,9 @@ class FormationTests(WindowTestCase):
         game.agenda.insert(0, ("designate",))
         game._advance()
         buttons = dialogs.formation_buttons(game, dialogs.Coalition([], {}))
+        # Minus and plus for three rivals, seven blocs, and the three buttons at the bottom.
         self.assertEqual(len(buttons), 3 * 2 + 7 + 3)
+        # The bar that shows the majority is not a button, but nothing may cover it either.
         bar = pygame.Rect(dialogs.FORM_RECT.left, dialogs.FORM_RECT.bottom - 110, dialogs.FORM_RECT.width, 50)
         for first, second in itertools.combinations([*(button.rect for button in buttons), bar], 2):
             self.assertFalse(first.colliderect(second), (first, second))

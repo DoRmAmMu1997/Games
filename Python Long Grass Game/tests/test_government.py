@@ -160,6 +160,7 @@ class FormationTests(unittest.TestCase):
         """Too few seats, too many posts, partners who do not exist: the engine says why."""
 
         game = self.hung_house((150, 120, 90, 60), tdp=40, jdu=30, bjd=20)
+        # A word from the reason, the blocs that are asked, and the posts offered to rivals.
         for reason, blocs, offers in (
             ("272", ("tdp", "jdu", "bjd"), {}),
             ("posts", ("tdp", "jdu"), {1: settings.CABINET_POSTS}),
@@ -357,6 +358,7 @@ class MotionTests(unittest.TestCase):
         """The second time in a term, the largest party carries on without a majority."""
 
         game = self.ready()
+        # The government falls, and all four parties pass: a snap election.
         elections, year = game.election_count, game.year
         game.move_no_confidence()
         vote(game, p2="aye", p3="aye")
@@ -364,7 +366,9 @@ class MotionTests(unittest.TestCase):
             game.pass_formation()
         self.assertEqual((game.election_count, game.awaiting), (elections + 1, "recount"))
         settle(game)
+        # Then the same year goes on where it was.
         self.assertEqual((game.year, game.awaiting), (year, "pre_roll"))
+        # The whole story once more in the same term.
         set_house(game, (150, 120, 90, 60))
         govern(game, 0)
         game.motion_used = False
@@ -374,6 +378,7 @@ class MotionTests(unittest.TestCase):
         vote(game, p2="aye", p3="aye")
         settle(game)
         self.assertEqual(game.election_count, elections + 1)
+        # This time there is no election, and the largest party governs without a majority.
         assert game.government is not None
         self.assertTrue(game.is_minority())
 

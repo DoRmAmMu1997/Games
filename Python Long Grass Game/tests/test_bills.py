@@ -60,12 +60,15 @@ class TablingTests(unittest.TestCase):
         self.assertTrue(game.table_bill(0))
         vote(game, p1="no", p2="no", p3="no")
         self.assertTrue(game.bill_used)
+        # After the vote seat 0 still has its action, but not a second bill.
         self.assertEqual((game.awaiting, game.actor()), ("action", 0))
         self.assertFalse(game.table_bill(0))
         self.assertTrue(game.save_money())
         self.assertEqual(game.current, 1)
+        # A new year brings a new chance.
         finish_year(game)
         self.assertFalse(game.bill_used)
+        # It is only for the PM. Seat 1 is in the opposition.
         skip_to(game, 1)
         to_action(game)
         self.assertFalse(game.table_bill(0))
@@ -94,6 +97,7 @@ class TablingTests(unittest.TestCase):
                 set_house(game, (150, 120, 90, 60))
                 govern(game, 0)
                 table_bill(game, "populist")
+                # One step before Question Hour, and a double leaves no choice of dice.
                 game.players[1].position = 7
                 load_dice(game, 1, 1)
                 game.roll()

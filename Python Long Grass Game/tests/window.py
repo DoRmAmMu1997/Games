@@ -3,6 +3,13 @@
 This is not a test module. ``WindowTestCase`` keeps every test away from the
 player's real files and from the real desktop: on Windows the game would
 otherwise ask for the true size and scale of the screen.
+
+The tests press buttons by what they do and not by where they are: ``click(app,
+"menu")`` finds the button with that key and clicks its real place in the
+window, so a button that is hidden or disabled cannot be pressed here either.
+
+Beginner note: the two ``SDL_...DRIVER`` lines below make pygame use a pretend
+screen and a pretend sound card. They have to stand above ``import pygame``.
 """
 
 from __future__ import annotations
@@ -69,6 +76,7 @@ class WindowTestCase(unittest.TestCase):
     def setUp(self) -> None:
         """Redirect the files, and record every request for a window."""
 
+        # A folder that is deleted after the test, whether it passes or not.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.save_dir = Path(folder.name) / "The Long Grass"
@@ -81,6 +89,9 @@ class WindowTestCase(unittest.TestCase):
             self.modes.append((size, flags))
             return real_set_mode(self.SCREEN if flags & pygame.FULLSCREEN else size)
 
+        # Replace these for the length of one test: the size of the desktop,
+        # the window's borders and the display's scale, and the four paths to
+        # files.
         for owner, name, value in (
             (main, "_desktop_work_area_size", lambda: self.SCREEN),
             (main, "_window_chrome_size", lambda: (0, 0)),
@@ -91,6 +102,7 @@ class WindowTestCase(unittest.TestCase):
             (main, "OPTIONS_PATH", self.save_dir / "options.json"),
             (pygame.display, "set_mode", set_mode),
         ):
+            # ``addCleanup`` puts the original back, even if the test fails.
             patcher = mock.patch.object(owner, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -103,7 +115,11 @@ class WindowTestCase(unittest.TestCase):
         return {path.name: path.read_text(encoding="utf-8") for path in self.save_dir.iterdir()}
 
     def at_table(self, game: LongGrassGame, persist: bool = False) -> main.LongGrassApp:
-        """Return an app showing this game, with nothing left to wait for."""
+        """Return an app showing this game, with nothing left to wait for.
+
+        Whatever the game brings along counts as seen, so the test starts with
+        a window that waits for its next input.
+        """
 
         app = main.LongGrassApp(persist=persist)
         app.start_game(game)
@@ -127,7 +143,11 @@ def look(app: main.LongGrassApp) -> None:
 
 
 def click(app: main.LongGrassApp, key: object, *, hasty: bool = False) -> None:
-    """Click the control with this key, at its real place in the window. A ``hasty`` click comes without looking."""
+    """Click the control with this key, at its real place in the window.
+
+    The point is converted from the page to the window, which the app then
+    converts back, so this also checks that conversion.
+    """
 
     if not hasty:
         look(app)
@@ -138,7 +158,7 @@ def click(app: main.LongGrassApp, key: object, *, hasty: bool = False) -> None:
 
 
 def press(app: main.LongGrassApp, key: int, text: str = "", mod: int = 0, *, hasty: bool = False) -> None:
-    """Press a key. A ``hasty`` press comes without looking."""
+    """Press a key. ``text`` is the character it stands for, and ``mod`` the keys held down with it."""
 
     if not hasty:
         look(app)

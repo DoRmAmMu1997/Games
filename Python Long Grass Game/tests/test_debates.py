@@ -103,8 +103,10 @@ class DebateTests(unittest.TestCase):
         places = set()
         for seed in range(12):
             game = make_game(seed=seed)
+            # One step before a debate.
             game.players[0].position = 5
             load_dice(game, 1, 1)
+            # Loading the dice replaced the generator, so give it another seed for every game.
             game.rng.seed(seed)
             game.roll()
             game.join_debate(True)
@@ -113,6 +115,7 @@ class DebateTests(unittest.TestCase):
             order = game.debate.orders[0]
             self.assertEqual(lines, [question.lines[kind] for kind in order])
             places.add(order.index("evasive"))
+        # In a dozen debates the evasive line has been first, second and third.
         self.assertEqual(places, {0, 1, 2})
 
     def test_only_the_three_lines_can_be_chosen(self) -> None:
@@ -191,6 +194,7 @@ class HeadlineTests(unittest.TestCase):
             with self.subTest(title):
                 game = make_game()
                 skip_to(game, 1)
+                # Seat 1, led by the computer, lands on Breaking News and draws this very card.
                 game.headline_deck.order = [[card.title for card in HEADLINES].index(title)]
                 game.players[1].position = 1
                 load_dice(game, 1, 1)
