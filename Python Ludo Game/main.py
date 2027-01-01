@@ -327,8 +327,8 @@ def _fit_window_size(
 ) -> tuple[int, int]:
     """Return the largest client size, in the canvas's proportions, that fits the desktop.
 
-    The game keeps drawing to a fixed ``SCREEN_WIDTH`` by ``SCREEN_HEIGHT``
-    canvas. This helper only decides how large the real OS window should be.
+    The layout is written for a fixed ``SCREEN_WIDTH`` by ``SCREEN_HEIGHT``
+    page. This helper only decides how large the real OS window should be.
     ``chrome_size`` accounts for the title bar and borders that live outside
     Pygame's client area.
     """

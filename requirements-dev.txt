@@ -1,6 +1,6 @@
 # Development / CI toolchain, exact-pinned so local runs match CI.
 # The games' own needs live in each game's requirements.txt: pygame-ce for
-# all five (Solitaire uses it only for sound and draws with tkinter, which
+# all six (Solitaire uses it only for sound and draws with tkinter, which
 # comes with Python).
 ruff==0.17.8
 mypy==2.5.0
