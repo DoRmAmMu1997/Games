@@ -547,14 +547,14 @@ class HasteTests(WindowTestCase):
         """Closing the help page, the menu or the results uncovers other buttons, and the last page brings new ones."""
 
         def helping(app: main.LongGrassApp) -> object:
-            """Open the help page during an action; its way out lies over the dinner with donors."""
+            """Open the help page during an action."""
 
             to_action(app._require_game())
             click(app, "help")
             return "back"
 
         def in_the_menu(app: main.LongGrassApp) -> object:
-            """Open the menu over a scandal; its first line lies over an answer."""
+            """Open the menu over a scandal."""
 
             break_scandal(app._require_game(), 0, 1)
             click(app, "menu")
@@ -574,12 +574,12 @@ class HasteTests(WindowTestCase):
         for prepare in (helping, in_the_menu, reading):
             with self.subTest(prepare.__name__):
                 app = self.at_table(make_game())
-                key = prepare(app)
-                where = next(button for button in controls(app) if button.key == key).rect.center
-                click(app, key)
-                self.assertTrue(any(button.hit(where) for button in controls(app)), "something else is there now")
+                click(app, prepare(app))
+                # Which of them lies under the mouse depends on the fonts, so
+                # try everything that can be seen now.
                 with mock.patch.object(app, "_press") as pressed:
-                    app._handle_click(where)
+                    for button in controls(app):
+                        click(app, button.key, hasty=True)
                 pressed.assert_not_called()
 
     def test_the_last_page_cannot_be_quit_unseen(self) -> None:
